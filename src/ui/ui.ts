@@ -1,0 +1,260 @@
+import { FABRIC_COLORS } from '../render/hosieryMaterial';
+import type { Tool } from '../interact/pointer';
+
+export interface UIHooks {
+  setTool(t: Tool): void;
+  undo(): void;
+  mend(): void;
+  setColor(id: string): void;
+  setDenier(d: number): void;
+  resetPose(): void;
+  setMarch(on: boolean): void;
+  resetView(): void;
+  screenshot(): void;
+  setVolume(v: number): void;
+  setMuted(m: boolean): void;
+  setHosStrength(x: number): void;
+  setSkirtStrength(x: number): void;
+  setQuality(pixelRatio: number): void;
+  setShadows(on: boolean): void;
+  setDebug(on: boolean): void;
+  click(): void;
+}
+
+const ICON = {
+  logo: `<svg viewBox="0 0 44 40" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M3 30c5-16 9-24 13-24s4 26 9 26 6-18 10-18 5 8 6 12"/><path d="M3 21c4-9 7-13 10-13s5 22 11 22 7-14 11-14" opacity=".5"/></svg>`,
+  more: `<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/></svg>`,
+  undo: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7 5 11l4 4"/><path d="M5 11h8a5 5 0 0 1 5 5v1"/></svg>`,
+  needle: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20 15.5 8.5"/><path d="M15.5 8.5c1.2-2.6 3-4.2 4.6-4.6-.4 1.6-2 3.4-4.6 4.6Z"/><path d="M4 20c2.5-.3 4.2-1.3 5.2-2.800s3.2-1 3.800.6"/></svg>`,
+  wrench: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 6.2a4 4 0 0 0-5 5L4 16.7V20h3.3l5.5-5.5a4 4 0 0 0 5-5l-2.6 2.6-2.4-.6-.6-2.4Z"/></svg>`,
+  full: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9V5h4M19 9V5h-4M5 15v4h4M19 15v4h-4"/></svg>`,
+  chevron: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 14 5-5 5 5"/></svg>`,
+  hand: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12V6.5a1.5 1.5 0 0 1 3 0V11m0-5.5v-1a1.5 1.5 0 0 1 3 0V11m0-4.5a1.5 1.5 0 0 1 3 0V14c0 3.5-2 6-5.5 6S7 18.5 5.5 16L4 13.2c-.5-1 .7-2 1.6-1.2L8 14"/></svg>`,
+  pinch: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5c3 1.5 5 3.5 6.5 6.5M20 5c-3 1.5-5 3.5-6.5 6.5"/><path d="m9 14 3-3 3 3"/><path d="M12 11v9M9 20h6"/></svg>`,
+};
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, html?: string): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (html !== undefined) e.innerHTML = html;
+  return e;
+}
+
+export class UI {
+  private root: HTMLElement;
+  private toolBtns: Record<Tool, HTMLButtonElement>;
+  private undoBtn: HTMLButtonElement;
+  private mendBtn: HTMLButtonElement;
+  private matLabel: HTMLElement;
+  private matSwatch: HTMLElement;
+  private hint: HTMLElement;
+  private debug: HTMLElement;
+  private popovers: HTMLElement[] = [];
+  private colorId = 'black';
+  private denier = 20;
+
+  constructor(private hooks: UIHooks) {
+    this.root = document.getElementById('ui')!;
+
+    // ---- brand
+    const brand = el('div', 'brand', `<span class="logo">${ICON.logo}</span><span class="name">Longing</span><span class="sep"></span><span class="sub">织物实验室</span>`);
+    this.root.append(brand);
+
+    // ---- top-right menu
+    const more = this.roundBtn(ICON.more, '更多');
+    more.classList.add('more');
+    const menu = el('div', 'pop menu');
+    const item = (label: string, fn: () => void, toggle = false) => {
+      const b = el('button', 'menu-item', `<span>${label}</span>${toggle ? '<i class="tick"></i>' : ''}`);
+      b.onclick = () => {
+        hooks.click();
+        if (toggle) b.classList.toggle('on');
+        fn();
+        if (!toggle) this.closePopovers();
+      };
+      menu.append(b);
+      return b;
+    };
+    item('复位姿势', () => { marchItem.classList.remove('on'); hooks.resetPose(); });
+    const marchItem = item('原地踏步', () => hooks.setMarch(marchItem.classList.contains('on')), true);
+    item('复位视角', () => hooks.resetView());
+    item('保存截图', () => hooks.screenshot());
+    this.root.append(more, menu);
+    this.bindPopover(more, menu);
+
+    // ---- material chip
+    const chip = el('button', 'chip');
+    this.matSwatch = el('span', 'swatch');
+    const txt = el('span', 'chip-text', `<small>材质</small>`);
+    this.matLabel = el('b');
+    txt.append(this.matLabel);
+    chip.append(this.matSwatch, txt, el('span', 'chev', ICON.chevron));
+    const matPop = el('div', 'pop material');
+    matPop.append(el('div', 'pop-title', '颜色'));
+    const sw = el('div', 'swatches');
+    for (const c of FABRIC_COLORS) {
+      const b = el('button', 'sw');
+      b.style.setProperty('--c', c.swatch);
+      b.title = c.name;
+      b.dataset.id = c.id;
+      b.onclick = () => {
+        hooks.click();
+        this.colorId = c.id;
+        hooks.setColor(c.id);
+        this.refreshMaterial();
+      };
+      sw.append(b);
+    }
+    matPop.append(sw);
+    matPop.append(el('div', 'pop-title', '厚度（旦数）'));
+    const den = this.slider(5, 80, 1, 20, (v) => {
+      this.denier = v;
+      hooks.setDenier(v);
+      this.refreshMaterial();
+    }, (v) => `${v} D`);
+    matPop.append(den, el('div', 'pop-note', '旦数越低越薄、越透，也越容易撕破和抽丝。'));
+    this.root.append(chip, matPop);
+    this.bindPopover(chip, matPop);
+
+    // ---- bottom-right toolbar
+    const bar = el('div', 'bar');
+    const seg = el('div', 'seg');
+    const mkTool = (t: Tool, icon: string, label: string) => {
+      const b = el('button', 'seg-btn', `${icon}<span>${label}</span>`);
+      b.onclick = () => { hooks.click(); this.setTool(t); hooks.setTool(t); };
+      seg.append(b);
+      return b;
+    };
+    this.toolBtns = { pose: mkTool('pose', ICON.hand, '姿态'), tear: mkTool('tear', ICON.pinch, '撕扯') };
+    this.undoBtn = this.roundBtn(ICON.undo, '撤销上一次撕扯');
+    this.undoBtn.onclick = () => { hooks.click(); hooks.undo(); };
+    this.mendBtn = el('button', 'pill', `${ICON.needle}<span>复原</span>`);
+    this.mendBtn.title = '把所有破损补好';
+    this.mendBtn.onclick = () => hooks.mend();
+    const gear = this.roundBtn(ICON.wrench, '设置');
+    const full = this.roundBtn(ICON.full, '全屏');
+    full.onclick = () => {
+      hooks.click();
+      if (document.fullscreenElement) void document.exitFullscreen();
+      else void document.documentElement.requestFullscreen?.();
+    };
+    bar.append(seg, this.undoBtn, this.mendBtn, gear, full);
+
+    const setPop = el('div', 'pop settings');
+    setPop.append(el('div', 'pop-title', '声音'));
+    setPop.append(this.toggle('音效', true, (on) => hooks.setMuted(!on)));
+    setPop.append(this.slider(0, 100, 1, 70, (v) => hooks.setVolume(v / 100), (v) => `${v}%`, '音量'));
+    setPop.append(el('div', 'pop-title', '面料韧性'));
+    setPop.append(this.slider(40, 220, 5, 100, (v) => hooks.setHosStrength(v / 100), (v) => `${v}%`, '丝袜'));
+    setPop.append(this.slider(40, 220, 5, 100, (v) => hooks.setSkirtStrength(v / 100), (v) => `${v}%`, '裙子'));
+    setPop.append(el('div', 'pop-title', '画面'));
+    setPop.append(this.toggle('高清渲染', true, (on) => hooks.setQuality(on ? 2 : 1)));
+    setPop.append(this.toggle('阴影', true, (on) => hooks.setShadows(on)));
+    setPop.append(this.toggle('性能读数', false, (on) => hooks.setDebug(on)));
+    this.root.append(bar, setPop);
+    this.bindPopover(gear, setPop);
+
+    this.hint = el('div', 'hint');
+    this.debug = el('div', 'debug');
+    this.root.append(this.hint, this.debug);
+
+    document.addEventListener('pointerdown', (e) => {
+      const t = e.target as HTMLElement;
+      if (!t.closest('.pop') && !t.closest('[data-pop]')) this.closePopovers();
+    });
+    this.setTool('pose');
+    this.setUndoEnabled(false);
+    this.setMendEnabled(false);
+    this.refreshMaterial();
+  }
+
+  private roundBtn(icon: string, title: string): HTMLButtonElement {
+    const b = el('button', 'round', icon);
+    b.title = title;
+    return b;
+  }
+
+  private bindPopover(btn: HTMLElement, pop: HTMLElement) {
+    btn.dataset.pop = '1';
+    this.popovers.push(pop);
+    btn.addEventListener('click', () => {
+      this.hooks.click();
+      const open = pop.classList.contains('open');
+      this.closePopovers();
+      if (!open) {
+        pop.classList.add('open');
+        btn.classList.add('active');
+      }
+    });
+    (pop as any)._btn = btn;
+  }
+
+  private closePopovers() {
+    for (const p of this.popovers) {
+      p.classList.remove('open');
+      ((p as any)._btn as HTMLElement).classList.remove('active');
+    }
+  }
+
+  private slider(min: number, max: number, step: number, value: number, fn: (v: number) => void, fmt: (v: number) => string, label?: string): HTMLElement {
+    const row = el('label', 'row');
+    if (label) row.append(el('span', 'row-label', label));
+    const input = el('input');
+    input.type = 'range';
+    input.min = String(min); input.max = String(max); input.step = String(step); input.value = String(value);
+    const out = el('span', 'row-val', fmt(value));
+    const paint = () => input.style.setProperty('--p', `${((+input.value - min) / (max - min)) * 100}%`);
+    input.oninput = () => { out.textContent = fmt(+input.value); paint(); fn(+input.value); };
+    paint();
+    row.append(input, out);
+    return row;
+  }
+
+  private toggle(label: string, value: boolean, fn: (on: boolean) => void): HTMLElement {
+    const row = el('label', 'row');
+    row.append(el('span', 'row-label wide', label));
+    const b = el('button', 'switch' + (value ? ' on' : ''));
+    b.onclick = (e) => {
+      e.preventDefault();
+      b.classList.toggle('on');
+      this.hooks.click();
+      fn(b.classList.contains('on'));
+    };
+    row.append(b);
+    return row;
+  }
+
+  private refreshMaterial() {
+    const c = FABRIC_COLORS.find((x) => x.id === this.colorId)!;
+    this.matLabel.textContent = `${c.name} · ${this.denier} D`;
+    this.matSwatch.style.setProperty('--c', c.swatch);
+    this.root.querySelectorAll<HTMLElement>('.sw').forEach((b) => b.classList.toggle('on', b.dataset.id === this.colorId));
+  }
+
+  setTool(t: Tool) {
+    this.toolBtns.pose.classList.toggle('on', t === 'pose');
+    this.toolBtns.tear.classList.toggle('on', t === 'tear');
+    this.setHint(t === 'pose' ? '拖动大腿、小腿或脚来摆姿势 · 拖动空白处旋转视角 · 滚轮缩放' : '按住丝袜或裙子向外拉扯，拉得够远就会撕破 · 按住 Shift 临时切换工具');
+  }
+
+  setUndoEnabled(on: boolean) {
+    this.undoBtn.disabled = !on;
+  }
+
+  setMendEnabled(on: boolean) {
+    this.mendBtn.disabled = !on;
+  }
+
+  private hintTimer = 0;
+  setHint(text: string) {
+    this.hint.textContent = text;
+    this.hint.classList.add('show');
+    clearTimeout(this.hintTimer);
+    this.hintTimer = window.setTimeout(() => this.hint.classList.remove('show'), 6000);
+  }
+
+  setDebug(text: string | null) {
+    this.debug.style.display = text === null ? 'none' : 'block';
+    if (text !== null) this.debug.textContent = text;
+  }
+}
