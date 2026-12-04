@@ -134,17 +134,19 @@ function refreshButtons() {
   ui.setMendEnabled(hos.damaged || skirt.damaged);
 }
 
+function undoLast() {
+  const s = undoStack.pop();
+  if (!s) return;
+  hos.restore(s.hos);
+  skirt.restore(s.skirt);
+  refreshButtons();
+}
+
 // ---------------------------------------------------------------- UI
 let debugOn = new URLSearchParams(location.search).has('debug');
 const ui = new UI({
   setTool: (t) => { pointer.tool = t; },
-  undo: () => {
-    const s = undoStack.pop();
-    if (!s) return;
-    hos.restore(s.hos);
-    skirt.restore(s.skirt);
-    refreshButtons();
-  },
+  undo: undoLast,
   mend: () => {
     audio.mend();
     hos.mend();
@@ -168,7 +170,7 @@ const ui = new UI({
   screenshot: () => {
     stage.render();
     const a = document.createElement('a');
-    a.download = `longing-${Date.now()}.png`;
+    a.download = `liuzhi-${Date.now()}.png`;
     a.href = canvas.toDataURL('image/png');
     a.click();
   },
@@ -275,7 +277,12 @@ window.addEventListener('resize', () => stage.resize());
 window.addEventListener('keydown', (e) => {
   if (e.key === '1') { ui.setTool('pose'); pointer.tool = 'pose'; }
   if (e.key === '2') { ui.setTool('tear'); pointer.tool = 'tear'; }
-  if ((e.metaKey || e.ctrlKey) && e.key === 'z') { e.preventDefault(); (document.querySelector('.bar .round') as HTMLButtonElement)?.click(); }
+  if (e.key === 'h' || e.key === 'H') { ui.toggleImmersion(); }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+    e.preventDefault();
+    audio.click();
+    undoLast();
+  }
 });
 if (debugOn) ui.setDebug('');
 
