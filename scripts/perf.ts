@@ -1,7 +1,7 @@
 // What a frame of the simulation costs on the processor, part by part, without a browser around
 // it (whose tabs are not given the processor evenly, and whose clock goes in steps of 0.1 ms).
 //
-//   node scripts/run.mjs scripts/perf.ts [march|rest|lift] [frames]
+//   node scripts/run.mjs scripts/perf.ts [march|rest|lift|held] [frames]
 //   node --cpu-prof --cpu-prof-dir=/tmp/lg/prof scripts/run.mjs scripts/perf.ts march 600
 import { BodyMesh } from '../src/body/bodyMesh';
 import { Balance } from '../src/body/balance';
@@ -10,7 +10,7 @@ import { PoseController } from '../src/body/ik';
 import { BodyCollider } from '../src/body/sdf';
 import { Skeleton } from '../src/body/skeleton';
 import { Hosiery } from '../src/sim/hosiery';
-import { Skirt } from '../src/sim/skirt';
+import { Skirt, SU, SV } from '../src/sim/skirt';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const what = process.argv[3] ?? 'march', frames = Number(process.argv[4] ?? 600);
@@ -29,7 +29,14 @@ skirt.skin = body;
 skirt.settle(col, skel);
 balance.alive = 0;
 
+/** where the hand took hold of the hem (held: at the side, and it goes on moving it about; the cloth is too strong to tear) */
+let hand: number[] | null = null, handT = 0;
+
 function frame(keepAwake: boolean) {
+  if (hand) {
+    handT += STEP;
+    skirt.moveGrab([hand[0] + 0.1 + 0.03 * Math.sin(handT * 3), hand[1] + 0.04 * Math.cos(handT * 2), hand[2] + 0.03 * Math.sin(handT * 5)]);
+  }
   pose.update(STEP);
   balance.pull = null;
   balance.update(STEP);
@@ -71,6 +78,12 @@ function watch(obj: any, names: string[], into: Record<string, number>, label: s
 
 pose.marching = what === 'march';
 if (what === 'lift') Object.assign(pose.target[0], { flex: 1.2, knee: 1.4, abd: 0.1 });
+if (what === 'held') {
+  const o = ((SV - 1) * SU + SU / 4) * 3;
+  hand = [skirt.pos[o], skirt.pos[o + 1], skirt.pos[o + 2]];
+  skirt.strength = 2.2;
+  if (!skirt.grab(hand)) throw new Error('held: nothing of the hem where the hand is');
+}
 for (let i = 0; i < 300; i++) frame(true);
 
 // the whole frame first, with nothing inside it timed
@@ -83,7 +96,7 @@ console.log(`  frame            ${mean.toFixed(3)} ms mean, ${whole[frames >> 1]
 
 // Two ways of doing the same thing, timed against each other in turns (so that whatever else the
 // machine is doing weighs on both alike):  AB=<what> node scripts/run.mjs scripts/perf.ts march 1200
-// (short: the collider's short way; legacy: the skirt solved cell by cell; kernel: its inner loops in WebAssembly)
+// (short: the collider's short way; legacy: the skirt solved cell by cell also where no hand holds it; kernel: its inner loops in WebAssembly)
 const AB: Record<string, (on: boolean) => void> = {
   short: (on) => { (col as any).short = on; },
   legacy: (on) => { (skirt as any).legacy = !on; },
@@ -95,8 +108,8 @@ if (process.env.AB) {
   const t: Record<string, number>[] = [{}, {}];
   let which = 0;
   const into = new Proxy({}, { get: (_, k: string) => t[which][k] ?? 0, set: (_, k: string, v) => { t[which][k] = v; return true; } }) as Record<string, number>;
-  watch(skirt, ['step', 'integrate', 'solve', 'hoop', 'collide', 'hashSkin', 'finish'], into, 'skirt');
-  watch((skirt as any).kern, ['advance'], into, 'kernel');
+  watch(skirt, ['step', 'integrate', 'solve', 'solveCells', 'hoop', 'collide', 'hashSkin', 'finish'], into, 'skirt');
+  watch((skirt as any).kern, ['advance', 'advanceHeld'], into, 'kernel');
   watch(body, ['skin'], into, 'body');
   watch(hos, ['step'], into, 'tights');
   const n = [0, 0], whole = [0, 0];
@@ -115,7 +128,8 @@ if (process.env.AB) {
   set(true);
   console.log(`A/B ${process.env.AB}: off | on  (ms per frame, ${n[0]} + ${n[1]} frames)`);
   console.log(`  frame                  ${(whole[0] / n[0]).toFixed(3)} | ${(whole[1] / n[1]).toFixed(3)}`);
-  for (const k of Object.keys(t[0])) console.log(`  ${k.padEnd(22)} ${(t[0][k] / n[0]).toFixed(3)} | ${(t[1][k] / n[1]).toFixed(3)}`);
+  // (what was not run at all on one side has no time there)
+  for (const k of new Set([...Object.keys(t[0]), ...Object.keys(t[1])])) console.log(`  ${k.padEnd(22)} ${((t[0][k] ?? 0) / n[0]).toFixed(3)} | ${((t[1][k] ?? 0) / n[1]).toFixed(3)}`);
   process.exit(0);
 }
 
@@ -123,8 +137,8 @@ if (!process.execArgv.some((a) => a.startsWith('--cpu-prof'))) {
   const t: Record<string, number> = {};
   watch(body, ['skin'], t, 'body');
   watch(body.flesh, ['shape'], t, 'flesh');
-  watch(skirt, ['step', 'integrate', 'solve', 'hoop', 'collide', 'finish', 'bodyWent', 'hashSkin', 'updateNormals', 'updatePleats', 'updateSpan', 'updateDetached'], t, 'skirt');
-  watch((skirt as any).kern, ['advance'], t, 'kernel');
+  watch(skirt, ['step', 'integrate', 'solve', 'solveCells', 'hoop', 'collide', 'finish', 'bodyWent', 'hashSkin', 'updateNormals', 'updatePleats', 'updateSpan', 'updateDetached'], t, 'skirt');
+  watch((skirt as any).kern, ['advance', 'advanceHeld'], t, 'kernel');
   watch(hos, ['step'], t, 'tights');
   watch(balance, ['update'], t, 'balance');
   watch(pose, ['update'], t, 'pose');

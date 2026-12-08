@@ -1,5 +1,6 @@
 // The skirt's inner loops in WebAssembly (src/sim/skirtKernel.c) against the script they stand
-// in for (Skirt.integrate() and Skirt.solve()): npm test
+// in for (Skirt.integrate() and Skirt.solve(); for cloth in a hand Skirt.applyGrab() and
+// Skirt.solveCells()): npm test
 //
 // 1. What is carried along (skirtKernelCode.ts) was built from the source as it is now.
 // 2. A substep by the kernel leaves the cloth where a substep in script leaves it, to within
@@ -7,6 +8,11 @@
 // 3. Whole steps (with the body in the way) stay together as long as nothing is decided
 //    differently, and the cloth comes to rest in the same shape.
 // 4. Without a kernel the skirt works itself out in script, to the same numbers exactly.
+// 5. In a hand the same holds of a substep, whole cloth and torn; and the kernel finds the very
+//    threads about to give that the script finds, in the same order (it works several rows at
+//    once where the script goes cell after cell: see cells() in skirtKernel.c).
+// 6. Pulled the same way, the cloth tears as much in the kernel as in script.
+// 7. A hand that holds more than the kernel has room for is worked in script.
 
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -76,6 +82,73 @@ function substep(s: Skirt, went: boolean): { strain: number; low: number } {
   x.nCand = 0;
   x.solve();
   return { strain: x.evStrain, low: x.lowY };
+}
+
+/** one substep in a hand and nothing else, by the kernel or in script, with threads free to give or not; the same, and how many are about to give */
+function heldSubstep(s: Skirt, went: boolean, tears: boolean): { strain: number; low: number; found: number } {
+  const x = s as any;
+  if (!s.script) {
+    if (x.linkDirty) x.relink();
+    x.kern.tune(x.restV, x.openH, x.bendH / 12, x.shearC, x.bendV, 1 / 26, 1 / 5, 9.81, 7.0, 0.5);
+    x.kern.grip(true, x.grabAt[0], x.grabAt[1], x.grabAt[2], s.strength);
+    const strain = x.kern.advanceHeld(s.n, H, went, tears);
+    return { strain, low: x.kern.low, found: x.kern.found };
+  }
+  x.evStrain = 0;
+  x.nCand = 0;
+  x.integrate(H, went);
+  x.applyGrab();
+  x.solveCells();
+  // (the script lists the threads about to give in every substep, and uses the list in every third)
+  return { strain: x.evStrain, low: x.lowY, found: tears ? x.nCand : 0 };
+}
+
+/**
+ * Two skirts in the same state, one for the kernel and one for the script, each in a hand: the
+ * state a pull has come to after `frames` steps of it, with the hand moved `on` from there.
+ */
+function inHand(row: number, column: number, by: number[], over: number, frames: number, on: number[], strength: number): { a: Skirt; b: Skirt; gave: number } {
+  const a = skirt(false), b = skirt(true);
+  a.strength = b.strength = strength;
+  a.settle(col, skel, 60);
+  const o = (row * SU + column) * 3, from = [a.pos[o], a.pos[o + 1], a.pos[o + 2]];
+  expect(a.grab(from)).toBe(true);
+  for (let i = 1; i <= frames; i++) {
+    const t = Math.min(1, i / over);
+    a.moveGrab([from[0] + by[0] * t, from[1] + by[1] * t, from[2] + by[2] * t]);
+    a.step(STEP, col, skel, bodyStep());
+  }
+  const gave = a.evSplits, hand = ((a as any).grabAt as number[]).slice();
+  a.release();
+  const snap = a.snapshot();
+  for (const s of [a, b]) {
+    s.restore(snap);
+    expect(s.grab(hand)).toBe(true);
+    (s as any).grabAt = [hand[0] + on[0], hand[1] + on[1], hand[2] + on[2]];
+  }
+  expect(apart(a, b)).toBe(0);
+  expect((a as any).kernHolds).toBe(true);
+  return { a, b, gave };
+}
+
+/** three substeps in a hand, by the kernel and in script: the cloth is left in the same place, and the same threads are about to give */
+function sameInHand(a: Skirt, b: Skirt): number[] {
+  const found: number[] = [];
+  for (const [went, tears] of [[false, true], [true, false], [true, true]]) {
+    const ka = heldSubstep(a, went, tears), kb = heldSubstep(b, went, tears);
+    expect(apart(a, b)).toBeLessThan(1e-6);
+    expect(Math.abs(ka.low - kb.low)).toBeLessThan(1e-6);
+    expect(Math.abs(ka.strain - kb.strain)).toBeLessThan(1e-4 * Math.max(1, kb.strain));
+    expect(ka.found).toBe(kb.found);
+    const xa = a as any, xb = b as any;
+    for (let k = 0; k < kb.found; k++) {
+      expect(xa.candA[k]).toBe(xb.candA[k]);
+      expect(xa.candB[k]).toBe(xb.candB[k]);
+      expect(Math.abs(xa.candS[k] - xb.candS[k]) / xb.candS[k]).toBeLessThan(1e-4);
+    }
+    if (tears) found.push(kb.found);
+  }
+  return found;
 }
 
 /** pull the cloth by a particle, hold it, and let go; how many threads gave */
@@ -179,6 +252,66 @@ describe('skirt kernel', () => {
     }
     expect(slept[0]).toBeGreaterThan(0);
     expect(Math.abs(slept[0] - slept[1])).toBeLessThanOrEqual(5);
+  });
+
+  it('moves whole cloth in a hand on as the script does', () => {
+    // the hem lifted at the back, and held out at the side: strained, and nothing gives
+    for (const [column, by, on] of [[84, [0, 0.2, -0.1], [0, 0.01, 0]], [42, [0.12, 0.05, 0], [0.02, 0, 0]]] as [number, number[], number[]][]) {
+      const { a, b, gave } = inHand(29, column, by, 30, 40, on, 2.2);
+      expect(gave).toBe(0);
+      expect(sameInHand(a, b)).toEqual([0, 0]);
+      // (pulled: its threads are strained)
+      expect((b as any).evStrain).toBeGreaterThan(1.2);
+    }
+  });
+
+  it('moves torn cloth in a hand on as the script does, and finds the same threads about to give', () => {
+    // early in a pull that tears, and late in it: by then more threads are about to give than are listed
+    const early = inHand(18, 84, [0, -0.25, 0.3], 24, 12, [0, -0.01, 0.012], 1);
+    expect(early.gave).toBeGreaterThan(10);
+    const few = sameInHand(early.a, early.b);
+    expect(Math.min(...few)).toBeGreaterThan(20);
+    const late = inHand(18, 84, [0, -0.25, 0.3], 24, 30, [0, -0.02, 0.02], 1);
+    expect(late.gave).toBeGreaterThan(50);
+    expect(sameInHand(late.a, late.b)).toEqual([48, 48]);
+    // and with cloth that gives more easily, torn elsewhere
+    const weak = inHand(12, 30, [0.3, 0.2, 0.25], 16, 14, [0.03, 0.02, 0.02], 0.5);
+    expect(weak.gave).toBeGreaterThan(20);
+    expect(Math.min(...sameInHand(weak.a, weak.b))).toBeGreaterThan(20);
+  });
+
+  it('tears as much in a hand as the script does', () => {
+    const gave = [0, 0];
+    for (const script of [false, true]) {
+      const s = skirt(script);
+      s.settle(col, skel, 60);
+      gave[script ? 1 : 0] = pull(s, 18, 84, [0, -0.25, 0.3], 24, 20) + pull(s, 24, 20, [0.3, -0.1, 0.1], 20, 25);
+    }
+    expect(gave[1]).toBeGreaterThan(100);
+    // (which thread gives next hangs on the last bit of a number, so the two part ways; taken a cell
+    // or two at a time and not cell after cell, the cloth tears half as much again)
+    expect(Math.abs(gave[0] - gave[1]) / gave[1]).toBeLessThan(0.15);
+  }, 30000);
+
+  it('leaves a hand that holds more than it has room for to the script', () => {
+    const a = skirt(false), b = skirt(true);
+    const kern = (a as any).kern;
+    expect(kern.hold(new Array(1025).fill(SU), new Array(3075).fill(0), new Array(1025).fill(0.5))).toBe(false);
+    expect(kern.hold([SU, SU + 1], [0, 0, 0, 0, 0, 0], [0.5, 0.5])).toBe(true);
+    // (two skirts as they are made, so that nothing but the hand has ever been worked in either)
+    const o = (29 * SU + 42) * 3, from = [a.pos[o], a.pos[o + 1], a.pos[o + 2]];
+    for (const s of [a, b]) expect(s.grab(from)).toBe(true);
+    expect((a as any).kernHolds).toBe(true);
+    // as if the kernel had refused it
+    (a as any).kernHolds = false;
+    for (let i = 1; i <= 5; i++) {
+      for (const s of [a, b]) {
+        s.moveGrab([from[0] + 0.01 * i, from[1], from[2]]);
+        s.step(STEP, col, skel, 0);
+      }
+    }
+    expect(a.n).toBe(b.n);
+    for (let k = 0; k < a.n * 3; k++) expect(a.pos[k]).toBe(b.pos[k]);
   });
 
   it('is done without where there is none: the same numbers in script', async () => {

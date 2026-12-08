@@ -79,13 +79,13 @@ const median = (a: number[]) => {
 export function skirtTimes(lab: Lab, what = 'rest', steps = 120, awake = true) {
   scene(lab, what);
   const sk = lab.skirt, col = lab.collider;
-  const names = ['step', 'integrate', 'solve', 'solveOld', 'hoop', 'collide', 'finish', 'bodyWent', 'updateNormals', 'hashSkin', 'updateDetached', 'applyTears', 'applyGrab', 'ride', 'floor'];
+  const names = ['step', 'integrate', 'solve', 'solveCells', 'hoop', 'collide', 'finish', 'bodyWent', 'updateNormals', 'hashSkin', 'updateDetached', 'applyTears', 'applyGrab', 'ride', 'floor'];
   const per: Record<string, number[]> = {};
   const go = () => { if (awake) sk.wake(); lab.tick(1); };
   let sdf = 0, grad = 0;
   {
-    // (`kernel`: the substeps that are taken in WebAssembly, in place of integrate and solve)
-    const a = watch(sk, names), b = watch(col, ['sdf', 'gradient']), k = sk.kern ? watch(sk.kern, ['advance']) : null;
+    // (`kernel`: the substeps that are taken in WebAssembly, in place of integrate and solve, or in a hand of those and applyGrab and solveCells)
+    const a = watch(sk, names), b = watch(col, ['sdf', 'gradient']), k = sk.kern ? watch(sk.kern, ['advance', 'advanceHeld']) : null;
     try {
       // (the methods have just been replaced: the first steps after that are slow)
       for (let i = 0; i < 20; i++) go();
@@ -95,7 +95,7 @@ export function skirtTimes(lab: Lab, what = 'rest', steps = 120, awake = true) {
         const t = a.take(), c = b.take(), w = k?.take();
         sdf += c['sdf#']; grad += c['gradient#'];
         for (const k of Object.keys(t)) if (!k.endsWith('#') && t[k + '#'] > 0) (per[k] ??= []).push(t[k]);
-        if (w && w['advance#'] > 0) (per.kernel ??= []).push(w.advance);
+        if (w && w['advance#'] + w['advanceHeld#'] > 0) (per.kernel ??= []).push(w.advance + w.advanceHeld);
       }
     } finally { a.remove(); b.remove(); k?.remove(); }
   }

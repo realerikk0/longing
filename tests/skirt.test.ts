@@ -358,19 +358,27 @@ describe('a skirt mended', () => {
   const F = figure();
 
   it('comes home where it was strung through the body', () => {
-    // (as the hand of old left it, which went through the body: the same pull)
-    const s = F.skirt({ reach: reachOfOld }), never = F.skirt();
-    s.strength = 50;
-    const from = where(s, 19, 78), by = [0.183, -0.035, 0.402];
-    expect(s.grab(from)).toBe(true);
-    F.go([s], 39, (i) => {
-      const t = Math.min(1, (i + 1) / 12);
-      s.moveGrab([from[0] + by[0] * t, from[1] + by[1] * t, from[2] + by[2] * t]);
-    });
-    s.release();
-    F.go([s, never], 200);
-    expect(s.asleep).toBe(false);
-    expect(strained(s)).toBeGreaterThan(5);
+    // (As the hand of old left it, which went through the body: much the same pull. Whether the
+    // cloth is then left strung through the body or comes out of it again hangs on the last bit
+    // of a number; the first of a few such pulls that leaves it strung is taken.)
+    const never = F.skirt();
+    let strung: Skirt | null = null;
+    for (const across of [0.186, 0.185, 0.187, 0.188]) {
+      const t = F.skirt({ reach: reachOfOld });
+      t.strength = 50;
+      const from = where(t, 19, 78), by = [across, -0.035, 0.402];
+      expect(t.grab(from)).toBe(true);
+      F.go([t], 39, (i) => {
+        const k = Math.min(1, (i + 1) / 12);
+        t.moveGrab([from[0] + by[0] * k, from[1] + by[1] * k, from[2] + by[2] * k]);
+      });
+      t.release();
+      F.go([t], 200);
+      expect(t.evSplits).toBe(0);
+      if (!t.asleep && strained(t) > 5) { strung = t; break; }
+    }
+    expect(strung).not.toBeNull();
+    const s = strung!;
     expect(rowsApart(s, never)).toBeGreaterThan(0.01);
     s.mend();
     let slept = -1;

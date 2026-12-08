@@ -107,7 +107,8 @@ export class Skirt {
   /**
    * The inner loops in WebAssembly, where that is to be had (skirtKernel.ts): a substep on and
    * the pass over what holds the cloth together, three times as fast as integrate() and solve()
-   * here do the same. What it works on lies in its memory (f32() and the others).
+   * here do the same, and as applyGrab() and solveCells() do it for cloth in a hand. What it
+   * works on lies in its memory (f32() and the others).
    */
   private kern = openKernel();
   /** set to work the cloth out in script all the same (for comparing) */
@@ -121,9 +122,9 @@ export class Skirt {
   ang = new Float32Array(this.cap * 2);
   tear = new Float32Array(this.cap);
   fade = new Float32Array(this.cap).fill(1);
-  weak = new Uint8Array(this.cap);
-  rowP = new Uint8Array(this.cap);
-  vc = new Int32Array(this.cap * 4).fill(-1);
+  weak = this.u8(this.cap);
+  rowP = this.u8(this.cap);
+  vc = this.i32(this.cap * 4).fill(-1);
   nInc = this.u8(this.cap);
   /** how much room a particle has under it before it touches the body, at the least (metres; none: it touches) */
   private slack = new Float32Array(this.cap);
@@ -262,19 +263,22 @@ export class Skirt {
   /** tear resistance multiplier (UI) */
   strength = 1;
 
-  // grab
+  // grab: the particles the hand holds, where each was from the hand when it took them, and how
+  // much of the way back there each is brought in a substep (the more the nearer the hand)
   private grabIds: number[] = [];
   private grabOff: number[] = [];
-  private grabW: number[] = [];
+  private grabBy: number[] = [];
+  /** the kernel has been given what is held (it has room for it: see SkirtKernel.hold()) */
+  private kernHolds = false;
   private grabTarget = [0, 0, 0];
   /** where the hand is: where it is wanted (grabTarget), as far as the body lets it go there (see reach()) */
   private grabAt = [0, 0, 0];
   private grabNext = [0, 0, 0];
 
   // tear candidates of the current substep
-  private candA = new Int32Array(MAX_CAND);
-  private candB = new Int32Array(MAX_CAND);
-  private candS = new Float32Array(MAX_CAND);
+  private candA = this.i32(MAX_CAND);
+  private candB = this.i32(MAX_CAND);
+  private candS = this.f32(MAX_CAND);
   private nCand = 0;
 
   // events for audio / undo
@@ -364,8 +368,8 @@ export class Skirt {
     this.updateNormals();
     this.updatePleats();
     this.rebuildIndex();
-    const { pos, prev, vel, nrm, invM, nInc, cc, link, nextU, nextL, below2, restH } = this;
-    this.kern?.setup(SU, SV, this.cap, { pos, prev, vel, nrm, invM, nInc, cc, link, nextU, nextL, below2, restH });
+    const { pos, prev, vel, nrm, invM, nInc, cc, link, nextU, nextL, below2, restH, rowP, weak, vc, candA, candB, candS } = this;
+    this.kern?.setup(SU, SV, this.cap, { pos, prev, vel, nrm, invM, nInc, cc, link, nextU, nextL, below2, restH, rowP, weak, vc, candA, candB, candS });
   }
 
   // (arrays the kernel works on are allotted in its memory, where there is one)
@@ -463,27 +467,35 @@ export class Skirt {
       this.turn++;
     }
     this.evStrain = 0;
-    // (In a hand the cloth is solved cell after cell, as it always was: what is pulled at one
+    // (In a hand the cloth is solved cell after cell (solveCells()): what is pulled at one
     // place then goes round the whole row within a pass, and how soon a thread gives under
-    // the pull was set by that. The quicker way passes it on a cell or two at a time, which
+    // the pull was set by that. The other way passes it on a cell or two at a time, which
     // is all the same to cloth that hangs or swings, but tears half as much again.)
-    const cellwise = this.legacy || this.grabIds.length > 0;
-    const kern = cellwise || this.script ? null : this.kern;
+    const held = this.grabIds.length > 0, cellwise = this.legacy || held;
+    const kern = this.script || (held && !this.kernHolds) ? null : this.kern;
     if (kern) {
       if (this.linkDirty) this.relink();
       kern.tune(this.restV, this.openH, this.bendH / 12, this.shearC, this.bendV, 1 / (2 + PLEAT_C), 1 / (2 + PRESS_C), GRAVITY, AIR_N, AIR_T);
+      if (cellwise) kern.grip(held, this.grabAt[0], this.grabAt[1], this.grabAt[2], this.strength);
     }
     for (let s = 0; s < SUB; s++) {
       this.nCand = 0;
       if (kern) {
-        // integrate() and solve(), in one go
-        const strain = kern.advance(this.n, h, s > 0);
+        let strain: number;
+        if (cellwise) {
+          // (a thread that gave has changed which cells hang together)
+          if (this.linkDirty) this.relink();
+          // integrate(), applyGrab() and solveCells(), in one go; the threads about to give are
+          // listed in the substeps in which one may (every third: see below)
+          strain = kern.advanceHeld(this.n, h, s > 0, held && s % 3 === 0);
+          this.nCand = kern.found;
+        } else strain = kern.advance(this.n, h, s > 0); // integrate() and solve(), in one go
         if (strain > this.evStrain) this.evStrain = strain;
         this.lowY = kern.low;
       } else {
         this.integrate(h, s > 0);
         this.applyGrab();
-        if (cellwise) this.solveOld();
+        if (cellwise) this.solveCells();
         else this.solve();
       }
       this.hoop();
@@ -810,8 +822,7 @@ export class Skirt {
   private applyGrab() {
     const { pos } = this, at = this.grabAt;
     for (let k = 0; k < this.grabIds.length; k++) {
-      const p = this.grabIds[k] * 3;
-      const f = 0.12 + 0.5 * this.grabW[k];
+      const p = this.grabIds[k] * 3, f = this.grabBy[k];
       pos[p] += (at[0] + this.grabOff[k * 3] - pos[p]) * f;
       pos[p + 1] += (at[1] + this.grabOff[k * 3 + 1] - pos[p + 1]) * f;
       pos[p + 2] += (at[2] + this.grabOff[k * 3 + 2] - pos[p + 2]) * f;
@@ -925,29 +936,41 @@ export class Skirt {
     pos[qo] -= 4 * wq * hx; pos[qo + 1] -= 4 * wq * hy; pos[qo + 2] -= 4 * wq * hz;
   }
 
-  private solveOld() {
-    const { cc, alive, restV, nCells } = this;
+  /**
+   * One pass over what holds the cloth together, cell after cell: every bond of a cell, then the
+   * next cell round the skirt, and row after row from the waist down. What is pulled at one
+   * place has then gone round its whole row and down to the hem within the pass: it is how cloth
+   * in a hand is worked (see step()).
+   *
+   * A row begins one cell further round than the row above it began. That is all the same to
+   * the cloth, and lets the kernel work several rows at once to the very same end (cells() in
+   * skirtKernel.c, which is this pass: keep the two in step).
+   */
+  private solveCells() {
+    const { cc, alive, restV } = this;
     const lastRow = SV - 2, kH = this.bendH;
-    for (let c = 0; c < nCells; c++) {
-      if (!alive[c]) continue;
-      const c4 = c * 4;
-      const a = cc[c4], b = cc[c4 + 1], d = cc[c4 + 2], e = cc[c4 + 3];
-      const r = (c / SU) | 0, i = c - r * SU;
-      this.weft(a, b, r, false);
-      this.edge(a, d, restV, false);
-      const cb = c + SU;
-      const sharedBelow = r < lastRow && alive[cb] && cc[cb * 4] === d && cc[cb * 4 + 1] === e;
-      if (!sharedBelow) this.weft(d, e, r + 1, r === lastRow);
-      const cr = r * SU + ((i + 1) % SU);
-      const sharedRight = alive[cr] && cc[cr * 4] === b && cc[cr * 4 + 2] === e;
-      if (!sharedRight) this.edge(b, e, restV, false);
-      this.square(a, b, d, e);
-      // bending across neighbouring cells that are still joined
-      if (sharedRight) {
-        this.flat(a, b, cc[cr * 4 + 1], kH);
-        if (r === lastRow) this.flat(d, e, cc[cr * 4 + 3], kH);
+    for (let r = 0; r <= lastRow; r++) {
+      for (let m = 0, i = r % SU; m < SU; m++, i = i + 1 === SU ? 0 : i + 1) {
+        const c = r * SU + i;
+        if (!alive[c]) continue;
+        const c4 = c * 4;
+        const a = cc[c4], b = cc[c4 + 1], d = cc[c4 + 2], e = cc[c4 + 3];
+        this.weft(a, b, r, false);
+        this.edge(a, d, restV, false);
+        const cb = c + SU;
+        const sharedBelow = r < lastRow && alive[cb] && cc[cb * 4] === d && cc[cb * 4 + 1] === e;
+        if (!sharedBelow) this.weft(d, e, r + 1, r === lastRow);
+        const cr = r * SU + ((i + 1) % SU);
+        const sharedRight = alive[cr] && cc[cr * 4] === b && cc[cr * 4 + 2] === e;
+        if (!sharedRight) this.edge(b, e, restV, false);
+        this.square(a, b, d, e);
+        // bending across neighbouring cells that are still joined
+        if (sharedRight) {
+          this.flat(a, b, cc[cr * 4 + 1], kH);
+          if (r === lastRow) this.flat(d, e, cc[cr * 4 + 3], kH);
+        }
+        if (sharedBelow) this.soft(a, cc[cb * 4 + 2], 2 * restV, this.bendV);
       }
-      if (sharedBelow) this.soft(a, cc[cb * 4 + 2], 2 * restV, this.bendV);
     }
   }
 
@@ -1610,7 +1633,7 @@ export class Skirt {
   grab(point: number[]): boolean {
     this.grabIds = [];
     this.grabOff = [];
-    this.grabW = [];
+    this.grabBy = [];
     const R = 0.034;
     for (let p = SU; p < this.n; p++) {
       if (this.nInc[p] === 0 || this.invM[p] === 0) continue;
@@ -1619,11 +1642,12 @@ export class Skirt {
       if (d < R) {
         this.grabIds.push(p);
         this.grabOff.push(dx, dy, dz);
-        this.grabW.push(1 - d / R);
+        this.grabBy.push(0.12 + 0.5 * (1 - d / R));
       }
     }
     this.grabTarget = [point[0], point[1], point[2]];
     this.grabAt = [point[0], point[1], point[2]];
+    this.kernHolds = this.kern !== null && this.kern.hold(this.grabIds, this.grabOff, this.grabBy);
     this.topoDirty = true;
     if (this.grabIds.length > 0) this.wake();
     return this.grabIds.length > 0;
