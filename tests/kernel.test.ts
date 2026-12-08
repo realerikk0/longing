@@ -13,6 +13,8 @@
 //    once where the script goes cell after cell: see cells() in skirtKernel.c).
 // 6. Pulled the same way, the cloth tears as much in the kernel as in script.
 // 7. A hand that holds more than the kernel has room for is worked in script.
+// 8. No particle is carried on faster than it may be (SPEED_MOST in skirt.ts), and none of a rag
+//    faster than a rag may (RAG_MOST): in the kernel as in script.
 
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -74,7 +76,7 @@ function substep(s: Skirt, went: boolean): { strain: number; low: number } {
   const x = s as any;
   if (!s.script) {
     if (x.linkDirty) x.relink();
-    x.kern.tune(x.restV, x.openH, x.bendH / 12, x.shearC, x.bendV, 1 / 26, 1 / 5, 9.81, 7.0, 0.5);
+    x.kern.tune(x.restV, x.openH, x.bendH / 12, x.shearC, x.bendV, 1 / 26, 1 / 5, 9.81, 7.0, 0.5, 25, 6);
     return { strain: x.kern.advance(s.n, H, went), low: x.kern.low };
   }
   x.evStrain = 0;
@@ -89,7 +91,7 @@ function heldSubstep(s: Skirt, went: boolean, tears: boolean): { strain: number;
   const x = s as any;
   if (!s.script) {
     if (x.linkDirty) x.relink();
-    x.kern.tune(x.restV, x.openH, x.bendH / 12, x.shearC, x.bendV, 1 / 26, 1 / 5, 9.81, 7.0, 0.5);
+    x.kern.tune(x.restV, x.openH, x.bendH / 12, x.shearC, x.bendV, 1 / 26, 1 / 5, 9.81, 7.0, 0.5, 25, 6);
     x.kern.grip(true, x.grabAt[0], x.grabAt[1], x.grabAt[2], s.strength);
     const strain = x.kern.advanceHeld(s.n, H, went, tears);
     return { strain, low: x.kern.low, found: x.kern.found };
@@ -292,6 +294,43 @@ describe('skirt kernel', () => {
     // or two at a time and not cell after cell, the cloth tears half as much again)
     expect(Math.abs(gave[0] - gave[1]) / gave[1]).toBeLessThan(0.15);
   }, 30000);
+
+  it('carries no particle on faster than it may, nor one of a rag than a rag may, as the script does', () => {
+    const a = skirt(false), b = skirt(true), c = skirt(true);
+    a.settle(col, skel, 30);
+    const snap = a.snapshot();
+    // Two patches of the hem, at the side and at the back, thrown outward at 40 to 360 m/s, as threads strained
+    // many times over throw what they hold: left to it they would be 8 to 75 cm away a substep on. The one at the
+    // back is as if torn off.
+    const thrown: number[] = [], rag: number[] = [];
+    for (const first of [40, 82]) for (let r = 23; r < 28; r++) for (let i = first; i < first + 5; i++) {
+      const p = r * SU + i, o = p * 3, sp = 40 * (1 + (r - 23) + (i - first));
+      const out = Math.hypot(snap.pos[o], snap.pos[o + 2]);
+      snap.vel[o] = (snap.pos[o] / out) * sp; snap.vel[o + 1] = 0.3 * sp; snap.vel[o + 2] = (snap.pos[o + 2] / out) * sp;
+      (first === 40 ? thrown : rag).push(p);
+    }
+    for (const s of [a, b, c]) {
+      s.restore(snap);
+      for (const p of rag) (s as any).loose[p] = 1;
+    }
+    expect(apart(a, b)).toBe(0);
+    // in script, moved on and nothing else: 25 m/s and 6 m/s, to the last bit of a number; and nothing else faster
+    (c as any).integrate(H, false);
+    const went = (p: number): number => Math.hypot(c.pos[p * 3] - snap.pos[p * 3], c.pos[p * 3 + 1] - snap.pos[p * 3 + 1], c.pos[p * 3 + 2] - snap.pos[p * 3 + 2]) / H;
+    for (const p of thrown) expect(went(p)).toBeCloseTo(25, 3);
+    for (const p of rag) expect(went(p)).toBeCloseTo(6, 3);
+    for (let p = SU; p < c.n; p++) expect(went(p)).toBeLessThan(25.001);
+    // and the kernel leaves the cloth where the script leaves it: thrown, and fetched back by its threads
+    for (const w of [false, true, true]) {
+      const ka = substep(a, w), kb = substep(b, w);
+      expect(apart(a, b)).toBeLessThan(1e-6);
+      expect(kb.strain).toBeGreaterThan(2);
+      expect(Math.abs(ka.strain - kb.strain) / kb.strain).toBeLessThan(1e-4);
+    }
+    // (they went where they were thrown, as far as they might)
+    const o = thrown[12] * 3;
+    expect(Math.hypot(b.pos[o] - snap.pos[o], b.pos[o + 2] - snap.pos[o + 2])).toBeGreaterThan(0.02);
+  });
 
   it('leaves a hand that holds more than it has room for to the script', () => {
     const a = skirt(false), b = skirt(true);

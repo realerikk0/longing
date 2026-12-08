@@ -49,6 +49,20 @@ const HAND_PACE = 0.01, HAND_MOST = 96, HAND_OFF = 0.0005, HAND_SLIDE = 0.05, HA
 const SUB = 8;
 /** how the cloth falls (m/s²), and how the air holds it back: across its face, and along it (per second) */
 const GRAVITY = 9.81, AIR_N = 7.0, AIR_T = 0.5;
+// No particle goes on faster than SPEED_MOST (m/s; integrate()). How fast a particle goes is how
+// far the substep before brought it, and that is not only how it flew: the threads that hold
+// it, the hand and the body under it put it where it has to be, and all of that is speed in the
+// substep after. In cloth strained many times over what it bears (a hand that tears away faster
+// than threads may give) the two feed each other: what the threads fetch back flies on past
+// where it belongs, is fetched back harder for it, and within a few substeps the cloth goes at
+// hundreds of metres a second and is flung across the room. Cloth that hangs, swings or is
+// thrown about by the legs does not come to 20 m/s.
+const SPEED_MOST = 25;
+// What is torn off (a rag: nothing joins it to the waist or to the hand any more) goes on no
+// faster than RAG_MOST (m/s). It comes off cloth strained like that with whatever a thread had
+// thrown it last: scraps of a few cells left at 10 to 25 m/s and came down 5 to 15 m away. A rag
+// falls, and is flicked aside; from the waist to the floor it falls to 4.4 m/s.
+const RAG_MOST = 6;
 const MARGIN = 0.0065;
 const MAX_CAND = 48;
 // How much room a particle must be known to have under it for the body not to be looked at
@@ -126,6 +140,8 @@ export class Skirt {
   rowP = this.u8(this.cap);
   vc = this.i32(this.cap * 4).fill(-1);
   nInc = this.u8(this.cap);
+  /** the particle is of a rag: of cloth torn off, that hangs on nothing any more (see updateDetached()) */
+  private loose = this.u8(this.cap);
   /** how much room a particle has under it before it touches the body, at the least (metres; none: it touches) */
   private slack = new Float32Array(this.cap);
   /** where the particle was when that was measured: it has that room less as far as it has gone from there */
@@ -368,8 +384,8 @@ export class Skirt {
     this.updateNormals();
     this.updatePleats();
     this.rebuildIndex();
-    const { pos, prev, vel, nrm, invM, nInc, cc, link, nextU, nextL, below2, restH, rowP, weak, vc, candA, candB, candS } = this;
-    this.kern?.setup(SU, SV, this.cap, { pos, prev, vel, nrm, invM, nInc, cc, link, nextU, nextL, below2, restH, rowP, weak, vc, candA, candB, candS });
+    const { pos, prev, vel, nrm, invM, nInc, loose, cc, link, nextU, nextL, below2, restH, rowP, weak, vc, candA, candB, candS } = this;
+    this.kern?.setup(SU, SV, this.cap, { pos, prev, vel, nrm, invM, nInc, loose, cc, link, nextU, nextL, below2, restH, rowP, weak, vc, candA, candB, candS });
   }
 
   // (arrays the kernel works on are allotted in its memory, where there is one)
@@ -475,7 +491,7 @@ export class Skirt {
     const kern = this.script || (held && !this.kernHolds) ? null : this.kern;
     if (kern) {
       if (this.linkDirty) this.relink();
-      kern.tune(this.restV, this.openH, this.bendH / 12, this.shearC, this.bendV, 1 / (2 + PLEAT_C), 1 / (2 + PRESS_C), GRAVITY, AIR_N, AIR_T);
+      kern.tune(this.restV, this.openH, this.bendH / 12, this.shearC, this.bendV, 1 / (2 + PLEAT_C), 1 / (2 + PRESS_C), GRAVITY, AIR_N, AIR_T, SPEED_MOST, RAG_MOST);
       if (cellwise) kern.grip(held, this.grabAt[0], this.grabAt[1], this.grabAt[2], this.strength);
     }
     for (let s = 0; s < SUB; s++) {
@@ -585,10 +601,10 @@ export class Skirt {
   /**
    * A substep on: the particles go on as they went (with `went`, as the substep before left
    * them: from where they were to where they are; else as their speeds say), fall, and are
-   * held back by the air.
+   * held back by the air; none faster than SPEED_MOST, and none of a rag than RAG_MOST.
    */
   private integrate(h: number, went: boolean) {
-    const { pos, prev, vel, nrm, nInc, n } = this;
+    const { pos, prev, vel, nrm, nInc, loose, n } = this;
     const gh = -GRAVITY * h, ih = 1 / h;
     const fN = Math.min(1, AIR_N * h), fT = 1 - AIR_T * h;
     let low = 1;
@@ -604,6 +620,9 @@ export class Skirt {
       const nx = nrm[o], ny = nrm[o + 1], nz = nrm[o + 2];
       const vn = (vx * nx + vy * ny + vz * nz) * fN;
       vx = (vx - nx * vn) * fT; vy = (vy - ny * vn) * fT; vz = (vz - nz * vn) * fT;
+      // (and no faster than it may: SPEED_MOST, RAG_MOST)
+      const most = loose[p] === 1 ? RAG_MOST : SPEED_MOST, vv = vx * vx + vy * vy + vz * vz;
+      if (vv > most * most) { const k = most / Math.sqrt(vv); vx *= k; vy *= k; vz *= k; }
       prev[o] = x; prev[o + 1] = y; prev[o + 2] = z;
       const y1 = y + vy * h;
       pos[o] = x + vx * h; pos[o + 1] = y1; pos[o + 2] = z + vz * h;
@@ -1350,6 +1369,7 @@ export class Skirt {
     this.uv[a2 * 2] = this.uv[a * 2]; this.uv[a2 * 2 + 1] = this.uv[a * 2 + 1];
     this.ang[a2 * 2] = this.ang[a * 2]; this.ang[a2 * 2 + 1] = this.ang[a * 2 + 1];
     this.fade[a2] = this.fade[a];
+    this.loose[a2] = this.loose[a];
     this.slack[a2] = 0;
     this.room[a2] = this.room[a];
     this.planeBone[a2] = -1;
@@ -1411,6 +1431,10 @@ export class Skirt {
         if (!det) this.detachT[c] = 0;
         this.detached[c] = det;
       }
+      // (and which particles are of a rag: they go on no faster than RAG_MOST)
+      const loose = this.loose;
+      loose.fill(0, 0, this.n);
+      for (let c = 0; c < nCells; c++) if (this.detached[c]) for (let k = 0; k < 4; k++) loose[cc[c * 4 + k]] = 1;
     }
     let any = false;
     for (let c = 0; c < nCells; c++) {
@@ -1702,6 +1726,7 @@ export class Skirt {
     for (let c = 0; c < this.nCells; c++) if (!this.alive[c]) this.ringCut[(c / SU) | 0] = this.ringCut[((c / SU) | 0) + 1] = 1;
     this.detachT.fill(0);
     this.detached.fill(0);
+    this.loose.fill(0);
     this.slack.fill(0);
     this.homing = false;
     this.grabIds = [];

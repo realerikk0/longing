@@ -9,6 +9,9 @@
 // 3. The hand that holds the cloth does not go into the body, and the cloth with it: let go, the
 //    skirt hangs as one that was never touched.
 // 4. Mended, cloth that is strung through the body all the same is put home.
+// 5. Pulled away faster than its threads can give, the cloth does not burst: nothing of it goes on
+//    faster than SPEED_MOST (it used to end at a thousand metres a second).
+// 6. What is torn off goes on no faster than a rag may (RAG_MOST), however it was thrown.
 
 import { describe, expect, it } from 'vitest';
 import { BodyMesh } from '../src/body/bodyMesh';
@@ -307,6 +310,89 @@ describe('a skirt torn and dragged about by its rags', () => {
     // (60 cm from the axis and more: a rag or two flung off)
     expect(far).toBeLessThan(200);
   }, LONG);
+});
+
+describe('a skirt pulled away faster than its threads can give', () => {
+  it('does not burst', () => {
+    // The hem at the front taken and pulled round the hip and up, 44 cm in half a second, and held. Threads give
+    // three a step and no faster, so what is between the hand and the waist is strained ten and twenty times over
+    // for as long. (Late in the hold what the threads fetched back flew on past where it belonged and was fetched
+    // back harder for it: with these three pulls the cloth under the waist came to 670, 1190 and 670 m/s,
+    // strained 280 to 530 times over.)
+    const F = figure();
+    for (const across of [0.167, 0.168, 0.175]) {
+      const s = F.skirt();
+      F.go([s], 60);
+      const from = where(s, 23, 167), by = [across, 0.147, -0.381];
+      expect(s.grab(from)).toBe(true);
+      let fastest = 0, strain = 0, far = 0;
+      const look = () => {
+        for (let p = SU, o = SU * 3; p < s.n; p++, o += 3) {
+          if (s.nInc[p] === 0) continue;
+          expect(Number.isFinite(s.pos[o] + s.pos[o + 1] + s.pos[o + 2])).toBe(true);
+          fastest = Math.max(fastest, Math.hypot(s.vel[o], s.vel[o + 1], s.vel[o + 2]));
+          far = Math.max(far, Math.hypot(s.pos[o], s.pos[o + 2]));
+        }
+        strain = Math.max(strain, s.evStrain);
+      };
+      for (let i = 0; i < 29 + 17; i++) {
+        const t = Math.min(1, (i + 1) / 29);
+        s.moveGrab([from[0] + by[0] * t, from[1] + by[1] * t, from[2] + by[2] * t]);
+        F.go([s], 1);
+        look();
+      }
+      // (it tears as it did)
+      expect(s.evSplits).toBeGreaterThan(80);
+      expect(s.evSplits).toBeLessThan(125);
+      s.release();
+      for (let i = 0; i < 120; i++) {
+        F.go([s], 1);
+        look();
+      }
+      // (what a thread or the body does to a particle within a substep is still some tens of metres a second,
+      // and the cloth in the hand is strained as before: but neither runs away)
+      expect(fastest).toBeLessThan(150);
+      expect(strain).toBeLessThan(60);
+      // and no rag of it lies across the room
+      expect(far).toBeLessThan(5);
+    }
+  }, LONG);
+});
+
+describe('what is torn off the skirt', () => {
+  it('goes on no faster than a rag may, however it was thrown', () => {
+    const F = figure();
+    for (const script of [false, true]) {
+      const s = F.skirt({ script }), x = s as any;
+      // cut through all round, five rows above the hem: what is below hangs on nothing any more
+      for (let i = 0; i < SU; i++) expect(x.split(24 * SU + i, 25 * SU + i)).toBe(true);
+      s.wake();
+      F.go([s], 1);
+      // (the particles of the row cut through were made anew for the cells below it)
+      expect(s.n).toBe(SU * SV + SU);
+      for (let p = 0; p < s.n; p++) expect(x.loose[p]).toBe(p >= 25 * SU ? 1 : 0);
+      // thrown sideways at 30 m/s (half a metre in a step), and upward at 30 m/s, it goes a tenth of a metre
+      for (const [vx, vy] of [[30, 0], [0, 30]]) {
+        const was = s.pos.slice(0, s.n * 3);
+        for (let p = 25 * SU, o = p * 3; p < s.n; p++, o += 3) { s.vel[o] = vx; s.vel[o + 1] = vy; s.vel[o + 2] = 0; }
+        F.go([s], 1);
+        let gone = 0;
+        for (let p = 25 * SU, o = p * 3; p < s.n; p++, o += 3) gone += vx ? s.pos[o] - was[o] : s.pos[o + 1] - was[o + 1];
+        gone /= s.n - 25 * SU;
+        expect(gone).toBeGreaterThan(0.03);
+        expect(gone).toBeLessThan(6 * STEP * 1.02);
+      }
+      // and cloth that hangs on the waist yet, thrown like that, goes four times as far (it is fetched back by its threads)
+      const t = F.skirt({ script });
+      const was = t.pos.slice(0, t.n * 3);
+      for (let p = 25 * SU, o = p * 3; p < t.n; p++, o += 3) { t.vel[o] = 0; t.vel[o + 1] = 30; t.vel[o + 2] = 0; }
+      t.wake();
+      F.go([t], 1);
+      let gone = 0;
+      for (let p = 25 * SU, o = p * 3; p < t.n; p++, o += 3) gone += t.pos[o + 1] - was[o + 1];
+      expect(gone / (t.n - 25 * SU)).toBeGreaterThan(6 * STEP * 1.5);
+    }
+  });
 });
 
 describe('the hand that holds the skirt', () => {

@@ -6,9 +6,9 @@ import { KERNEL } from './skirtKernelCode';
 interface Exports {
   memory: WebAssembly.Memory;
   __heap_base: WebAssembly.Global;
-  setup(su: number, sv: number, pos: number, prev: number, vel: number, nrm: number, invM: number, nInc: number, cc: number, link: number, nextU: number, nextL: number, below2: number, restH: number, at: number): void;
+  setup(su: number, sv: number, pos: number, prev: number, vel: number, nrm: number, invM: number, nInc: number, cc: number, link: number, nextU: number, nextL: number, below2: number, restH: number, at: number, loose: number): void;
   setupHand(rowP: number, weak: number, vc: number, candA: number, candB: number, candS: number, heldIds: number, heldOff: number, heldBy: number, listA: number, listB: number, listS: number, listN: number): void;
-  tune(restV: number, openH: number, kF: number, shearC: number, bendV: number, kOpen: number, kPress: number, gravity: number, airN: number, airT: number): void;
+  tune(restV: number, openH: number, kF: number, shearC: number, bendV: number, kOpen: number, kPress: number, gravity: number, airN: number, airT: number, speedMost: number, ragMost: number): void;
   grip(count: number, x: number, y: number, z: number, strength: number): void;
   advance(n: number, h: number, went: number): number;
   advanceHeld(n: number, h: number, went: number, tears: number): number;
@@ -36,6 +36,8 @@ try {
 /** the arrays of a skirt that the kernel works on (they have been allotted in its memory: see f32() and the others) */
 export interface KernelArrays {
   pos: Float32Array; prev: Float32Array; vel: Float32Array; nrm: Float32Array; invM: Float32Array; nInc: Uint8Array;
+  /** which particles are of a rag (cloth torn off) */
+  loose: Uint8Array;
   cc: Int32Array; link: Uint8Array; nextU: Int32Array; nextL: Int32Array; below2: Int32Array; restH: Float32Array;
   // and for cloth in a hand, where threads may give: the row of a particle, whether a tear ends at
   // it, the cells it is a corner of; and the list of the threads about to give (as long as it is)
@@ -77,7 +79,7 @@ export class SkirtKernel {
     };
     // (cells(), in skirtKernel.c, takes these for granted)
     if (sv < 3 || su < 16) throw new Error('skirt kernel: too few rows or columns');
-    this.x.setup(su, sv, at(a.pos), at(a.prev), at(a.vel), at(a.nrm), at(a.invM), at(a.nInc), at(a.cc), at(a.link), at(a.nextU), at(a.nextL), at(a.below2), at(a.restH), this.room(cap * 16));
+    this.x.setup(su, sv, at(a.pos), at(a.prev), at(a.vel), at(a.nrm), at(a.invM), at(a.nInc), at(a.cc), at(a.link), at(a.nextU), at(a.nextL), at(a.below2), at(a.restH), this.room(cap * 16), at(a.loose));
     this.heldIds = this.i32(HELD_MOST);
     this.heldOff = this.f32(HELD_MOST * 4);
     this.heldBy = this.f32(HELD_MOST);
@@ -88,8 +90,8 @@ export class SkirtKernel {
   }
 
   /** what the cloth is like: the fields and constants of the same names in skirt.ts */
-  tune(restV: number, openH: number, kF: number, shearC: number, bendV: number, kOpen: number, kPress: number, gravity: number, airN: number, airT: number) {
-    this.x.tune(restV, openH, kF, shearC, bendV, kOpen, kPress, gravity, airN, airT);
+  tune(restV: number, openH: number, kF: number, shearC: number, bendV: number, kOpen: number, kPress: number, gravity: number, airN: number, airT: number, speedMost: number, ragMost: number) {
+    this.x.tune(restV, openH, kF, shearC, bendV, kOpen, kPress, gravity, airN, airT, speedMost, ragMost);
   }
 
   /**

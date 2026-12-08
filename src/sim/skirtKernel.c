@@ -25,10 +25,10 @@ typedef v128_t v4;
 static i32 SU, SV;
 static f32 *pos, *prev, *vel, *nrm, *invM, *restH, *at;
 static i32 *cc, *nextU, *nextL, *below2;
-static u8 *nInc, *link;
+static u8 *nInc, *link, *loose;
 
 static f32 restV, openH, kF, shearC, bendV, kOpen, kPress;
-static f32 gravity, airN, airT;
+static f32 gravity, airN, airT, speedMost, ragMost;
 
 // For cloth in a hand (see hand()). Of the skirt: the row a particle belongs to, whether a tear
 // ends at it, the cells it is a corner of (four, -1 for none), and the list of threads about to
@@ -49,11 +49,11 @@ static f32 lowY;
 
 EXPORT(setup)
 void setup(i32 su, i32 sv, f32 *pos_, f32 *prev_, f32 *vel_, f32 *nrm_, f32 *invM_, u8 *nInc_, i32 *cc_, u8 *link_, i32 *nextU_,
-           i32 *nextL_, i32 *below2_, f32 *restH_, f32 *at_) {
+           i32 *nextL_, i32 *below2_, f32 *restH_, f32 *at_, u8 *loose_) {
   SU = su; SV = sv;
   pos = pos_; prev = prev_; vel = vel_; nrm = nrm_; invM = invM_; nInc = nInc_;
   cc = cc_; link = link_; nextU = nextU_; nextL = nextL_; below2 = below2_; restH = restH_;
-  at = at_;
+  at = at_; loose = loose_;
 }
 
 EXPORT(setupHand)
@@ -66,9 +66,10 @@ void setupHand(u8 *rowP_, u8 *weak_, i32 *vc_, i32 *candA_, i32 *candB_, f32 *ca
 
 /** what the cloth is like (see the fields and constants of the same names in skirt.ts) */
 EXPORT(tune)
-void tune(f32 restV_, f32 openH_, f32 kF_, f32 shearC_, f32 bendV_, f32 kOpen_, f32 kPress_, f32 gravity_, f32 airN_, f32 airT_) {
+void tune(f32 restV_, f32 openH_, f32 kF_, f32 shearC_, f32 bendV_, f32 kOpen_, f32 kPress_, f32 gravity_, f32 airN_, f32 airT_,
+          f32 speedMost_, f32 ragMost_) {
   restV = restV_; openH = openH_; kF = kF_; shearC = shearC_; bendV = bendV_; kOpen = kOpen_; kPress = kPress_;
-  gravity = gravity_; airN = airN_; airT = airT_;
+  gravity = gravity_; airN = airN_; airT = airT_; speedMost = speedMost_; ragMost = ragMost_;
 }
 
 /**
@@ -99,7 +100,9 @@ static inline v4 times(v4 a, f32 k) { return wasm_f32x4_mul(a, wasm_f32x4_splat(
 /**
  * A substep on: the particles go on as they went (with `went`, as the substep before left
  * them: from where they were to where they are; else as their speeds say), fall, and are held
- * back by the air. Where they come to is written into `at`; `pos` is left as it is.
+ * back by the air; none faster than speedMost, and none of a rag (`loose`) than ragMost (why:
+ * SPEED_MOST and RAG_MOST in skirt.ts). Where they come to is written into `at`; `pos` is left
+ * as it is.
  */
 static void integrate(i32 n, f32 h, i32 went) {
   f32 *const P = at;
@@ -117,6 +120,8 @@ static void integrate(i32 n, f32 h, i32 went) {
     v = wasm_f32x4_add(v, fall);
     const v4 nr = wasm_v128_load(nrm + 3 * p);
     v = wasm_f32x4_mul(wasm_f32x4_sub(v, times(nr, dot(v, nr) * fN)), vT);
+    const f32 vv = dot(v, v), most = loose[p] ? ragMost : speedMost;
+    if (vv > most * most) v = times(v, most / __builtin_sqrtf(vv));
     const v4 x1 = wasm_v128_and(wasm_f32x4_add(x, wasm_f32x4_mul(v, vh)), xyz);
     put(P, p, x1);
     const f32 y = wasm_f32x4_extract_lane(x1, 1);
