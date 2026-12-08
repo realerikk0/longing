@@ -29,6 +29,8 @@ export class AudioEngine {
   private creak!: Layer;
   private creakLfo!: OscillatorNode;
   muted = false;
+  /** the sound device has been let go because nothing moves (see rest) */
+  private resting = false;
   volume = 0.7;
   /** number of grains started, exposed for verification */
   grainCount = 0;
@@ -36,6 +38,7 @@ export class AudioEngine {
   /** must be called from a user gesture */
   unlock() {
     if (this.ctx) {
+      this.resting = false;
       if (this.ctx.state === 'suspended') void this.ctx.resume();
       return;
     }
@@ -139,6 +142,31 @@ export class AudioEngine {
     const ctx = this.ctx;
     if (!ctx || this.muted) return;
     for (let i = 0; i < 5; i++) this.grain(2400 + i * 900, 6, 0.22, 0.05, (i - 2) * 0.2, i * 0.07);
+  }
+
+  /** one of the running sounds (rustle, slide, creak) can still be heard */
+  get sounding() {
+    return this.ctx !== null && (this.rustle.level > 2e-4 || this.slide.level > 2e-4 || this.creak.level > 2e-4);
+  }
+
+  /**
+   * Nothing moves any more and nothing will be heard until something does: the running sounds
+   * are shut, and the sound device let go (`on`), or taken up again.
+   */
+  rest(on: boolean) {
+    const ctx = this.ctx;
+    if (!ctx || on === this.resting) return;
+    if (!on) {
+      this.resting = false;
+      if (ctx.state === 'suspended') void ctx.resume();
+      return;
+    }
+    const now = ctx.currentTime;
+    for (const l of [this.rustle, this.slide, this.creak]) { l.level = 0; l.gain.gain.setTargetAtTime(0, now, 0.02); }
+    ((this.creak as any).depth as GainNode).gain.setTargetAtTime(0, now, 0.02);
+    this.resting = true;
+    // (once what was sounding has died away: a click or a rip takes a quarter of a second)
+    window.setTimeout(() => { if (this.resting && ctx.state === 'running') void ctx.suspend(); }, 600);
   }
 
   update(dt: number, ev: SoundEvents) {

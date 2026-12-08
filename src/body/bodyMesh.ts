@@ -1,4 +1,6 @@
-import { DIM, TOES, TOE_K, legAxis, sdfSide, sdfRest, sdfFoot, sdToe, NBONES, B } from './sdf';
+import { DIM, KNUCKLES, TOES, TOE_K, aheadOfKnuckles, legAxis, sdfSide, sdfRest, sdToe, NBONES, B } from './sdf';
+import { H } from './figure';
+import type { Flesh } from './flesh';
 import type { Skeleton } from './skeleton';
 
 /** columns around each leg */
@@ -13,8 +15,8 @@ export const NR = 1 + (NH + 1) + NF + NT;
 export const J_FAN = NH + 2; // first fan row
 /** first row that belongs to the toes */
 export const J_TOES = J_FAN + NF + NA;
-/** from this row on a garment does not follow each toe: it spans them, see BodyMesh.gRest */
-export const J_WEB = J_TOES - 2;
+/** from this row on a garment does not follow each toe: it spans them, see BodyMesh.buildGarment */
+export const J_WEB = J_TOES - 3;
 /** cells each toe gets across its top (and again across its underside), big toe first */
 const ARC = [7, 5, 5, 5, 6];
 /** first column of each toe's upper arc; one spare cell bridges to the next toe */
@@ -82,6 +84,8 @@ export class BodyMesh {
   private probe = new Float32Array(NU * NR * 2);
   /** toe (1..5) whose own shape a vertex lies on, where it no longer follows the merged surface */
   private own = new Uint8Array(NU * NR);
+  /** z of each toe's group of columns at every row of the foot (row m of generate), 5 per row */
+  private toeZ = new Float64Array((NT + 1) * 5);
 
   /**
    * Where something worn on the skin lies. That is the skin itself, except at the toes: fabric
@@ -98,6 +102,12 @@ export class BodyMesh {
   rMap: Int32Array;
   rUV: Float32Array;
   rSide: Float32Array;
+  /**
+   * How a garment lies at each render vertex: how far along its row the vertex is, as a share of
+   * the row's length (the wales of a knit are evenly spaced along it, whatever the columns of the
+   * mesh do), and how far off the skin the garment is there, in metres.
+   */
+  rLay: Float32Array;
   indices: Uint32Array;
   /** the same triangles for a garment, which also has the cells the skin leaves out between the toes */
   gIndices: Uint32Array;
@@ -122,6 +132,7 @@ export class BodyMesh {
     this.rMap = new Int32Array(this.nRender);
     this.rUV = new Float32Array(this.nRender * 2);
     this.rSide = new Float32Array(this.nRender);
+    this.rLay = new Float32Array(this.nRender * 2);
     this.indices = new Uint32Array(this.nCells * 6 + 6);
     this.gIndices = new Uint32Array(this.nCells * 6 + 6);
     this.cellCorner = new Int32Array(this.nCells * 4);
@@ -134,12 +145,81 @@ export class BodyMesh {
     this.buildWeights();
     this.buildGarment();
     this.buildTopology();
+    this.buildToes();
     this.pos.set(this.rest);
     this.prevPos.set(this.rest);
     this.nrm.set(this.restN);
     this.gPos.set(this.gRest);
     this.gPrev.set(this.gRest);
     this.gNrm.set(this.gRestN);
+  }
+
+  /** what the flesh makes of the skin once it hangs on the skeleton (none: the skin as skinned), and the time between two skinnings */
+  flesh: Flesh | null = null;
+  /** per vertex the bone it hangs on alone (-1: on several) */
+  private solo = new Int8Array(0);
+  dt = 1 / 60;
+
+  /**
+   * The toes bend at their knuckles (Skeleton.toes). What lies in front of the line of the
+   * knuckles turns with them, what lies in the fold of it by a share: per foot the vertices of
+   * the skin, and those of the web a garment spans between the toes, each with its share.
+   */
+  private toeSkin: { ids: Int32Array; w: Float32Array }[] = [];
+  private toeWeb: { ids: Int32Array; w: Float32Array }[] = [];
+
+  private buildToes() {
+    const share = (x: number, z: number) => {
+      const t = Math.min(1, Math.max(0, (aheadOfKnuckles(x, z) + 0.012) / 0.024));
+      return t * t * (3 - 2 * t);
+    };
+    for (let s = 0; s < 2; s++) {
+      const ids: number[] = [], w: number[] = [], gi: number[] = [], gw: number[] = [];
+      for (let j = J_FAN; j < NR; j++) {
+        for (let i = 0; i < NU; i++) {
+          const v = (s * NR + j) * NU + i, o = v * 3;
+          if (this.rest[o + 1] < 0.05) {
+            const k = share(this.rest[o], this.rest[o + 2]);
+            if (k > 0) { ids.push(v); w.push(k); }
+          }
+          if (j >= J_WEB) {
+            const k = share(this.gRest[o], this.gRest[o + 2]);
+            if (k > 0) { gi.push(v); gw.push(k); }
+          }
+        }
+      }
+      this.toeSkin.push({ ids: new Int32Array(ids), w: new Float32Array(w) });
+      this.toeWeb.push({ ids: new Int32Array(gi), w: new Float32Array(gw) });
+    }
+  }
+
+  /** turn the toes of a foot up about their knuckles by `bend`: these vertices of P and their normals in N */
+  private bendToes(skel: Skeleton, s: number, bend: number, list: { ids: Int32Array; w: Float32Array }, P: Float32Array, N: Float32Array) {
+    const b = 3 + s * 3, R = skel.R, o9 = b * 9, m = s === 0 ? 1 : -1;
+    const K = KNUCKLES;
+    // the line of the knuckles as the foot lies now. (On the other foot it is mirrored, and
+    // so is the way round it that is up.)
+    const lx = m * K.at[0] - skel.restO[b * 3], ly = K.at[1] - skel.restO[b * 3 + 1], lz = K.at[2] - skel.restO[b * 3 + 2];
+    const cx = skel.o[b * 3] + R[o9] * lx + R[o9 + 1] * ly + R[o9 + 2] * lz;
+    const cy = skel.o[b * 3 + 1] + R[o9 + 3] * lx + R[o9 + 4] * ly + R[o9 + 5] * lz;
+    const cz = skel.o[b * 3 + 2] + R[o9 + 6] * lx + R[o9 + 7] * ly + R[o9 + 8] * lz;
+    const ax = m * K.dir[0], az = K.dir[2];
+    const dx = R[o9] * ax + R[o9 + 2] * az, dy = R[o9 + 3] * ax + R[o9 + 5] * az, dz = R[o9 + 6] * ax + R[o9 + 8] * az;
+    const { ids, w } = list;
+    for (let k = 0; k < ids.length; k++) {
+      const o = ids[k] * 3, th = -m * bend * w[k];
+      const c = Math.cos(th), sn = Math.sin(th);
+      let x = P[o] - cx, y = P[o + 1] - cy, z = P[o + 2] - cz;
+      let d = (dx * x + dy * y + dz * z) * (1 - c);
+      P[o] = cx + x * c + (dy * z - dz * y) * sn + dx * d;
+      P[o + 1] = cy + y * c + (dz * x - dx * z) * sn + dy * d;
+      P[o + 2] = cz + z * c + (dx * y - dy * x) * sn + dz * d;
+      x = N[o]; y = N[o + 1]; z = N[o + 2];
+      d = (dx * x + dy * y + dz * z) * (1 - c);
+      N[o] = x * c + (dy * z - dz * y) * sn + dx * d;
+      N[o + 1] = y * c + (dz * x - dx * z) * sn + dy * d;
+      N[o + 2] = z * c + (dx * y - dy * x) * sn + dz * d;
+    }
   }
 
   /** unique vertex id for (side, column, row); handles ring wrap and centre welds */
@@ -170,7 +250,7 @@ export class BodyMesh {
 
     // below the crotch the ring axis follows the centre line of the leg
     const axisAt = (y: number): [number, number] => {
-      const w = 1 - ss(0.66, 0.78, y);
+      const w = 1 - ss(H.crotch - 0.09, H.crotch + 0.03, y);
       if (w <= 0) return [AX, 0];
       const c = legAxis(y);
       return [AX + (c[0] - AX) * w, c[1] * w];
@@ -389,6 +469,7 @@ export class BodyMesh {
         }
         sepL[m] = [true, true, true, true];
         sepR[m] = [true, true, true, true];
+        this.toeZ.set(zEnd, m * 5);
         continue;
       }
       const beta = ss(NA - 3, NA, m); // 1: every group follows its own toe
@@ -399,6 +480,7 @@ export class BodyMesh {
           : TOES[k].zs + (1 - Math.pow(1 - (m - NA) / NB, 1.5)) * (zEnd[k] - TOES[k].zs);
       }
       const zRow = z[2];
+      this.toeZ.set(z, m * 5);
 
       // centre of each group: spread along the mid line of the section, then drawn onto its toe
       const cen: number[][] = [];
@@ -657,83 +739,301 @@ export class BodyMesh {
   }
 
   /**
-   * The surface a garment rests on. Over the toes it is a membrane pulled taut: a vertex of the
-   * toe rows settles between its neighbours wherever that is clear of the foot, and stays on the
-   * skin where it is not. So the fabric leaves the skin where the toes part and bridges the gap.
+   * The surface a garment rests on. Over the toes that is not the skin: a stocking spans them like
+   * a mitten and closes in a seam along their tips. So from J_WEB on a garment row is one loop
+   * again. Row m lies in a curtain: a vertical sheet that has moved part of the way from the last
+   * skin row to the outline of the toes as seen from above, each toe's lane as far as that toe's
+   * own row m. Where the curtain cuts the skin, the garment takes the convex outline of the cut,
+   * which bridges the gaps between the toes. The last row is the outline itself, its upper and
+   * lower half on one line: the seam.
    */
   private buildGarment() {
-    const G = this.gRest, GN = this.gRestN;
-    G.set(this.rest);
+    const G = this.gRest, GN = this.gRestN, R = this.rest;
+    G.set(R);
     GN.set(this.restN);
-    const j0 = J_WEB, j1 = NR - 1; // rows j0 .. j1 - 1 move; the row before them and the tips are held
-    const at = (i: number, j: number) => (j * NU + ((i + NU) % NU)) * 3;
-    const P = new Float64Array(G.subarray(0, NR * NU * 3));
-    const home = P.slice();
-    // A vertex buried in the neighbouring toe has no place on the skin to keep. It comes straight
-    // up, or down, out of that toe and from there slides to wherever its neighbours pull it.
-    const loose = new Uint8Array(NR * NU);
-    for (let j = j0; j < j1; j++) {
+    const jb = J_WEB - 1, mb = jb - (J_FAN + NF) + 1, rows = NR - jb;
+    const TURN = 0.006, HAIR = 0.00005, FINE = 0.0008, RHO = 0.03, STEP = 0.0005, SLACK = 0.00025;
+    const id = (j: number, i: number) => j * NU + (((i % NU) + NU) % NU);
+    const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+    /** piecewise linear through (xs, ys), flat beyond both ends */
+    const pl = (xs: ArrayLike<number>, ys: ArrayLike<number>, x: number) => {
+      const n = xs.length;
+      if (x <= xs[0]) return ys[0];
+      if (x >= xs[n - 1]) return ys[n - 1];
+      let lo = 0, hi = n - 1;
+      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (xs[mid] <= x) lo = mid; else hi = mid; }
+      return lerp(ys[lo], ys[hi], (x - xs[lo]) / Math.max(1e-12, xs[hi] - xs[lo]));
+    };
+
+    // the curtain of the last skin row: its z across the foot
+    const base = Array.from({ length: NU / 2 + 1 }, (_, i) => id(jb, i) * 3).sort((a, b) => R[a] - R[b]);
+    const bX = base.map((o) => R[o]), bZ = base.map((o) => R[o + 2]);
+
+    // the front of the forefoot seen from above: upper side of the convex outline of all its vertices
+    const all: number[] = [];
+    for (let j = jb; j < NR; j++) for (let i = 0; i < NU; i++) all.push(id(j, i) * 3);
+    all.sort((a, b) => R[a] - R[b] || R[a + 2] - R[b + 2]);
+    const front: number[] = [];
+    for (const v of all) {
+      while (front.length >= 2) {
+        const a = front[front.length - 2], b = front[front.length - 1];
+        if ((R[b] - R[a]) * (R[v + 2] - R[a + 2]) - (R[b + 2] - R[a + 2]) * (R[v] - R[a]) >= 0) front.pop();
+        else break;
+      }
+      front.push(v);
+    }
+    const fX = front.map((o) => R[o]), fY = front.map((o) => R[o + 1]), fZ = front.map((o) => R[o + 2]);
+    // the front ends where the outline turns into the two sides of the foot; beyond, a row runs straight out to the side
+    let ia = 0, ib = fX.length - 1;
+    while (ia < ib - 1 && Math.abs(fZ[ia + 1] - fZ[ia]) > 2.5 * (fX[ia + 1] - fX[ia])) ia++;
+    while (ib > ia + 1 && Math.abs(fZ[ib] - fZ[ib - 1]) > 2.5 * (fX[ib] - fX[ib - 1])) ib--;
+    const xA = fX[ia], xB = fX[ib];
+    const frontZ = (x: number) => pl(fX, fZ, Math.min(xB, Math.max(xA, x)));
+    const toeX = TOES.map((t) => t.tx);
+    const curtain = (s: number[], x: number) => { const b = pl(bX, bZ, x); return b + (frontZ(x) - b) * pl(toeX, s, x); };
+
+    // where two neighbouring lanes meet, seen from above: x at a given z
+    const joinX = [0, 1, 2, 3].map((k) => {
+      const oa = id(jb, TOP0[k] + ARC[k]) * 3, ob = id(jb, TOP0[k + 1]) * 3;
+      const x0 = (R[oa] + R[ob]) / 2, z0 = (R[oa + 2] + R[ob + 2]) / 2;
+      const a = TOES[k], b = TOES[k + 1];
+      /** half way between the sides of the two toes */
+      const mid = (z: number) => {
+        const ua = Math.min(1, Math.max(0, (z - a.bz) / (a.tz - a.bz))), ub = Math.min(1, Math.max(0, (z - b.bz) / (b.tz - b.bz)));
+        return (lerp(a.bx, a.tx, ua) + lerp(a.rb, a.rt, ua) + lerp(b.bx, b.tx, ub) - lerp(b.rb, b.rt, ub)) / 2;
+      };
+      const z1 = Math.max(a.zs, b.zs), z2 = Math.max(z1, Math.min(a.tz, b.tz));
+      return (z: number) => (z <= z0 ? x0 : z < z1 ? lerp(x0, mid(z1), (z - z0) / (z1 - z0)) : mid(Math.min(z, z2)));
+    });
+
+    /** points of the polyline q (x, y, z each), n cells apart by its length plus a charge for turning */
+    const spread = (q: number[][], n: number, hairA: number, hairB: number): number[][] => {
+      const K = q.length;
+      const turn = (i: number) => {
+        if (i <= 0 || i >= K - 1) return 0;
+        const ux = q[i][0] - q[i - 1][0], uy = q[i][1] - q[i - 1][1], uz = q[i][2] - q[i - 1][2];
+        const vx = q[i + 1][0] - q[i][0], vy = q[i + 1][1] - q[i][1], vz = q[i + 1][2] - q[i][2];
+        const d = Math.hypot(ux, uy, uz) * Math.hypot(vx, vy, vz);
+        return d < 1e-18 ? 0 : Math.acos(Math.min(1, Math.max(-1, (ux * vx + uy * vy + uz * vz) / d)));
+      };
+      const W = [0];
+      for (let i = 1; i < K; i++) {
+        W[i] = W[i - 1] + Math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1], q[i][2] - q[i - 1][2]) + TURN * 0.5 * (turn(i - 1) + turn(i));
+      }
+      const out: number[][] = [];
+      let s = 0;
+      for (let c = 0; c <= n; c++) {
+        const w = Math.min(W[K - 1] - hairB, Math.max(hairA, (W[K - 1] * c) / n));
+        while (s < K - 2 && W[s + 1] < w) s++;
+        const t = Math.min(1, Math.max(0, (w - W[s]) / Math.max(1e-12, W[s + 1] - W[s])));
+        out.push([lerp(q[s][0], q[s + 1][0], t), lerp(q[s][1], q[s + 1][1], t), lerp(q[s][2], q[s + 1][2], t)]);
+      }
+      return out;
+    };
+    /** the stretch of a polyline between xa and xb, cut into fine pieces; its points are (x, u, v) */
+    const stretch = (px: number[], pu: number[], pv: number[] | null, xa: number, xb: number, to3: (x: number, u: number, v: number) => number[]) => {
+      const P: number[][] = [];
+      if (xa > px[0]) P.push([xa, pl(px, pu, xa), pv ? pl(px, pv, xa) : 0]);
+      for (let i = 0; i < px.length; i++) if (px[i] >= xa && px[i] <= xb && !(xa > px[0] && px[i] === xa)) P.push([px[i], pu[i], pv ? pv[i] : 0]);
+      if (xb < px[px.length - 1]) P.push([xb, pl(px, pu, xb), pv ? pl(px, pv, xb) : 0]);
+      const q: number[][] = [];
+      for (let i = 0; i < P.length; i++) {
+        if (i > 0) {
+          const a = P[i - 1], b = P[i];
+          const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / FINE);
+          for (let e = 1; e < n; e++) q.push(to3(lerp(a[0], b[0], e / n), lerp(a[1], b[1], e / n), lerp(a[2], b[2], e / n)));
+        }
+        q.push(to3(P[i][0], P[i][1], P[i][2]));
+      }
+      return q;
+    };
+    /** lay a loop into row j: for every toe's lane its upper and its lower stretch between the joins */
+    const lay = (j: number, joins: number[], upper: (xa: number, xb: number) => number[][], lower: (xa: number, xb: number) => number[][]) => {
+      for (let k = 0; k < 5; k++) {
+        const n = ARC[k], xa = k === 0 ? -1 : joins[k - 1], xb = k === 4 ? 1 : joins[k];
+        const hA = k === 0 ? 0 : HAIR, hB = k === 4 ? 0 : HAIR;
+        const top = spread(upper(xa, xb), n, hA, hB), bot = spread(lower(xa, xb), n, hA, hB);
+        for (let c = 0; c <= n; c++) {
+          G.set(top[c], id(j, TOP0[k] + c) * 3);
+          G.set(bot[c], id(j, NU - TOP0[k] - c) * 3);
+        }
+      }
+    };
+    /** x at which a curve z(x) across the foot meets each join */
+    const joinsOn = (zOf: (x: number) => number) => joinX.map((f) => {
+      let x = f(-1);
+      for (let it = 0; it < 6; it++) x = f(zOf(x));
+      return x;
+    });
+
+    const f = new Float64Array(rows * NU);
+    for (let m = mb + 1; m < NT; m++) {
+      const j = J_FAN + NF + m - 1;
+      const s = TOES.map((_, k) => (this.toeZ[m * 5 + k] - this.toeZ[mb * 5 + k]) / (this.toeZ[NT * 5 + k] - this.toeZ[mb * 5 + k]));
+      const zOf = (x: number) => curtain(s, x);
+      // where the curtain cuts the skin: every edge of the mesh that crosses it
+      for (let r = 0; r < rows; r++) for (let i = 0; i < NU; i++) { const o = id(jb + r, i) * 3; f[r * NU + i] = R[o + 2] - zOf(R[o]); }
+      const cx: number[] = [], cy: number[] = [];
+      const edge = (a: number, b: number) => {
+        const fa = f[a], fb = f[b];
+        if (fa < 0 === fb < 0) return;
+        const t = fa / (fa - fb), oa = (a + jb * NU) * 3, ob = (b + jb * NU) * 3;
+        cx.push(lerp(R[oa], R[ob], t));
+        cy.push(lerp(R[oa + 1], R[ob + 1], t));
+      };
+      for (let r = 0; r < rows; r++) {
+        for (let i = 0; i < NU; i++) {
+          const a = r * NU + i, b = r * NU + ((i + 1) % NU);
+          edge(a, b);
+          if (r + 1 < rows) { edge(a, a + NU); edge(a, b + NU); edge(b, a + NU); }
+        }
+      }
+      // its convex outline: the upper and the lower side, both from the inner edge to the outer one
+      const ord = cx.map((_, i) => i).sort((p, q) => cx[p] - cx[q] || cy[p] - cy[q]);
+      const side = (sign: number) => {
+        const hx: number[] = [], hy: number[] = [];
+        for (const p of ord) {
+          while (hx.length >= 2) {
+            const e = hx.length - 1;
+            if (((hx[e] - hx[e - 1]) * (cy[p] - hy[e - 1]) - (hy[e] - hy[e - 1]) * (cx[p] - hx[e - 1])) * sign >= 0) { hx.pop(); hy.pop(); }
+            else break;
+          }
+          hx.push(cx[p]);
+          hy.push(cy[p]);
+        }
+        return [hx, hy];
+      };
+      /**
+       * Fabric is not a taut string: where it spans from one toe to the next it is drawn down a
+       * little by its own pull around the tips. So between the two walls of the outline a ball of
+       * radius RHO is rolled over the cut, and the fabric lies where the ball has been.
+       */
+      const sag = ([hx, hy]: number[][], sign: number) => {
+        let a = 0, b = hx.length - 1;
+        while (a < b - 1 && Math.abs(hy[a + 1] - hy[a]) > 1.5 * (hx[a + 1] - hx[a])) a++;
+        while (b > a + 1 && Math.abs(hy[b] - hy[b - 1]) > 1.5 * (hx[b] - hx[b - 1])) b--;
+        const x0 = hx[a], x1 = hx[b];
+        if (x1 - x0 < 0.004) return [hx, hy];
+        // the outermost point of the cut in every narrow strip, heights counted outward
+        const nb = Math.ceil((x1 - x0 + 2 * RHO) / STEP) + 1, xLo = x0 - RHO;
+        const sx = new Float64Array(nb), sv = new Float64Array(nb).fill(-1);
+        for (let p = 0; p < cx.length; p++) {
+          const q = Math.round((cx[p] - xLo) / STEP);
+          if (q >= 0 && q < nb && cy[p] * sign > sv[q]) { sv[q] = cy[p] * sign; sx[q] = cx[p]; }
+        }
+        const px: number[] = [], pv: number[] = [];
+        for (let q = 0; q < nb; q++) if (sv[q] > -1) { px.push(sx[q]); pv.push(sv[q]); }
+        // height of the ball's centre wherever it can stand
+        const cen = new Float64Array(nb).fill(-1);
+        for (let q = 0; q < nb; q++) {
+          const xc = xLo + q * STEP;
+          for (let p = 0; p < px.length; p++) {
+            const d = xc - px[p];
+            if (d > -RHO && d < RHO) { const h = pv[p] + Math.sqrt(RHO * RHO - d * d); if (h > cen[q]) cen[q] = h; }
+          }
+        }
+        const ox = hx.slice(0, a + 1), oy = hy.slice(0, a + 1);
+        let e = a + 1; // the next support of the taut outline
+        for (let x = x0 + STEP; x < x1 - STEP / 2; x += STEP) {
+          while (e < b && hx[e] < x) { ox.push(hx[e]); oy.push(hy[e]); e++; }
+          if (e < b && hx[e] - x < STEP / 4) continue;
+          let v = 1e9;
+          for (let q = 0; q < nb; q++) {
+            const d = x - (xLo + q * STEP);
+            if (cen[q] > -1 && d > -RHO && d < RHO) { const h = cen[q] - Math.sqrt(RHO * RHO - d * d); if (h < v) v = h; }
+          }
+          ox.push(x);
+          oy.push(v * sign);
+        }
+        while (e < hx.length) { ox.push(hx[e]); oy.push(hy[e]); e++; }
+        return [ox, oy];
+      };
+      const [ux, uy] = sag(side(1), 1), [lx, ly] = sag(side(-1), -1);
+      const to3 = (x: number, y: number) => [x, y, zOf(x)];
+      lay(j, joinsOn(zOf), (xa, xb) => stretch(ux, uy, null, xa, xb, to3), (xa, xb) => stretch(lx, ly, null, xa, xb, to3));
+    }
+    // the seam: the front of the outline itself
+    {
+      const seam = (xa: number, xb: number) => stretch(fX, fY, fZ, Math.max(xa, xA), Math.min(xb, xB), (x, y, z) => [x, y, z]);
+      lay(NR - 1, joinsOn(frontZ), seam, seam);
+    }
+
+    // normals of the new rows, from the cells around every vertex; vertices that share a place share theirs
+    const acc = new Float64Array(rows * NU * 3);
+    for (let r = 0; r < rows - 1; r++) {
       for (let i = 0; i < NU; i++) {
-        const o = at(i, j);
-        if (sdfFoot(P[o], P[o + 1], P[o + 2]) > -2e-5) continue;
-        const up = i <= NU / 2 ? 1 : -1;
-        P[o + 1] += up * march(P[o], P[o + 1], P[o + 2], 0, up, 0, 0.03);
-        loose[o / 3] = 1;
+        const a = id(jb + r, i) * 3, b = id(jb + r, i + 1) * 3, c = id(jb + r + 1, i) * 3, d = id(jb + r + 1, i + 1) * 3;
+        const ux = G[d] - G[a], uy = G[d + 1] - G[a + 1], uz = G[d + 2] - G[a + 2];
+        const vx = G[b] - G[c], vy = G[b + 1] - G[c + 1], vz = G[b + 2] - G[c + 2];
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        for (const o of [a, b, c, d]) { const q = o - jb * NU * 3; acc[q] += nx; acc[q + 1] += ny; acc[q + 2] += nz; }
       }
     }
-    const h = 0.0002, OVER = 1.5;
-    for (let it = 0; it < 60; it++) {
-      for (let jj = j0; jj < j1; jj++) {
-        const j = it & 1 ? j1 - 1 - (jj - j0) : jj;
+    const shared = new Map<string, number[]>();
+    for (let r = 1; r < rows; r++) {
+      for (let i = 0; i < NU; i++) {
+        const q = (r * NU + i) * 3, o = q + jb * NU * 3;
+        const key = `${Math.round(G[o] * 2e6)},${Math.round(G[o + 1] * 2e6)},${Math.round(G[o + 2] * 2e6)}`;
+        const sum = shared.get(key);
+        if (sum) { sum[0] += acc[q]; sum[1] += acc[q + 1]; sum[2] += acc[q + 2]; }
+        else shared.set(key, [acc[q], acc[q + 1], acc[q + 2]]);
+      }
+    }
+    for (let r = 1; r < rows; r++) {
+      for (let i = 0; i < NU; i++) {
+        const o = ((jb + r) * NU + i) * 3;
+        const n = shared.get(`${Math.round(G[o] * 2e6)},${Math.round(G[o + 1] * 2e6)},${Math.round(G[o + 2] * 2e6)}`)!;
+        const l = Math.hypot(n[0], n[1], n[2]);
+        if (l > 1e-12) { GN[o] = n[0] / l; GN[o + 1] = n[1] / l; GN[o + 2] = n[2] / l; }
+      }
+    }
+    // The outline of a cut is a polygon: where the fabric leaves one toe for the next a row has a
+    // corner, and lit, every corner shows as a facet. A knit under tension has none, so the
+    // normals are evened out over the rows (the last skin row keeps its own).
+    for (let it = 0; it < 3; it++) {
+      acc.fill(0);
+      for (let r = 1; r < rows; r++) {
         for (let i = 0; i < NU; i++) {
-          const o = at(i, j), l = at(i - 1, j), r = at(i + 1, j), u = o - NU * 3, d = o + NU * 3;
-          let x = P[o] + OVER * (0.25 * (P[l] + P[r] + P[u] + P[d]) - P[o]);
-          let y = P[o + 1] + OVER * (0.25 * (P[l + 1] + P[r + 1] + P[u + 1] + P[d + 1]) - P[o + 1]);
-          let z = P[o + 2] + OVER * (0.25 * (P[l + 2] + P[r + 2] + P[u + 2] + P[d + 2]) - P[o + 2]);
-          const f = sdfFoot(x, y, z);
-          if (f < 0 && loose[o / 3]) {
-            // back out of the foot by the shortest way
-            let gx = sdfFoot(x + h, y, z) - f, gy = sdfFoot(x, y + h, z) - f, gz = sdfFoot(x, y, z + h) - f;
-            const gl = Math.hypot(gx, gy, gz) || 1;
-            gx /= gl; gy /= gl; gz /= gl;
-            x -= f * gx; y -= f * gy; z -= f * gz;
-          } else if (f < 0) {
-            // pressed against the foot: it lies where the skin's own vertex is
-            x = home[o]; y = home[o + 1]; z = home[o + 2];
-          }
-          P[o] = x; P[o + 1] = y; P[o + 2] = z;
+          const q = (r * NU + i) * 3, o = q + jb * NU * 3;
+          const near = [id(jb + r, i - 1), id(jb + r, i + 1), id(jb + r - 1, i)];
+          if (r + 1 < rows) near.push(id(jb + r + 1, i));
+          let x = 2 * GN[o], y = 2 * GN[o + 1], z = 2 * GN[o + 2];
+          for (const v of near) { x += GN[v * 3]; y += GN[v * 3 + 1]; z += GN[v * 3 + 2]; }
+          acc[q] = x; acc[q + 1] = y; acc[q + 2] = z;
+        }
+      }
+      shared.clear();
+      for (let r = 1; r < rows; r++) {
+        for (let i = 0; i < NU; i++) {
+          const q = (r * NU + i) * 3, o = q + jb * NU * 3;
+          const key = `${Math.round(G[o] * 2e6)},${Math.round(G[o + 1] * 2e6)},${Math.round(G[o + 2] * 2e6)}`;
+          const sum = shared.get(key);
+          if (sum) { sum[0] += acc[q]; sum[1] += acc[q + 1]; sum[2] += acc[q + 2]; }
+          else shared.set(key, [acc[q], acc[q + 1], acc[q + 2]]);
+        }
+      }
+      for (let r = 1; r < rows; r++) {
+        for (let i = 0; i < NU; i++) {
+          const o = ((jb + r) * NU + i) * 3;
+          const n = shared.get(`${Math.round(G[o] * 2e6)},${Math.round(G[o + 1] * 2e6)},${Math.round(G[o + 2] * 2e6)}`)!;
+          const l = Math.hypot(n[0], n[1], n[2]);
+          if (l > 1e-12) { GN[o] = n[0] / l; GN[o + 1] = n[1] / l; GN[o + 2] = n[2] / l; }
         }
       }
     }
-    // normals: the skin's where the fabric lies on it, the membrane's own where it is in the air
-    const ss = (a: number, b: number, x: number) => {
-      const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-      return t * t * (3 - 2 * t);
-    };
-    for (let j = j0; j < j1; j++) {
+    // The new rows cut corners the skin's own vertices do not, so they stand off by a hair more.
+    for (let r = 1; r < rows; r++) {
+      const lift = SLACK * Math.min(1, r / 3);
       for (let i = 0; i < NU; i++) {
-        const o = at(i, j), l = at(i - 1, j), r = at(i + 1, j), u = o - NU * 3, d = o + NU * 3;
-        const x = P[o], y = P[o + 1], z = P[o + 2];
-        const ux = P[r] - P[l], uy = P[r + 1] - P[l + 1], uz = P[r + 2] - P[l + 2];
-        const vx = P[d] - P[u], vy = P[d + 1] - P[u + 1], vz = P[d + 2] - P[u + 2];
-        let mx = vy * uz - vz * uy, my = vz * ux - vx * uz, mz = vx * uy - vy * ux;
-        const ml = Math.hypot(mx, my, mz);
-        let sx = sdfFoot(x + h, y, z) - sdfFoot(x - h, y, z);
-        let sy = sdfFoot(x, y + h, z) - sdfFoot(x, y - h, z);
-        let sz = sdfFoot(x, y, z + h) - sdfFoot(x, y, z - h);
-        const sl = Math.hypot(sx, sy, sz) || 1;
-        sx /= sl; sy /= sl; sz /= sl;
-        const w = ml > 1e-9 ? ss(0.0001, 0.0006, sdfFoot(x, y, z)) : 0;
-        if (ml > 1e-9) { mx /= ml; my /= ml; mz /= ml; }
-        const nx = sx + (mx - sx) * w, ny = sy + (my - sy) * w, nz = sz + (mz - sz) * w;
-        const nl = Math.hypot(nx, ny, nz) || 1;
-        G[o] = x; G[o + 1] = y; G[o + 2] = z;
-        GN[o] = nx / nl; GN[o + 1] = ny / nl; GN[o + 2] = nz / nl;
-        // the other leg is the mirror image
-        const q = o + NR * NU * 3;
-        G[q] = -x; G[q + 1] = y; G[q + 2] = z;
-        GN[q] = -GN[o]; GN[q + 1] = GN[o + 1]; GN[q + 2] = GN[o + 2];
+        const o = ((jb + r) * NU + i) * 3;
+        G[o] += GN[o] * lift; G[o + 1] += GN[o + 1] * lift; G[o + 2] += GN[o + 2] * lift;
       }
+    }
+    // the other leg is the mirror image
+    for (let o = J_WEB * NU * 3, end = NR * NU * 3; o < end; o += 3) {
+      const q = o + NR * NU * 3;
+      G[q] = -G[o]; G[q + 1] = G[o + 1]; G[q + 2] = G[o + 2];
+      GN[q] = -GN[o]; GN[q + 1] = GN[o + 1]; GN[q + 2] = GN[o + 2];
     }
   }
 
@@ -778,14 +1078,21 @@ export class BodyMesh {
   private buildTopology() {
     const W = NU + 1;
     let k = 0;
+    const G = this.gRest, along = new Float64Array(W);
     for (let s = 0; s < 2; s++) {
       for (let j = 0; j < NR; j++) {
+        for (let i = 1; i <= NU; i++) {
+          const a = this.vid(s, i - 1, j) * 3, b = this.vid(s, i, j) * 3;
+          along[i] = along[i - 1] + Math.hypot(G[b] - G[a], G[b + 1] - G[a + 1], G[b + 2] - G[a + 2]);
+        }
         for (let i = 0; i <= NU; i++) {
-          const r = (s * NR + j) * W + i;
-          this.rMap[r] = this.vid(s, i, j);
+          const r = (s * NR + j) * W + i, v = this.vid(s, i, j);
+          this.rMap[r] = v;
           this.rUV[r * 2] = i / NU;
           this.rUV[r * 2 + 1] = j / (NR - 1);
           this.rSide[r] = s;
+          this.rLay[r * 2] = along[NU] > 1e-9 ? along[i] / along[NU] : i / NU;
+          this.rLay[r * 2 + 1] = j >= J_WEB - 1 ? Math.max(0, sdfSide(Math.abs(G[v * 3]), G[v * 3 + 1], G[v * 3 + 2])) : 0;
         }
       }
       for (let j = 0; j < NR - 1; j++) {
@@ -855,9 +1162,37 @@ export class BodyMesh {
       dq[o + 5] = 0.5 * (-tx * qz + ty * qw + tz * qx);
       dq[o + 6] = 0.5 * (tx * qy - ty * qx + tz * qw);
       dq[o + 7] = 0.5 * (-tx * qx - ty * qy - tz * qz);
+      SKIN_T[b * 3] = tx; SKIN_T[b * 3 + 1] = ty; SKIN_T[b * 3 + 2] = tz;
     }
+    // Most of the skin hangs on one bone alone (all but what lies round a joint): it is turned
+    // and moved with that bone as it is, which is a third of the work of blending four.
+    if (this.solo.length !== this.n) {
+      this.solo = new Int8Array(this.n);
+      for (let v = 0; v < this.n; v++) {
+        let bone = -1, many = false;
+        for (let k = 0; k < 4; k++) {
+          if (!(wVal[v * 4 + k] > 0)) continue;
+          if (bone >= 0) many = true;
+          bone = wIdx[v * 4 + k];
+        }
+        this.solo[v] = many ? -1 : bone;
+      }
+    }
+    const solo = this.solo, R = skel.R, T = SKIN_T;
     for (let v = 0; v < this.n; v++) {
       const o4 = v * 4, o3 = v * 3;
+      const one = solo[v];
+      if (one >= 0) {
+        const o9 = one * 9, t3 = one * 3;
+        const px = rest[o3], py = rest[o3 + 1], pz = rest[o3 + 2], nx = restN[o3], ny = restN[o3 + 1], nz = restN[o3 + 2];
+        pos[o3] = R[o9] * px + R[o9 + 1] * py + R[o9 + 2] * pz + T[t3];
+        pos[o3 + 1] = R[o9 + 3] * px + R[o9 + 4] * py + R[o9 + 5] * pz + T[t3 + 1];
+        pos[o3 + 2] = R[o9 + 6] * px + R[o9 + 7] * py + R[o9 + 8] * pz + T[t3 + 2];
+        nrm[o3] = R[o9] * nx + R[o9 + 1] * ny + R[o9 + 2] * nz;
+        nrm[o3 + 1] = R[o9 + 3] * nx + R[o9 + 4] * ny + R[o9 + 5] * nz;
+        nrm[o3 + 2] = R[o9 + 6] * nx + R[o9 + 7] * ny + R[o9 + 8] * nz;
+        continue;
+      }
       let r0 = 0, r1 = 0, r2 = 0, r3 = 0, d0 = 0, d1 = 0, d2 = 0, d3 = 0;
       let fx = 0, fy = 0, fz = 0, fw = 0, first = true;
       for (let k = 0; k < 4; k++) {
@@ -885,6 +1220,8 @@ export class BodyMesh {
       nrm[o3 + 1] = py + 2 * (r2 * ax - r0 * az);
       nrm[o3 + 2] = pz + 2 * (r0 * ay - r1 * ax);
     }
+    for (let s = 0; s < 2; s++) if (skel.toes[s] > 1e-5) this.bendToes(skel, s, skel.toes[s], this.toeSkin[s], pos, nrm);
+    if (this.flesh) this.flesh.shape(skel, pos, nrm, this.dt);
     // the garment surface: the toe rows are carried rigidly by the foot
     const { gRest, gRestN, gPos, gNrm } = this;
     gPos.set(pos);
@@ -903,6 +1240,7 @@ export class BodyMesh {
         gNrm[o + 1] = R[o9 + 3] * nx + R[o9 + 4] * ny + R[o9 + 5] * nz;
         gNrm[o + 2] = R[o9 + 6] * nx + R[o9 + 7] * ny + R[o9 + 8] * nz;
       }
+      if (skel.toes[s] > 1e-5) this.bendToes(skel, s, skel.toes[s], this.toeWeb[s], gPos, gNrm);
     }
   }
 
@@ -915,6 +1253,8 @@ export class BodyMesh {
 }
 
 const SKIN_DQ = new Float64Array(NBONES * 8);
+/** and where each bone has taken what was at the origin at rest (the bones as skin() found them) */
+const SKIN_T = new Float64Array(NBONES * 3);
 
 /** rest-pose body outline at height y, sampled radially from the spine axis */
 export function bodyRing(y: number, n: number, offset: number): Float32Array {

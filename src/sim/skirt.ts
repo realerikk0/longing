@@ -1,16 +1,87 @@
-import { bodyRing } from '../body/bodyMesh';
-import type { BodyCollider } from '../body/sdf';
+import { bodyRing, type BodyMesh } from '../body/bodyMesh';
+import { B, type BodyCollider } from '../body/sdf';
 import type { Skeleton } from '../body/skeleton';
+import { H } from '../body/figure';
+import { openKernel } from './skirtKernel';
 
 /** columns / rows of skirt particles */
 export const SU = 168;
 export const SV = 30;
-const LEN = 0.265;
-export const Y_WAIST = 0.972;
-const FLARE = 1.0;
+/** the waistband sits on the hips, a little under the fullest point of the belly */
+export const Y_WAIST = H.abdomen - 0.012;
+/** the hem falls a hand's breadth below the crotch */
+const LEN = (Y_WAIST - (H.crotch - 0.065)) * 1.04;
+/** knife pleats around the skirt; each takes PER columns of the grid */
+export const PLEATS = 24;
+const PER = SU / PLEATS;
+/** columns of a pleat that run back under the pleat before it, from its outer fold to its inner one */
+const UNDER = 2;
+/** how much wider a pleat is pressed at the hem than at the waist: what makes the skirt flare */
+const TAPER = 0.45;
+/** cloth in a pleat, in widths of the pleat at the waist (3 would be a pleat folded all the way) */
+const CLOTH = 2.6;
+/** metres between two layers of a pleat that lies closed */
+const PLY = 0.0014;
+/** how readily a pleat opens, and how readily cloth pressed closed gives further */
+const PLEAT_C = 24, PRESS_C = 3;
+// A row is a hoop (see hoop()) as long as it hangs level from the waist with its pleats pressed,
+// round about the body: carried by HOOP_HUNG of its columns or more (by HOOP_LOOSE of them or
+// fewer it is none), its pleats laid open by less than HOOP_PRESSED (by HOOP_OPEN: none; 0 is
+// pressed closed, 1 laid out flat), and enclosing HOOP_ROUND of its room or more (HOOP_FLAT of
+// it or less: none). Worn, walked in, lifted and pulled about, the rows of a whole skirt are
+// well within all three: for them nothing is different.
+const HOOP_HUNG = 0.75, HOOP_LOOSE = 0.5;
+const HOOP_PRESSED = 0.9, HOOP_OPEN = 1;
+const HOOP_ROUND = 0.75, HOOP_FLAT = 0.5;
+// Mended, cloth is put home at once where the body bars its way there (see home()): where the
+// straight way goes HOME_BAR or more into the body (metres), looked at every HOME_PACE of it
+// (at HOME_MOST places at the most); nearer home than HOME_NEAR it is as good as there. And
+// home is home only while the thighs stand to the pelvis as they stood when the skirt was
+// hung, to within HOME_STAND (metres, their turning counted at the arm WAKE_ARM).
+const HOME_BAR = 0.005, HOME_PACE = 0.015, HOME_MOST = 32, HOME_NEAR = 0.01, HOME_STAND = 0.02;
+// The hand that holds the cloth does not go into the body (see reach()). It goes toward where it
+// is wanted HAND_PACE at a time (metres; HAND_MOST paces in a step at the most), and where a pace
+// takes it into the body it is put out again, HAND_OFF over it, which takes it along the body:
+// by HAND_SLIDE in a step and no more, so that the cloth comes after it the way it went, and
+// not across. A pace that brings it nearer by less than HAND_GAIN of itself is not taken: it
+// is where the body stops it.
+const HAND_PACE = 0.01, HAND_MOST = 96, HAND_OFF = 0.0005, HAND_SLIDE = 0.05, HAND_GAIN = 0.05;
 const SUB = 8;
+/** how the cloth falls (m/s²), and how the air holds it back: across its face, and along it (per second) */
+const GRAVITY = 9.81, AIR_N = 7.0, AIR_T = 0.5;
 const MARGIN = 0.0065;
 const MAX_CAND = 48;
+// How much room a particle must be known to have under it for the body not to be looked at
+// again: none to speak of where it could only have come to touch it (TOUCH, metres); and where
+// the folds of its pleat stand in that room and are drawn as deep as it lets them, a little
+// more than they are deep (NEAR over their depth), though that count need not be kept every step.
+const TOUCH = 0.0004, NEAR = 0.002;
+/** a particle this near to touching the body (metres) is given the plane it will lie on before it does */
+const AHEAD = 0.002;
+/** particles lower than this (metres) are looked at for the floor */
+const FLOOR_NEAR = 0.03;
+// Asleep: the cloth has not moved on the pelvis by more than REST_MOVE a step (metres) for
+// REST_STEPS steps. It wakes when a leg has moved from where it stood to the pelvis by more
+// than WAKE_THIGH or WAKE_SHIN (metres, at an arm of WAKE_ARM for its turning), or when the
+// pelvis itself goes faster than a figure standing still sways (per step: metres, and radians).
+const REST_MOVE = 0.000025, REST_STEPS = 40;
+const WAKE_THIGH = 0.0025, WAKE_SHIN = 0.012, WAKE_ARM = 0.3, WAKE_GO = 0.0001, WAKE_TURN = 0.0002;
+// The skin as it is drawn, for the cloth to lie on where the skin stands out of the collider
+// (which is the pelvis and the legs as rigid pieces: round the far side of a bent hip the skin
+// spans what opens between them): cells of the hash its vertices are kept in (metres, and how
+// many), how far to the side of a vertex its skin is taken to run on flat, and how far behind
+// it cloth is still pushed out
+const SKIN_CELL = 0.012, SKIN_HASH = 1 << 15;
+const SKIN_SIDE = 0.01, SKIN_BEHIND = 0.012;
+/** (while the hips are turned less than this, radians, skin and collider are the same to within what the cloth keeps clear) */
+const SKIN_FROM = 0.12;
+// Most of the skin lies in the collider's surface, and is not looked at: only where a vertex
+// stands out of it by more than OUT_MIN (metres) is there skin to lie on. Where that is, is
+// kept by cells of OUT_CELL: skin that stands out and is not known of in the cell of a point
+// is further from the point than OUT_SEEN.
+const OUT_MIN = 0.001, OUT_CELL = 0.025, OUT_SEEN = OUT_CELL - 0.008;
+const skinKey = (x: number, y: number, z: number) =>
+  (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) & (SKIN_HASH - 1);
 
 export interface SkirtSnapshot {
   n: number;
@@ -20,18 +91,32 @@ export interface SkirtSnapshot {
 }
 
 /**
- * Woven circle skirt. XPBD on a quad grid where every cell owns its corner
+ * Pleated wool skirt. XPBD on a quad grid where every cell owns its corner
  * ids, so tearing is a vertex split that just re-points some cells at a
  * duplicate particle; all constraints are derived from the cell corners.
+ *
+ * What is simulated is the surface the outer folds of the pleats lie in. Around the skirt it
+ * behaves like the bellows it is: every stitch of it can be anything from a pleat pressed
+ * closed to the cloth of that pleat laid out flat, and is pulled toward closed. The pleats
+ * themselves are drawn into that surface afterwards (updatePleats): a zigzag of flat panels,
+ * every cell of the grid a piece of one, so a tear through the grid is a tear through them.
  */
 export class Skirt {
   readonly cap = SU * SV + 9000;
   n = SU * SV;
-  pos = new Float32Array(this.cap * 3);
-  prev = new Float32Array(this.cap * 3);
-  vel = new Float32Array(this.cap * 3);
-  nrm = new Float32Array(this.cap * 3);
-  invM = new Float32Array(this.cap);
+  /**
+   * The inner loops in WebAssembly, where that is to be had (skirtKernel.ts): a substep on and
+   * the pass over what holds the cloth together, three times as fast as integrate() and solve()
+   * here do the same. What it works on lies in its memory (f32() and the others).
+   */
+  private kern = openKernel();
+  /** set to work the cloth out in script all the same (for comparing) */
+  script = false;
+  pos = this.f32(this.cap * 3);
+  prev = this.f32(this.cap * 3);
+  vel = this.f32(this.cap * 3);
+  nrm = this.f32(this.cap * 3);
+  invM = this.f32(this.cap);
   uv = new Float32Array(this.cap * 2);
   ang = new Float32Array(this.cap * 2);
   tear = new Float32Array(this.cap);
@@ -39,19 +124,107 @@ export class Skirt {
   weak = new Uint8Array(this.cap);
   rowP = new Uint8Array(this.cap);
   vc = new Int32Array(this.cap * 4).fill(-1);
-  nInc = new Uint8Array(this.cap);
+  nInc = this.u8(this.cap);
+  /** how much room a particle has under it before it touches the body, at the least (metres; none: it touches) */
   private slack = new Float32Array(this.cap);
+  /** where the particle was when that was measured: it has that room less as far as it has gone from there */
+  private seen = new Float32Array(this.cap * 3);
+  /** the room a particle has under it where it is now, at the least, as of the end of the last step */
+  private room = new Float32Array(this.cap);
+  // What a particle that touches the body lies on, for the step: a plane it does not pass, the
+  // bone that plane belongs to, and how far the body goes by under it in a substep. `con` lists
+  // the particles that have one; `looked` those the body has been looked at for in this step.
   private plane = new Float32Array(this.cap * 4);
   private planeBone = new Int8Array(this.cap).fill(-1);
+  private bodyGo = new Float32Array(this.cap * 3);
+  private con = new Int32Array(this.cap);
+  private nCon = 0;
+  private looked = new Uint8Array(this.cap);
+  private turn = 0;
+  /** the lowest any particle hangs (metres) */
+  private lowY = 1;
+  /** where the particles were when the step began */
+  private pos0 = new Float32Array(this.cap * 3);
+  /** the normals are those of the particles as they lie now */
+  private nrmFresh = false;
+
+  /**
+   * Nothing of the skirt has moved for a while: it is not worked out, and rides on the pelvis
+   * as it lies (see rest(), ride()). `lie` is where the particles lie counted from the pelvis,
+   * `stood` how the legs stood to it then, `rode` where the pelvis was when they last rode on it.
+   */
+  asleep = false;
+  private calm = 0;
+  private lie = new Float32Array(this.cap * 3);
+  private stood = new Float64Array(6 * 12);
+  private rode = new Float64Array(12);
+  /** how far the cloth moved on the pelvis in the last step, at the most (metres) */
+  moved = 0;
 
   readonly nCells = SU * (SV - 1);
-  cc = new Int32Array(this.nCells * 4);
+  cc = this.i32(this.nCells * 4);
   alive = new Uint8Array(this.nCells).fill(1);
   private detachT = new Float32Array(this.nCells);
   private detached = new Uint8Array(this.nCells);
-  private restH = new Float32Array(SV);
+  /** width of a column where its pleat lies closed, by row; and where the pleat is laid out flat */
+  private restH = this.f32(SV);
+  private openH = 0;
   private restV = LEN / (SV - 1);
-  private restD = new Float32Array(SV - 1);
+  /** width of a pleat pressed closed, by row; and the cloth in a pleat */
+  private wide = new Float32Array(SV);
+  private cloth = 0;
+  /** what the rows enclose as pressed, seen from above (m²); and which rows are no longer whole rings */
+  private area0 = new Float32Array(SV);
+  private ringCut = new Uint8Array(SV);
+  /** how far each row still hangs from the waist all the way round, as a hoop must: 1 it does, 0 by too little of its length (see relink) */
+  private hung = new Float32Array(SV).fill(1);
+
+  // the pleats, per particle: which way the columns run on, how far the pleat stands open
+  // (1: closed), and from that where its inner fold lies: along the surface from the outer
+  // fold, and under it
+  private tan = new Float32Array(this.cap * 3);
+  private openQ = new Float32Array(this.cap);
+  private nEdge = new Float32Array(this.cap);
+  private qCell = new Float32Array(this.nCells);
+  private pW = new Float32Array(this.cap);
+  private pA = new Float32Array(this.cap);
+  private pD = new Float32Array(this.cap);
+  /** how evenly the cloth lies round a particle: the least its normal agrees with those across the cells it is a corner of */
+  private even = new Float32Array(this.cap);
+  /** how deep the folds of a particle's pleat stand in under the simulated surface (it keeps that much further off the body) */
+  private depth = new Float32Array(this.cap);
+  /** which cells still hang on to the cell before them in their row: 1 along their upper edge, 2 along their lower */
+  private joinL = new Uint8Array(this.nCells);
+  private joinDirty = true;
+  private linkDirty = true;
+  // For the solver, per cell: 4 it is there, 1 it hangs on to the cell under it, 2 to the cell
+  // after it in its row; the particle after its own along its upper edge and along its lower
+  // one, and the particle two rows down from its first.
+  private link = this.u8(this.nCells);
+  private nextU = this.i32(this.nCells);
+  private nextL = this.i32(this.nCells);
+  private below2 = this.i32(this.nCells);
+
+  // what is drawn: four corners to every cell
+  readonly rCount = this.nCells * 4;
+  rPos = new Float32Array(this.rCount * 3);
+  rNrm = new Float32Array(this.rCount * 3);
+  /** around the skirt and down it, 0..1 */
+  rUV = new Float32Array(this.rCount * 2);
+  /** place in the cloth, metres: across it and down it */
+  rCloth = new Float32Array(this.rCount * 2);
+  rAng = new Float32Array(this.rCount * 2);
+  rTear = new Float32Array(this.rCount);
+  rFade = new Float32Array(this.rCount).fill(1);
+  /**
+   * Where a corner lies in its pleat: metres on from the fold that lies over it (less than none:
+   * under that fold) and under the surface; whether the right side of its panel faces out of
+   * the skirt (1) or in (-1); and how deep the folds of its pleat stand there, metres.
+   */
+  rFold = new Float32Array(this.rCount * 4);
+
+  /** where each column hangs from (first row) and where it ends now (second row), xyz in four floats each */
+  readonly span = new Float32Array(SU * 2 * 4);
 
   index = new Uint32Array(this.nCells * 6);
   indexCount = 0;
@@ -59,9 +232,33 @@ export class Skirt {
   attrDirty = true;
   private topoDirty = false;
 
+  /** the skin of the body, once it is to be collided with as well as the collider (see SKIN_CELL) */
+  skin: BodyMesh | null = null;
+  private skinIds = new Int32Array(0);
+  /** those of them that can stand out of the collider at all (see hashSkin) */
+  private skinOut = new Int32Array(0);
+  private skinHead = new Int32Array(SKIN_HASH + 1);
+  private skinNext = new Int32Array(SKIN_HASH);
+  private skinList = new Int32Array(0);
+  private skinKeys = new Int32Array(0);
+  private skinStale = true;
+  private skinOn = false;
+  /** where the waist seam lies on the figure at rest */
+  private seam!: Float32Array;
+  /** per particle, for the step: 0 not looked yet, 1 the skin under it as a plane (skinPl), 2 none near */
+  private skinAt = new Uint8Array(this.cap);
+  private skinPl = new Float32Array(this.cap * 4);
+  /** how far the skin stands out of the collider in a cell of OUT_CELL or next to it, at the most (hashed like the skin) */
+  private skinNear = new Float32Array(SKIN_HASH);
+
   // tuning
-  shearC = 0.9;
-  bendC = 5;
+  shearC = 2;
+  /** how firmly the cloth stays smooth around the skirt (0..1) and straight down the pleats (compliance) */
+  bendH = 0.2;
+  bendV = 1.6;
+  /** how firmly a row keeps the room its pressed pleats enclose (0..1), and how much of that room */
+  hoopK = 0.2;
+  hoopA = 1;
   /** tear resistance multiplier (UI) */
   strength = 1;
 
@@ -70,6 +267,9 @@ export class Skirt {
   private grabOff: number[] = [];
   private grabW: number[] = [];
   private grabTarget = [0, 0, 0];
+  /** where the hand is: where it is wanted (grabTarget), as far as the body lets it go there (see reach()) */
+  private grabAt = [0, 0, 0];
+  private grabNext = [0, 0, 0];
 
   // tear candidates of the current substep
   private candA = new Int32Array(MAX_CAND);
@@ -83,35 +283,52 @@ export class Skirt {
   evStrain = 0;
   evPanX = 0;
   private snap0!: SkirtSnapshot;
+  /** where the pelvis was and how it was turned when that was taken (3 + 9 numbers), and how the thighs stood to it (12 each) */
+  private hungAt = new Float64Array(12);
+  private hungLegs = new Float64Array(24);
+  /** mended, and not yet looked at for cloth the body bars from its place (see home()) */
+  private homing = false;
 
   constructor() {
-    const ring = bodyRing(Y_WAIST, SU, 0.0075);
-    let C0 = 0;
-    for (let i = 0; i < SU; i++) {
-      const j = (i + 1) % SU;
-      C0 += Math.hypot(ring[j * 3] - ring[i * 3], ring[j * 3 + 2] - ring[i * 3 + 2]);
+    // the waist seam: evenly spaced along the outline of the body, so every pleat is as wide as the next
+    const NF = SU * 4, fine = bodyRing(Y_WAIST, NF, 0.0075);
+    const cum = new Float64Array(NF + 1);
+    for (let i = 0; i < NF; i++) {
+      const j = (i + 1) % NF;
+      cum[i + 1] = cum[i] + Math.hypot(fine[j * 3] - fine[i * 3], fine[j * 3 + 2] - fine[i * 3 + 2]);
     }
-    for (let r = 0; r < SV; r++) this.restH[r] = (C0 + 2 * Math.PI * FLARE * r * this.restV) / SU;
-    for (let r = 0; r < SV - 1; r++) this.restD[r] = Math.sqrt(this.restV * this.restV + this.restH[r] * this.restH[r + 1]);
-
-    const cz = -0.012;
-    const F = 0.72; // initial cone half-angle from vertical (rad)
-    const folds = 14;
+    const C0 = cum[NF];
+    const ring = new Float32Array(SU * 3);
+    for (let i = 0, k = 0; i < SU; i++) {
+      const at = (C0 * i) / SU;
+      while (k < NF - 1 && cum[k + 1] < at) k++;
+      const t = (at - cum[k]) / (cum[k + 1] - cum[k]), j = (k + 1) % NF;
+      ring[i * 3] = fine[k * 3] + (fine[j * 3] - fine[k * 3]) * t;
+      ring[i * 3 + 2] = fine[k * 3 + 2] + (fine[j * 3 + 2] - fine[k * 3 + 2]) * t;
+    }
+    const w0 = C0 / PLEATS;
+    this.cloth = CLOTH * w0;
+    this.openH = this.cloth / PER;
     for (let r = 0; r < SV; r++) {
-      const s = r * this.restV;
-      const cNow = C0 + 2 * Math.PI * s * Math.sin(F);
-      const ratio = (this.restH[r] * SU) / cNow;
-      const Rm = cNow / (2 * Math.PI);
-      const amp = (Rm / folds) * Math.sqrt(2 * Math.max(0, ratio * ratio - 1));
+      this.wide[r] = w0 * (1 + (TAPER * r) / (SV - 1));
+      this.restH[r] = this.wide[r] / PER;
+    }
+
+    // as pressed: the pleats closed from top to bottom, which is a cone
+    const cz = -0.012;
+    let y = Y_WAIST, out = 0;
+    for (let r = 0; r < SV; r++) {
+      const o = (PLEATS * this.wide[r] - C0) / (2 * Math.PI);
+      if (r > 0) y -= Math.sqrt(Math.max(0, this.restV * this.restV - (o - out) * (o - out)));
+      out = o;
       for (let i = 0; i < SU; i++) {
         const p = r * SU + i;
         const x0 = ring[i * 3], z0 = ring[i * 3 + 2] - cz;
         const R0 = Math.hypot(x0, z0);
         const a = (i / SU) * Math.PI * 2;
-        const R = R0 + s * Math.sin(F) + amp * Math.cos(folds * a + 0.7);
-        this.pos[p * 3] = (x0 / R0) * R;
-        this.pos[p * 3 + 1] = Y_WAIST - s * Math.cos(F);
-        this.pos[p * 3 + 2] = cz + (z0 / R0) * R;
+        this.pos[p * 3] = x0 * (1 + out / R0);
+        this.pos[p * 3 + 1] = y;
+        this.pos[p * 3 + 2] = cz + z0 * (1 + out / R0);
         this.invM[p] = r === 0 ? 0 : 1;
         this.rowP[p] = r;
         this.uv[p * 2] = i / SU;
@@ -121,6 +338,7 @@ export class Skirt {
       }
     }
     this.prev.set(this.pos);
+    this.seam = this.pos.slice(0, SU * 3);
     for (let r = 0; r < SV - 1; r++) {
       for (let i = 0; i < SU; i++) {
         const c = r * SU + i, i1 = (i + 1) % SU;
@@ -128,12 +346,52 @@ export class Skirt {
         for (let k = 0; k < 4; k++) {
           this.cc[c * 4 + k] = ids[k];
           this.addInc(ids[k], c);
+          // what does not change of what is drawn: where in the skirt and in the cloth a corner lies
+          const v = c * 4 + k, col = i + (k & 1), row = r + (k >> 1), m = (i % PER) + (k & 1);
+          const U = (this.cloth - this.wide[row]) / 2, F = (this.cloth + this.wide[row]) / 2;
+          this.rUV[v * 2] = col / SU;
+          this.rUV[v * 2 + 1] = row / (SV - 1);
+          this.rCloth[v * 2] = Math.floor(i / PER) * this.cloth + (m <= UNDER ? (U * m) / UNDER : U + (F * (m - UNDER)) / (PER - UNDER));
+          this.rCloth[v * 2 + 1] = row * this.restV;
+          const a = (col / SU) * Math.PI * 2;
+          this.rAng[v * 2] = Math.cos(a);
+          this.rAng[v * 2 + 1] = Math.sin(a);
         }
       }
     }
+    for (let r = 0; r < SV; r++) this.area0[r] = this.ringArea(r)[0];
     this.slack.fill(0);
     this.updateNormals();
+    this.updatePleats();
     this.rebuildIndex();
+    const { pos, prev, vel, nrm, invM, nInc, cc, link, nextU, nextL, below2, restH } = this;
+    this.kern?.setup(SU, SV, this.cap, { pos, prev, vel, nrm, invM, nInc, cc, link, nextU, nextL, below2, restH });
+  }
+
+  // (arrays the kernel works on are allotted in its memory, where there is one)
+  private f32(n: number): Float32Array { return this.kern ? this.kern.f32(n) : new Float32Array(n); }
+  private i32(n: number): Int32Array { return this.kern ? this.kern.i32(n) : new Int32Array(n); }
+  private u8(n: number): Uint8Array { return this.kern ? this.kern.u8(n) : new Uint8Array(n); }
+
+  private ringOut = [0, 0, 0, 0];
+  /** what row r encloses seen from above, the middle of it, and how wide its stitches are (the mean of the squares) */
+  private ringArea(r: number): number[] {
+    const { pos, ringOut } = this;
+    const o = r * SU * 3, end = o + SU * 3;
+    // (the area is the same about any point: here about the first of the row)
+    const x0 = pos[o], z0 = pos[o + 2];
+    let cx = 0, cz = 0, A = 0, px = pos[end - 3] - x0, pz = pos[end - 1] - z0;
+    let py = pos[end - 2], W = 0;
+    for (let k = o; k < end; k += 3) {
+      const x = pos[k] - x0, y = pos[k + 1], z = pos[k + 2] - z0;
+      A += px * z - x * pz;
+      cx += x; cz += z;
+      const dx = x - px, dy = y - py, dz = z - pz;
+      W += dx * dx + dy * dy + dz * dz;
+      px = x; py = y; pz = z;
+    }
+    ringOut[0] = Math.abs(A) * 0.5; ringOut[1] = x0 + cx / SU; ringOut[2] = z0 + cz / SU; ringOut[3] = W / SU;
+    return ringOut;
   }
 
   private addInc(p: number, c: number) {
@@ -148,30 +406,91 @@ export class Skirt {
     for (let i = 0; i < steps; i++) this.step(1 / 60, col, skel, 0);
     this.evSplits = 0;
     this.snap0 = this.snapshot();
+    for (let k = 0; k < 3; k++) this.hungAt[k] = skel.o[k];
+    for (let k = 0; k < 9; k++) this.hungAt[3 + k] = skel.R[k];
+    Skirt.toPelvis(skel, B.THIGH_L, this.hungLegs, 0);
+    Skirt.toPelvis(skel, B.THIGH_R, this.hungLegs, 12);
   }
 
   // ------------------------------------------------------------ simulation
   step(dt: number, col: BodyCollider, skel: Skeleton, maxBodyMove: number) {
     const h = dt / SUB;
-    this.updateNormals();
-    this.evStrain = 0;
-    for (let s = 0; s < SUB; s++) {
-      this.integrate(h);
-      this.applyGrab();
-      this.nCand = 0;
-      this.solve();
-      this.collide(col, skel, maxBodyMove / SUB, (s & 1) === 0);
-      const { pos, prev, vel, invM, n } = this;
-      const ih = 1 / h;
-      for (let p = 0; p < n; p++) {
-        if (invM[p] === 0) continue;
-        const o = p * 3;
-        vel[o] = (pos[o] - prev[o]) * ih;
-        vel[o + 1] = (pos[o + 1] - prev[o + 1]) * ih;
-        vel[o + 2] = (pos[o + 2] - prev[o + 2]) * ih;
+    if (this.asleep) {
+      if (this.grabIds.length === 0 && !this.stirred(skel)) {
+        this.ride(skel);
+        return;
       }
+      this.wake();
+    }
+    // the waist seam is sewn to the pelvis: it goes where the pelvis goes
+    {
+      const o = skel.o, R = skel.R, r = skel.restO, S = this.seam, P = this.pos;
+      for (let i = 0, k = 0; i < SU; i++, k += 3) {
+        if (this.invM[i] !== 0) continue;
+        const x = S[k] - r[0], y = S[k + 1] - r[1], z = S[k + 2] - r[2];
+        P[k] = o[0] + R[0] * x + R[1] * y + R[2] * z;
+        P[k + 1] = o[1] + R[3] * x + R[4] * y + R[5] * z;
+        P[k + 2] = o[2] + R[6] * x + R[7] * y + R[8] * z;
+      }
+    }
+    col.frame();
+    if (this.grabIds.length > 0) this.reach(col);
+    else if (this.homing) this.home(col, skel);
+    this.skinOn = false;
+    if (this.skin) {
+      const q = skel.q, p = B.PELVIS * 4;
+      for (const b of [B.THIGH_L, B.THIGH_R]) {
+        const d = Math.abs(q[b * 4] * q[p] + q[b * 4 + 1] * q[p + 1] + q[b * 4 + 2] * q[p + 2] + q[b * 4 + 3] * q[p + 3]);
+        if (2 * Math.acos(Math.min(1, d)) > SKIN_FROM) this.skinOn = true;
+      }
+      if (this.skinOn) {
+        if (maxBodyMove > 0 || this.skinStale) this.hashSkin(col);
+        this.skinAt.fill(0, 0, this.n);
+      } else this.skinStale = true;
+    }
+    if (!this.nrmFresh) this.updateNormals();
+    const n0 = this.n;
+    this.pos0.set(this.pos.subarray(0, n0 * 3));
+    // The body has gone to where it is in this step already: whatever room the cloth had over
+    // it, it has less by as far as the body near it has moved. And nothing lies on it yet.
+    {
+      const { slack, planeBone, looked } = this;
+      const go = this.bodyWent(maxBodyMove);
+      if (go > 0) for (let p = SU; p < n0; p++) slack[p] -= go;
+      planeBone.fill(-1, 0, n0);
+      looked.fill(0, 0, n0);
+      this.nCon = 0;
+      this.turn++;
+    }
+    this.evStrain = 0;
+    // (In a hand the cloth is solved cell after cell, as it always was: what is pulled at one
+    // place then goes round the whole row within a pass, and how soon a thread gives under
+    // the pull was set by that. The quicker way passes it on a cell or two at a time, which
+    // is all the same to cloth that hangs or swings, but tears half as much again.)
+    const cellwise = this.legacy || this.grabIds.length > 0;
+    const kern = cellwise || this.script ? null : this.kern;
+    if (kern) {
+      if (this.linkDirty) this.relink();
+      kern.tune(this.restV, this.openH, this.bendH / 12, this.shearC, this.bendV, 1 / (2 + PLEAT_C), 1 / (2 + PRESS_C), GRAVITY, AIR_N, AIR_T);
+    }
+    for (let s = 0; s < SUB; s++) {
+      this.nCand = 0;
+      if (kern) {
+        // integrate() and solve(), in one go
+        const strain = kern.advance(this.n, h, s > 0);
+        if (strain > this.evStrain) this.evStrain = strain;
+        this.lowY = kern.low;
+      } else {
+        this.integrate(h, s > 0);
+        this.applyGrab();
+        if (cellwise) this.solveOld();
+        else this.solve();
+      }
+      this.hoop();
+      this.collide(col, skel, s);
       if (this.nCand > 0 && s % 3 === 0) this.applyTears();
     }
+    this.finish(h, skel);
     this.updateDetached(dt);
     // hem speed for the rustle sound
     let sp = 0, cnt = 0;
@@ -181,32 +500,321 @@ export class Skirt {
     }
     this.evSpeed = sp / cnt;
     this.attrDirty = true;
+    this.nrmFresh = false;
   }
 
-  private integrate(h: number) {
-    const { pos, prev, vel, invM, nrm, nInc, n } = this;
-    const gh = -9.81 * h;
-    const fN = Math.min(1, 7.0 * h), fT = 1 - 0.5 * h;
-    for (let p = 0; p < n; p++) {
-      if (invM[p] === 0 || nInc[p] === 0) continue;
+  /** how far the body near the skirt has moved in the last step, at the most (metres) */
+  private bodyWent(all: number): number {
+    const body = this.skin;
+    if (!body) return all;
+    // (what of it is lower than the cloth hangs, by more than the collider looks out, is not near it)
+    const P = body.pos, Q = body.prevPos, low = this.lowY - 0.07;
+    let m2 = 0;
+    for (let v = 0, o = 0; v < body.n; v += 2, o += 6) {
+      if (P[o + 1] < low && Q[o + 1] < low) continue;
+      const dx = P[o] - Q[o], dy = P[o + 1] - Q[o + 1], dz = P[o + 2] - Q[o + 2];
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 > m2) m2 = d2;
+    }
+    // (every other vertex was looked at: the ones between have not moved much further)
+    return m2 > 0 ? Math.sqrt(m2) * 1.1 : 0;
+  }
+
+  /** sort the skin of the hips and thighs into the hash, as it lies now; and find where it stands out of the collider */
+  private hashSkin(col: BodyCollider) {
+    const body = this.skin!;
+    if (this.skinIds.length === 0) {
+      const ids: number[] = [];
+      // (every other vertex: they lie 4 to 8 mm apart, and SKIN_SIDE reaches further than that;
+      // down the thighs as far as the collider keeps its grid of them, which is further than a
+      // skirt comes)
+      // Which of them can stand out of the collider: those that hang on more than one bone (the
+      // collider's pieces go each with its own), and those that already at rest stand out of
+      // the piece they go with (where it runs into another: that one may turn away from under them).
+      const out: number[] = [], W = body.wVal, I = body.wIdx, R0 = body.rest;
+      for (let v = 0; v < body.n; v += 2) {
+        const y = R0[v * 3 + 1];
+        if (!(y > H.crotch - 0.17 && y < Y_WAIST + 0.03)) continue;
+        ids.push(v);
+        let most = 0, bone = 0;
+        for (let k = 0; k < 4; k++) if (W[v * 4 + k] > most) { most = W[v * 4 + k]; bone = I[v * 4 + k]; }
+        if (most < 0.999 || !(col.own(R0[v * 3], y, R0[v * 3 + 2], bone) <= OUT_MIN)) out.push(v);
+      }
+      this.skinOut = Int32Array.from(out);
+      this.skinIds = Int32Array.from(ids);
+      this.skinList = new Int32Array(ids.length);
+      this.skinKeys = new Int32Array(ids.length);
+    }
+    const { skinIds, skinHead, skinNext, skinList, skinKeys } = this, P = body.pos, inv = 1 / SKIN_CELL;
+    skinHead.fill(0);
+    for (let k = 0; k < skinIds.length; k++) {
+      const o = skinIds[k] * 3;
+      const key = skinKey(Math.floor(P[o] * inv), Math.floor(P[o + 1] * inv), Math.floor(P[o + 2] * inv));
+      skinKeys[k] = key;
+      skinHead[key + 1]++;
+    }
+    for (let i = 0; i < SKIN_HASH; i++) { skinNext[i] = skinHead[i]; skinHead[i + 1] += skinHead[i]; }
+    for (let k = 0; k < skinIds.length; k++) skinList[skinNext[skinKeys[k]]++] = skinIds[k];
+    const near = this.skinNear, side = body.sideOf, io = 1 / OUT_CELL;
+    near.fill(0);
+    for (let k = 0, list = this.skinOut; k < list.length; k++) {
+      const v = list[k], o = v * 3;
+      const out = col.cover(P[o], P[o + 1], P[o + 2], side[v]);
+      if (!(out > OUT_MIN)) continue;
+      const ix = Math.floor(P[o] * io), iy = Math.floor(P[o + 1] * io), iz = Math.floor(P[o + 2] * io);
+      for (let c = 0; c < 27; c++) {
+        const key = skinKey(ix + (c % 3) - 1, iy + (((c / 3) | 0) % 3) - 1, iz + ((c / 9) | 0) - 1);
+        if (near[key] < out) near[key] = out;
+      }
+    }
+    this.skinStale = false;
+  }
+
+  /**
+   * A substep on: the particles go on as they went (with `went`, as the substep before left
+   * them: from where they were to where they are; else as their speeds say), fall, and are
+   * held back by the air.
+   */
+  private integrate(h: number, went: boolean) {
+    const { pos, prev, vel, nrm, nInc, n } = this;
+    const gh = -GRAVITY * h, ih = 1 / h;
+    const fN = Math.min(1, AIR_N * h), fT = 1 - AIR_T * h;
+    let low = 1;
+    // (the first row is the seam, which is held; no other particle is)
+    for (let p = SU; p < n; p++) {
+      if (nInc[p] === 0) continue;
       const o = p * 3;
-      let vx = vel[o], vy = vel[o + 1] + gh, vz = vel[o + 2];
+      const x = pos[o], y = pos[o + 1], z = pos[o + 2];
+      let vx: number, vy: number, vz: number;
+      if (went) { vx = (x - prev[o]) * ih; vy = (y - prev[o + 1]) * ih; vz = (z - prev[o + 2]) * ih; }
+      else { vx = vel[o]; vy = vel[o + 1]; vz = vel[o + 2]; }
+      vy += gh;
       const nx = nrm[o], ny = nrm[o + 1], nz = nrm[o + 2];
       const vn = (vx * nx + vy * ny + vz * nz) * fN;
       vx = (vx - nx * vn) * fT; vy = (vy - ny * vn) * fT; vz = (vz - nz * vn) * fT;
-      prev[o] = pos[o]; prev[o + 1] = pos[o + 1]; prev[o + 2] = pos[o + 2];
-      pos[o] += vx * h; pos[o + 1] += vy * h; pos[o + 2] += vz * h;
+      prev[o] = x; prev[o + 1] = y; prev[o + 2] = z;
+      const y1 = y + vy * h;
+      pos[o] = x + vx * h; pos[o + 1] = y1; pos[o + 2] = z + vz * h;
+      if (y1 < low) low = y1;
+    }
+    this.lowY = low;
+  }
+
+  /**
+   * The end of a step: how fast the particles go, how much room they are known to have under
+   * them where they are now, and whether the cloth has come to rest. At
+   * rest it lies still on the pelvis, which may itself be on the move (a figure that stands
+   * sways): what counts is how far a particle has gone from where the pelvis would have taken it.
+   */
+  private finish(h: number, skel: Skeleton) {
+    const { pos, prev, pos0, vel, nInc, slack, seen, room, n } = this;
+    const ih = 1 / h;
+    const O = skel.o, R = skel.R, Op = skel.prevO, Rp = skel.prevR;
+    // the turn the pelvis has made in the step, less none at all (R * Rp^T - 1)
+    const m00 = R[0] * Rp[0] + R[1] * Rp[1] + R[2] * Rp[2] - 1, m01 = R[0] * Rp[3] + R[1] * Rp[4] + R[2] * Rp[5], m02 = R[0] * Rp[6] + R[1] * Rp[7] + R[2] * Rp[8];
+    const m10 = R[3] * Rp[0] + R[4] * Rp[1] + R[5] * Rp[2], m11 = R[3] * Rp[3] + R[4] * Rp[4] + R[5] * Rp[5] - 1, m12 = R[3] * Rp[6] + R[4] * Rp[7] + R[5] * Rp[8];
+    const m20 = R[6] * Rp[0] + R[7] * Rp[1] + R[8] * Rp[2], m21 = R[6] * Rp[3] + R[7] * Rp[4] + R[8] * Rp[5], m22 = R[6] * Rp[6] + R[7] * Rp[7] + R[8] * Rp[8] - 1;
+    const tx = O[0] - Op[0], ty = O[1] - Op[1], tz = O[2] - Op[2];
+    let most = 0;
+    for (let p = SU; p < n; p++) {
+      if (nInc[p] === 0) continue;
+      const o = p * 3;
+      const x = pos[o], y = pos[o + 1], z = pos[o + 2];
+      vel[o] = (x - prev[o]) * ih; vel[o + 1] = (y - prev[o + 1]) * ih; vel[o + 2] = (z - prev[o + 2]) * ih;
+      const sx = x - seen[o], sy = y - seen[o + 1], sz = z - seen[o + 2];
+      room[p] = slack[p] - Math.sqrt(sx * sx + sy * sy + sz * sz);
+      const ax = pos0[o], ay = pos0[o + 1], az = pos0[o + 2];
+      const lx = ax - Op[0], ly = ay - Op[1], lz = az - Op[2];
+      const ex = x - ax - (m00 * lx + m01 * ly + m02 * lz + tx);
+      const ey = y - ay - (m10 * lx + m11 * ly + m12 * lz + ty);
+      const ez = z - az - (m20 * lx + m21 * ly + m22 * lz + tz);
+      const e2 = ex * ex + ey * ey + ez * ez;
+      if (e2 > most) most = e2;
+    }
+    this.moved = Math.sqrt(most);
+    let loose = this.grabIds.length > 0;
+    if (!loose) for (let c = 0; c < this.nCells; c++) if (this.detached[c]) { loose = true; break; }
+    this.calm = !loose && this.moved < REST_MOVE ? this.calm + 1 : 0;
+    if (this.calm >= REST_STEPS) this.rest(skel);
+  }
+
+  /** a leg bone as it stands to the pelvis: where its joint is, and how it is turned (12 numbers) */
+  private static toPelvis(skel: Skeleton, b: number, out: Float64Array, at: number) {
+    const O = skel.o, R = skel.R, b3 = b * 3, b9 = b * 9;
+    const dx = O[b3] - O[0], dy = O[b3 + 1] - O[1], dz = O[b3 + 2] - O[2];
+    for (let c = 0; c < 3; c++) {
+      out[at + c] = R[c] * dx + R[3 + c] * dy + R[6 + c] * dz;
+      for (let k = 0; k < 3; k++) out[at + 3 + c * 3 + k] = R[c] * R[b9 + k] + R[3 + c] * R[b9 + 3 + k] + R[6 + c] * R[b9 + 6 + k];
+    }
+  }
+
+  /** go to sleep as it lies */
+  private rest(skel: Skeleton) {
+    const { pos, lie, vel, n } = this, O = skel.o, R = skel.R;
+    for (let p = 0, o = 0; p < n; p++, o += 3) {
+      const dx = pos[o] - O[0], dy = pos[o + 1] - O[1], dz = pos[o + 2] - O[2];
+      lie[o] = R[0] * dx + R[3] * dy + R[6] * dz;
+      lie[o + 1] = R[1] * dx + R[4] * dy + R[7] * dz;
+      lie[o + 2] = R[2] * dx + R[5] * dy + R[8] * dz;
+    }
+    vel.fill(0, 0, n * 3);
+    for (let b = 1; b < 7; b++) Skirt.toPelvis(skel, b, this.stood, (b - 1) * 12);
+    for (let k = 0; k < 3; k++) this.rode[k] = O[k];
+    for (let k = 0; k < 9; k++) this.rode[3 + k] = R[k];
+    this.asleep = true;
+    this.moved = 0;
+  }
+
+  private now = new Float64Array(12);
+  /** asleep: has the body moved under the cloth by more than the cloth can be let lie through? */
+  private stirred(skel: Skeleton): boolean {
+    const O = skel.o, R = skel.R, Op = skel.prevO, Rp = skel.prevR;
+    if (Math.hypot(O[0] - Op[0], O[1] - Op[1], O[2] - Op[2]) > WAKE_GO) return true;
+    for (let k = 0; k < 9; k++) if (Math.abs(R[k] - Rp[k]) > WAKE_TURN) return true;
+    const now = this.now, was = this.stood;
+    for (let b = 1; b < 7; b++) {
+      Skirt.toPelvis(skel, b, now, 0);
+      const at = (b - 1) * 12;
+      let turn = 0;
+      for (let k = 3; k < 12; k++) turn = Math.max(turn, Math.abs(now[k] - was[at + k]));
+      const went = Math.hypot(now[0] - was[at], now[1] - was[at + 1], now[2] - was[at + 2]) + WAKE_ARM * turn;
+      if (went > (b === B.THIGH_L || b === B.THIGH_R ? WAKE_THIGH : WAKE_SHIN)) return true;
+    }
+    return false;
+  }
+
+  /** asleep: go where the pelvis goes */
+  private ride(skel: Skeleton) {
+    this.evSpeed = 0;
+    const O = skel.o, R = skel.R, rode = this.rode;
+    let same = true;
+    for (let k = 0; k < 3; k++) if (rode[k] !== O[k]) same = false;
+    for (let k = 0; k < 9; k++) if (rode[3 + k] !== R[k]) same = false;
+    if (same) return;
+    for (let k = 0; k < 3; k++) rode[k] = O[k];
+    for (let k = 0; k < 9; k++) rode[3 + k] = R[k];
+    const { pos, prev, lie, n } = this;
+    for (let p = 0, o = 0; p < n; p++, o += 3) {
+      const x = lie[o], y = lie[o + 1], z = lie[o + 2];
+      prev[o] = pos[o] = O[0] + R[0] * x + R[1] * y + R[2] * z;
+      prev[o + 1] = pos[o + 1] = O[1] + R[3] * x + R[4] * y + R[5] * z;
+      prev[o + 2] = pos[o + 2] = O[2] + R[6] * x + R[7] * y + R[8] * z;
+    }
+    this.attrDirty = true;
+    this.nrmFresh = false;
+  }
+
+  /**
+   * Mended, the cloth is sewn together where it hangs, and draws itself home. Cloth that a
+   * hand has dragged in between the legs or round one cannot: the body bars its way, and it
+   * would stay strung across it for good. So what cannot go home in a straight line for the
+   * body is put there at once.
+   *
+   * Home is where it hung when the skirt was new, which is where it belongs only while the
+   * figure stands as it stood then (over a lifted thigh it would be cut in two by it): until
+   * it does, this waits.
+   */
+  private home(col: BodyCollider, skel: Skeleton) {
+    const now = this.now, legs = this.hungLegs;
+    for (let s = 0; s < 2; s++) {
+      Skirt.toPelvis(skel, s ? B.THIGH_R : B.THIGH_L, now, 0);
+      const at = s * 12;
+      let turn = 0;
+      for (let k = 3; k < 12; k++) turn = Math.max(turn, Math.abs(now[k] - legs[at + k]));
+      if (Math.hypot(now[0] - legs[at], now[1] - legs[at + 1], now[2] - legs[at + 2]) + WAKE_ARM * turn > HOME_STAND) return;
+    }
+    this.homing = false;
+    // where the pelvis has gone since the skirt was hung, home has gone with it (R * R0^T)
+    const O = skel.o, R = skel.R, was = this.hungAt, m = new Float64Array(9);
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) m[i * 3 + j] = R[i * 3] * was[3 + j * 3] + R[i * 3 + 1] * was[4 + j * 3] + R[i * 3 + 2] * was[5 + j * 3];
+    const { pos, prev, vel, nInc, slack } = this, from = this.snap0.pos;
+    let put = 0;
+    for (let p = SU, end = Math.min(this.n, this.snap0.n); p < end; p++) {
+      if (nInc[p] === 0) continue;
+      const o = p * 3;
+      const lx = from[o] - was[0], ly = from[o + 1] - was[1], lz = from[o + 2] - was[2];
+      const hx = O[0] + m[0] * lx + m[1] * ly + m[2] * lz, hy = O[1] + m[3] * lx + m[4] * ly + m[5] * lz, hz = O[2] + m[6] * lx + m[7] * ly + m[8] * lz;
+      const x = pos[o], y = pos[o + 1], z = pos[o + 2];
+      const dx = hx - x, dy = hy - y, dz = hz - z, far = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      if (far < HOME_NEAR) continue;
+      const n = Math.min(HOME_MOST, Math.ceil(far / HOME_PACE));
+      let barred = false;
+      for (let k = 1; k < n && !barred; k++) {
+        const t = k / n;
+        barred = col.sdf(x + dx * t, y + dy * t, z + dz * t) < -HOME_BAR;
+      }
+      // (nor is it put inside the body)
+      if (!barred || col.sdf(hx, hy, hz) < 0) continue;
+      pos[o] = prev[o] = hx; pos[o + 1] = prev[o + 1] = hy; pos[o + 2] = prev[o + 2] = hz;
+      vel[o] = vel[o + 1] = vel[o + 2] = 0;
+      slack[p] = 0;
+      put++;
+    }
+    if (put > 0) { this.nrmFresh = false; this.attrDirty = true; }
+  }
+
+  /** work the cloth out again from the next step on */
+  wake() {
+    this.calm = 0;
+    if (!this.asleep) return;
+    this.asleep = false;
+    // (where the body is now from the cloth has to be looked at afresh)
+    this.slack.fill(0, 0, this.n);
+  }
+
+  /** put a point that is in the body (d over it: less than nothing) out of it the nearest way; how far it is over it then */
+  private static out(col: BodyCollider, p: number[], d: number): number {
+    for (let i = 0; i < 3 && d < 0; i++) {
+      col.gradient(d);
+      const by = HAND_OFF - d;
+      p[0] += col.gx * by; p[1] += col.gy * by; p[2] += col.gz * by;
+      d = col.sdf(p[0], p[1], p[2]);
+    }
+    return d;
+  }
+
+  /**
+   * The hand goes to where it is wanted, but not into the body: there it goes along it, as a
+   * hand does, and stays on the side it came from. (It used to go straight through, and the
+   * cloth with it: pulled through a thigh or the hips, cloth is strung across them and never
+   * comes to rest.) With nothing in its way it is where it is wanted at once, as it always was.
+   */
+  private reach(col: BodyCollider) {
+    const at = this.grabAt, to = this.grabTarget, next = this.grabNext;
+    // (the body may have come upon it where it was)
+    const d0 = col.sdf(at[0], at[1], at[2]);
+    if (d0 < 0) Skirt.out(col, at, d0);
+    let slid = 0;
+    for (let k = 0; k < HAND_MOST; k++) {
+      const dx = to[0] - at[0], dy = to[1] - at[1], dz = to[2] - at[2];
+      const far = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      if (far === 0) return;
+      if (far > HAND_PACE) {
+        const f = HAND_PACE / far;
+        next[0] = at[0] + dx * f; next[1] = at[1] + dy * f; next[2] = at[2] + dz * f;
+      } else { next[0] = to[0]; next[1] = to[1]; next[2] = to[2]; }
+      const d = col.sdf(next[0], next[1], next[2]);
+      if (d < 0) {
+        // into the body: out of it again the nearest way, and so along it
+        if (Skirt.out(col, next, d) < 0) return;
+        // (no nearer for that: it is as near as the body lets it come)
+        const left = Math.hypot(to[0] - next[0], to[1] - next[1], to[2] - next[2]);
+        if (left > far - HAND_PACE * HAND_GAIN) return;
+        slid += Math.hypot(next[0] - at[0], next[1] - at[1], next[2] - at[2]);
+      }
+      at[0] = next[0]; at[1] = next[1]; at[2] = next[2];
+      if (slid >= HAND_SLIDE) return;
     }
   }
 
   private applyGrab() {
-    const { pos } = this;
+    const { pos } = this, at = this.grabAt;
     for (let k = 0; k < this.grabIds.length; k++) {
       const p = this.grabIds[k] * 3;
       const f = 0.12 + 0.5 * this.grabW[k];
-      pos[p] += (this.grabTarget[0] + this.grabOff[k * 3] - pos[p]) * f;
-      pos[p + 1] += (this.grabTarget[1] + this.grabOff[k * 3 + 1] - pos[p + 1]) * f;
-      pos[p + 2] += (this.grabTarget[2] + this.grabOff[k * 3 + 2] - pos[p + 2]) * f;
+      pos[p] += (at[0] + this.grabOff[k * 3] - pos[p]) * f;
+      pos[p + 1] += (at[1] + this.grabOff[k * 3 + 1] - pos[p + 1]) * f;
+      pos[p + 2] += (at[2] + this.grabOff[k * 3 + 2] - pos[p + 2]) * f;
     }
   }
 
@@ -246,6 +854,9 @@ export class Skirt {
     pos[bo] += dx * corr * wb; pos[bo + 1] += dy * corr * wb; pos[bo + 2] += dz * corr * wb;
   }
 
+  /** set to solve the cells one after another as they come always, not only in a hand (for comparing; see step) */
+  legacy = false;
+
   private soft(a: number, b: number, rest: number, compliance: number) {
     const { pos, invM } = this;
     const wa = invM[a], wb = invM[b], w = wa + wb;
@@ -259,82 +870,403 @@ export class Skirt {
     pos[bo] += dx * corr * wb; pos[bo + 1] += dy * corr * wb; pos[bo + 2] += dz * corr * wb;
   }
 
-  private solve() {
-    const { cc, alive, restH, restV, restD, nCells } = this;
-    const lastRow = SV - 2;
+  /**
+   * A stitch of the weave around the skirt, in row r. It is as wide as its pleat stands open:
+   * pulled toward the width it was pressed to, harder to press narrower than that, and plain
+   * cloth once the pleat is laid out flat. Returns the width it had.
+   */
+  private weft(a: number, b: number, r: number, hem: boolean): number {
+    const { pos, invM } = this;
+    const ao = a * 3, bo = b * 3;
+    const dx = pos[ao] - pos[bo], dy = pos[ao + 1] - pos[bo + 1], dz = pos[ao + 2] - pos[bo + 2];
+    const L = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (L > this.openH) { this.edge(a, b, this.openH, hem); return this.openH; }
+    const wa = invM[a], wb = invM[b], w = wa + wb;
+    if (w === 0 || L < 1e-9) return L;
+    const rest = this.restH[r];
+    const corr = (L - rest) / (L * (w + (L > rest ? PLEAT_C : PRESS_C)));
+    pos[ao] -= dx * corr * wa; pos[ao + 1] -= dy * corr * wa; pos[ao + 2] -= dz * corr * wa;
+    pos[bo] += dx * corr * wb; pos[bo + 1] += dy * corr * wb; pos[bo + 2] += dz * corr * wb;
+    return L;
+  }
+
+  /** shear: the two diagonals of a cell stay as long as each other, whatever its width */
+  private square(a: number, b: number, d: number, e: number) {
+    const { pos, invM } = this;
+    const wa = invM[a], wb = invM[b], wd = invM[d], we = invM[e], w = wa + wb + wd + we;
+    if (w === 0) return;
+    const ao = a * 3, bo = b * 3, d3 = d * 3, eo = e * 3;
+    const ux = pos[eo] - pos[ao], uy = pos[eo + 1] - pos[ao + 1], uz = pos[eo + 2] - pos[ao + 2];
+    const vx = pos[d3] - pos[bo], vy = pos[d3 + 1] - pos[bo + 1], vz = pos[d3 + 2] - pos[bo + 2];
+    const lu = Math.sqrt(ux * ux + uy * uy + uz * uz), lv = Math.sqrt(vx * vx + vy * vy + vz * vz);
+    if (lu < 1e-9 || lv < 1e-9) return;
+    const k = (lu - lv) / (w + this.shearC), su = k / lu, sv = k / lv;
+    pos[ao] += ux * su * wa; pos[ao + 1] += uy * su * wa; pos[ao + 2] += uz * su * wa;
+    pos[eo] -= ux * su * we; pos[eo + 1] -= uy * su * we; pos[eo + 2] -= uz * su * we;
+    pos[bo] -= vx * sv * wb; pos[bo + 1] -= vy * sv * wb; pos[bo + 2] -= vz * sv * wb;
+    pos[d3] += vx * sv * wd; pos[d3 + 1] += vy * sv * wd; pos[d3 + 2] += vz * sv * wd;
+  }
+
+  /**
+   * Bending around the skirt: q is pulled toward the line through its neighbours p and s and
+   * they the other way, which leaves the lengths of the stitches alone (a spring from p to s
+   * would open the pleats to straighten the cloth) and an evenly curved row as it is.
+   */
+  private flat(p: number, q: number, s: number, k: number) {
+    const { pos, invM } = this;
+    const wp = invM[p], wq = invM[q], ws = invM[s], w = wp + ws + 2 * wq;
+    if (w === 0) return;
+    const po = p * 3, qo = q * 3, so = s * 3, f = k / (3 * w);
+    const hx = (2 * pos[qo] - pos[po] - pos[so]) * f;
+    const hy = (2 * pos[qo + 1] - pos[po + 1] - pos[so + 1]) * f;
+    const hz = (2 * pos[qo + 2] - pos[po + 2] - pos[so + 2]) * f;
+    pos[po] += 2 * wp * hx; pos[po + 1] += 2 * wp * hy; pos[po + 2] += 2 * wp * hz;
+    pos[so] += 2 * ws * hx; pos[so + 1] += 2 * ws * hy; pos[so + 2] += 2 * ws * hz;
+    pos[qo] -= 4 * wq * hx; pos[qo + 1] -= 4 * wq * hy; pos[qo + 2] -= 4 * wq * hz;
+  }
+
+  private solveOld() {
+    const { cc, alive, restV, nCells } = this;
+    const lastRow = SV - 2, kH = this.bendH;
     for (let c = 0; c < nCells; c++) {
       if (!alive[c]) continue;
       const c4 = c * 4;
       const a = cc[c4], b = cc[c4 + 1], d = cc[c4 + 2], e = cc[c4 + 3];
       const r = (c / SU) | 0, i = c - r * SU;
-      this.edge(a, b, restH[r], false);
+      this.weft(a, b, r, false);
       this.edge(a, d, restV, false);
       const cb = c + SU;
       const sharedBelow = r < lastRow && alive[cb] && cc[cb * 4] === d && cc[cb * 4 + 1] === e;
-      if (!sharedBelow) this.edge(d, e, restH[r + 1], r === lastRow);
+      if (!sharedBelow) this.weft(d, e, r + 1, r === lastRow);
       const cr = r * SU + ((i + 1) % SU);
       const sharedRight = alive[cr] && cc[cr * 4] === b && cc[cr * 4 + 2] === e;
       if (!sharedRight) this.edge(b, e, restV, false);
-      this.soft(a, e, restD[r], this.shearC);
-      this.soft(b, d, restD[r], this.shearC);
+      this.square(a, b, d, e);
       // bending across neighbouring cells that are still joined
       if (sharedRight) {
-        this.soft(a, cc[cr * 4 + 1], 2 * restH[r], this.bendC);
-        if (r === lastRow) this.soft(d, cc[cr * 4 + 3], 2 * restH[r + 1], this.bendC);
+        this.flat(a, b, cc[cr * 4 + 1], kH);
+        if (r === lastRow) this.flat(d, e, cc[cr * 4 + 3], kH);
       }
-      if (sharedBelow) this.soft(a, cc[cb * 4 + 2], 2 * restV, this.bendC);
+      if (sharedBelow) this.soft(a, cc[cb * 4 + 2], 2 * restV, this.bendV);
     }
   }
 
-  private collide(col: BodyCollider, skel: Skeleton, bodyMove: number, full: boolean) {
-    const { pos, prev, invM, nInc, slack, plane, planeBone, n } = this;
-    for (let p = 0; p < n; p++) {
-      if (invM[p] === 0 || nInc[p] === 0) continue;
-      const o = p * 3;
-      let x = pos[o], y = pos[o + 1], z = pos[o + 2];
-      if (y < 0.004) {
-        pos[o + 1] = y = 0.004;
-        pos[o] = x = prev[o] + (x - prev[o]) * 0.2;
-        pos[o + 2] = z = prev[o + 2] + (z - prev[o + 2]) * 0.2;
+  /** which cells hang together, for the solver (see `link`) */
+  private relink() {
+    const { cc, alive, link, nextU, nextL, below2, nCells } = this;
+    const lastRow = SV - 2;
+    for (let c = 0; c < nCells; c++) {
+      if (!alive[c]) { link[c] = 0; continue; }
+      const r = (c / SU) | 0, i = c - r * SU, c4 = c * 4;
+      const b = cc[c4 + 1], d = cc[c4 + 2], e = cc[c4 + 3];
+      let f = 4;
+      const cb = c + SU;
+      if (r < lastRow && alive[cb] && cc[cb * 4] === d && cc[cb * 4 + 1] === e) { f |= 1; below2[c] = cc[cb * 4 + 2]; }
+      const cr = r * SU + ((i + 1) % SU);
+      if (alive[cr] && cc[cr * 4] === b && cc[cr * 4 + 2] === e) { f |= 2; nextU[c] = cc[cr * 4 + 1]; nextL[c] = cc[cr * 4 + 3]; }
+      link[c] = f;
+    }
+    // And for the hoop: how many of its columns each row still hangs from the waist by, cell
+    // on cell without a break.
+    const { hung } = this;
+    hung.fill(0);
+    for (let i = 0; i < SU; i++) {
+      for (let r = 0, c = i; r <= lastRow && link[c] && (r === 0 || link[c - SU] & 1); r++, c += SU) hung[r + 1]++;
+    }
+    for (let r = 1; r < SV; r++) hung[r] = Math.min(1, Math.max(0, (hung[r] / SU - HOOP_LOOSE) / (HOOP_HUNG - HOOP_LOOSE)));
+    this.linkDirty = false;
+  }
+
+  /**
+   * One pass over what holds the cloth together, row by row from the waist down (so that what
+   * hangs from the seam is held up by it within the pass), and in a row one kind of bond after
+   * another: the weave around the skirt (weft), the threads down it (edge), the squareness of
+   * the cells (square), and its stiffness around (flat) and down (soft). Bonds of one kind are
+   * taken so that no two in a row share a particle: every other cell, or every third. They then
+   * do not wait for each other, and the processor works several of them at once; taken cell by
+   * cell as they come, each waits for the one before it, and the pass takes twice as long.
+   *
+   * Only the seam is held (the first row of particles): every other particle weighs the same.
+   */
+  private solve() {
+    if (this.linkDirty) this.relink();
+    const { pos, cc, link, nextU, nextL, below2, restH, restV, openH } = this;
+    const lastRow = SV - 2, kF = this.bendH / 12, shearC = this.shearC, bendV = this.bendV;
+    const kOpen = 1 / (2 + PLEAT_C), kPress = 1 / (2 + PRESS_C);
+    const hot2 = 1.21 * restV * restV, rest2 = 2 * restV;
+    for (let r = 0; r <= lastRow; r++) {
+      const base = r * SU, end = base + SU;
+      const top = r > 0, hem = r === lastRow;
+      const restT = restH[r], restB = restH[r + 1];
+      // ---- the weave around the skirt: a stitch is as wide as its pleat stands open
+      for (let par = 0; par < 2; par++) {
+        for (let c = base + par; c < end; c += 2) {
+          const f = link[c];
+          if (f === 0) continue;
+          const c4 = c * 4;
+          if (top) {
+            const a = cc[c4] * 3, b = cc[c4 + 1] * 3;
+            const dx = pos[a] - pos[b], dy = pos[a + 1] - pos[b + 1], dz = pos[a + 2] - pos[b + 2];
+            const L = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            // (laid out flat it is plain cloth, and may tear)
+            if (L > openH) this.edge(cc[c4], cc[c4 + 1], openH, false);
+            else if (L > 1e-9) {
+              const k = (1 - restT / L) * (L > restT ? kOpen : kPress);
+              pos[a] -= dx * k; pos[a + 1] -= dy * k; pos[a + 2] -= dz * k;
+              pos[b] += dx * k; pos[b + 1] += dy * k; pos[b + 2] += dz * k;
+            }
+          }
+          if ((f & 1) === 0) {
+            // its lower edge is nobody else's: the hem, or a tear
+            const a = cc[c4 + 2] * 3, b = cc[c4 + 3] * 3;
+            const dx = pos[a] - pos[b], dy = pos[a + 1] - pos[b + 1], dz = pos[a + 2] - pos[b + 2];
+            const L = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (L > openH) this.edge(cc[c4 + 2], cc[c4 + 3], openH, hem);
+            else if (L > 1e-9) {
+              const k = (1 - restB / L) * (L > restB ? kOpen : kPress);
+              pos[a] -= dx * k; pos[a + 1] -= dy * k; pos[a + 2] -= dz * k;
+              pos[b] += dx * k; pos[b + 1] += dy * k; pos[b + 2] += dz * k;
+            }
+          }
+        }
       }
-      const mx = x - prev[o], my = y - prev[o + 1], mz = z - prev[o + 2];
-      slack[p] -= Math.sqrt(mx * mx + my * my + mz * mz) + bodyMove;
-      let gx: number, gy: number, gz: number, push: number, bone: number;
-      const p4 = p * 4;
-      if (full) {
-        planeBone[p] = -1;
-        if (slack[p] > 0.002) continue;
+      // ---- the threads down the skirt, which do not give
+      {
+        const k0 = top ? 0.5 : 1;
+        for (let c = base; c < end; c++) {
+          const f = link[c];
+          if (f === 0) continue;
+          const c4 = c * 4, a = cc[c4] * 3, d = cc[c4 + 2] * 3;
+          const dx = pos[a] - pos[d], dy = pos[a + 1] - pos[d + 1], dz = pos[a + 2] - pos[d + 2];
+          const L2 = dx * dx + dy * dy + dz * dz;
+          // (strained: that is counted, and it may tear)
+          if (L2 > hot2) this.edge(cc[c4], cc[c4 + 2], restV, false);
+          else if (L2 > 1e-18) {
+            const k = (1 - restV / Math.sqrt(L2)) * k0;
+            if (top) { pos[a] -= dx * k; pos[a + 1] -= dy * k; pos[a + 2] -= dz * k; }
+            pos[d] += dx * k; pos[d + 1] += dy * k; pos[d + 2] += dz * k;
+          }
+          if ((f & 2) === 0) this.edge(cc[c4 + 1], cc[c4 + 3], restV, false);
+        }
+      }
+      // ---- shear: the two diagonals of a cell stay as long as each other, whatever its width
+      {
+        const iw = 1 / ((top ? 4 : 2) + shearC);
+        for (let par = 0; par < 2; par++) {
+          for (let c = base + par; c < end; c += 2) {
+            if (link[c] === 0) continue;
+            const c4 = c * 4, a = cc[c4] * 3, b = cc[c4 + 1] * 3, d = cc[c4 + 2] * 3, e = cc[c4 + 3] * 3;
+            const ux = pos[e] - pos[a], uy = pos[e + 1] - pos[a + 1], uz = pos[e + 2] - pos[a + 2];
+            const vx = pos[d] - pos[b], vy = pos[d + 1] - pos[b + 1], vz = pos[d + 2] - pos[b + 2];
+            const lu = Math.sqrt(ux * ux + uy * uy + uz * uz), lv = Math.sqrt(vx * vx + vy * vy + vz * vz);
+            if (lu < 1e-9 || lv < 1e-9) continue;
+            const k = (lu - lv) * iw, su = k / lu, sv = k / lv;
+            if (top) {
+              pos[a] += ux * su; pos[a + 1] += uy * su; pos[a + 2] += uz * su;
+              pos[b] -= vx * sv; pos[b + 1] -= vy * sv; pos[b + 2] -= vz * sv;
+            }
+            pos[e] -= ux * su; pos[e + 1] -= uy * su; pos[e + 2] -= uz * su;
+            pos[d] += vx * sv; pos[d + 1] += vy * sv; pos[d + 2] += vz * sv;
+          }
+        }
+      }
+      // ---- bending around the skirt, across cells that are still joined: a particle is pulled
+      // toward the line through its two neighbours and they the other way, which leaves the
+      // lengths of the stitches alone and an evenly curved row as it is
+      if (top || hem) {
+        for (let m = 0; m < 3; m++) {
+          for (let c = base + m; c < end; c += 3) {
+            if ((link[c] & 2) === 0) continue;
+            const c4 = c * 4;
+            if (top) {
+              const p = cc[c4] * 3, q = cc[c4 + 1] * 3, t = nextU[c] * 3;
+              const hx = (2 * pos[q] - pos[p] - pos[t]) * kF, hy = (2 * pos[q + 1] - pos[p + 1] - pos[t + 1]) * kF, hz = (2 * pos[q + 2] - pos[p + 2] - pos[t + 2]) * kF;
+              pos[p] += 2 * hx; pos[p + 1] += 2 * hy; pos[p + 2] += 2 * hz;
+              pos[t] += 2 * hx; pos[t + 1] += 2 * hy; pos[t + 2] += 2 * hz;
+              pos[q] -= 4 * hx; pos[q + 1] -= 4 * hy; pos[q + 2] -= 4 * hz;
+            }
+            if (hem) {
+              const p = cc[c4 + 2] * 3, q = cc[c4 + 3] * 3, t = nextL[c] * 3;
+              const hx = (2 * pos[q] - pos[p] - pos[t]) * kF, hy = (2 * pos[q + 1] - pos[p + 1] - pos[t + 1]) * kF, hz = (2 * pos[q + 2] - pos[p + 2] - pos[t + 2]) * kF;
+              pos[p] += 2 * hx; pos[p + 1] += 2 * hy; pos[p + 2] += 2 * hz;
+              pos[t] += 2 * hx; pos[t + 1] += 2 * hy; pos[t + 2] += 2 * hz;
+              pos[q] -= 4 * hx; pos[q + 1] -= 4 * hy; pos[q + 2] -= 4 * hz;
+            }
+          }
+        }
+      }
+      // ---- bending down the skirt: a particle and the one two rows under it
+      {
+        const iw = 1 / ((top ? 2 : 1) + bendV);
+        for (let c = base; c < end; c++) {
+          if ((link[c] & 1) === 0) continue;
+          const a = cc[c * 4] * 3, t = below2[c] * 3;
+          const dx = pos[a] - pos[t], dy = pos[a + 1] - pos[t + 1], dz = pos[a + 2] - pos[t + 2];
+          const L = Math.sqrt(dx * dx + dy * dy + dz * dz);
+          if (L < 1e-9) continue;
+          const k = (1 - rest2 / L) * iw;
+          if (top) { pos[a] -= dx * k; pos[a + 1] -= dy * k; pos[a + 2] -= dz * k; }
+          pos[t] += dx * k; pos[t + 1] += dy * k; pos[t + 2] += dz * k;
+        }
+      }
+    }
+  }
+
+  /**
+   * Pressed pleats stand against each other, and a row of them holds its round like the hoop
+   * of a lampshade: it will not hang in on the legs. Stitch by stitch that takes far more
+   * passes than there are, so it is said of the row as a whole: it keeps the room it encloses.
+   * (A row that has been torn through is cloth like any other.)
+   *
+   * That is so of a row that hangs level from the waist with its pleats pressed, and of no
+   * other. What a row encloses is taken as seen from above, and one that hangs aslant shows the
+   * less of it the larger it is made, for it then hangs the more aslant: torn loose of the skirt
+   * above it along most of its length, or dragged aslant in a hand, it would be made larger
+   * without end, and stitch by stitch nothing takes that back in time either. So the less a
+   * row is a hoop, the less is done for it (HOOP_HUNG and the others): one most of whose
+   * columns no longer hang from the waist, one whose pleats are laid out flat as it is (larger
+   * still would only strain its threads), and one folded flat or over on itself, which to make
+   * it larger does not open.
+   */
+  private hoop() {
+    const { pos, area0, ringCut, hung, restH } = this;
+    const k = this.hoopK;
+    if (k <= 0) return;
+    if (this.linkDirty) this.relink();
+    const open2 = this.openH * this.openH;
+    for (let r = 1; r < SV; r++) {
+      if (ringCut[r] || hung[r] === 0) continue;
+      const m = this.ringArea(r), A = m[0], want = area0[r] * this.hoopA;
+      if (A >= want) continue;
+      // how far its pleats are laid open (0 pressed .. 1 flat), and how much of a hoop it is by the least of the three
+      const rest2 = restH[r] * restH[r], open = (m[3] - rest2) / (open2 - rest2);
+      const part = Math.min(hung[r], (HOOP_OPEN - open) / (HOOP_OPEN - HOOP_PRESSED), (A / want - HOOP_FLAT) / (HOOP_ROUND - HOOP_FLAT));
+      if (!(part > 0)) continue;
+      const g = (Math.sqrt(want / A) - 1) * k * part, cx = m[1], cz = m[2];
+      for (let o = r * SU * 3, end = o + SU * 3; o < end; o += 3) {
+        pos[o] += (pos[o] - cx) * g;
+        pos[o + 2] += (pos[o + 2] - cz) * g;
+      }
+    }
+  }
+
+  /** nothing goes through the floor, and what lies on it does not slide far */
+  private floor() {
+    const { pos, prev, nInc, n } = this;
+    for (let p = SU; p < n; p++) {
+      const o = p * 3;
+      if (pos[o + 1] >= 0.004 || nInc[p] === 0) continue;
+      pos[o + 1] = 0.004;
+      pos[o] = prev[o] + (pos[o] - prev[o]) * 0.2;
+      pos[o + 2] = prev[o + 2] + (pos[o + 2] - prev[o + 2]) * 0.2;
+    }
+  }
+
+  /**
+   * Keep the cloth off the body. Every other substep the particles that may have come near the
+   * body are looked at: one that has is given the plane it is not to pass, which it keeps for
+   * the rest of the step (the body does not move within a step, and the cloth not far). It is
+   * given it a little before it touches, so it need not be looked at again until it does. Then
+   * all that have a plane are put back behind it, and rubbed by the body as it goes by.
+   */
+  private collide(col: BodyCollider, skel: Skeleton, s: number) {
+    const { pos, prev, nInc, slack, seen, plane, planeBone, bodyGo, con, looked, depth, n, skinHead, skinList, skinAt, skinPl, skinNear } = this;
+    if (this.lowY < FLOOR_NEAR) this.floor();
+    if ((s & 1) === 0) {
+      const skin = this.skinOn ? this.skin : null, SP = skin ? skin.pos : pos, SN = skin ? skin.nrm : pos, inv = 1 / SKIN_CELL, io = 1 / OUT_CELL;
+      const R = skel.R, Rp = skel.prevR, O = skel.o, Op = skel.prevO, turn = this.turn;
+      let nCon = this.nCon;
+      for (let p = SU; p < n; p++) {
+        if (planeBone[p] >= 0 || nInc[p] === 0) continue;
+        const o = p * 3;
+        let x = pos[o], y = pos[o + 1], z = pos[o + 2];
+        // the room it had where it was last looked at, and how far it has gone from there
+        const room = slack[p];
+        if (room > TOUCH) {
+          const mx = x - seen[o], my = y - seen[o + 1], mz = z - seen[o + 2];
+          const m2 = mx * mx + my * my + mz * mz, far = room - TOUCH;
+          if (m2 < far * far) {
+            // It cannot have come to the body. It is looked at all the same where its pleat
+            // wants to know how much room it has (updatePleats): once in a step, and in turns.
+            if (looked[p] !== 0 || ((p + turn) & 3) !== 0) continue;
+            const spare = room - NEAR - depth[p];
+            if (spare > 0 && m2 < spare * spare) continue;
+          }
+        }
+        looked[p] = 1;
         const d = col.sdf(x, y, z);
-        slack[p] = d - MARGIN;
-        if (d >= MARGIN) continue;
-        bone = col.lastBone;
-        col.gradient(d);
-        gx = col.gx; gy = col.gy; gz = col.gz;
-        push = MARGIN - d;
+        seen[o] = x; seen[o + 1] = y; seen[o + 2] = z;
+        let over = d;
+        let gx = 0, gy = 0, gz = 0;
+        const p4 = p * 4;
+        if (skin) {
+          // the skin itself, where it stands out of the collider: the lowest the cloth stands over any of it
+          const out = skinNear[skinKey(Math.floor(x * io), Math.floor(y * io), Math.floor(z * io))];
+          if (out > 0 && d - out < MARGIN + AHEAD) {
+            over = Math.min(d, SKIN_SIDE);
+            if (skinAt[p] === 0) {
+              // once a step: the skin does not move within one, and the cloth not far
+              let best = over, at = -1;
+              const ix = Math.floor(x * inv), iy = Math.floor(y * inv), iz = Math.floor(z * inv);
+              for (let c = 0; c < 27; c++) {
+                const key = skinKey(ix + (c % 3) - 1, iy + (((c / 3) | 0) % 3) - 1, iz + ((c / 9) | 0) - 1);
+                for (let k = skinHead[key], end = skinHead[key + 1]; k < end; k++) {
+                  const o = skinList[k] * 3;
+                  const wx = x - SP[o], wy = y - SP[o + 1], wz = z - SP[o + 2];
+                  const s = wx * SN[o] + wy * SN[o + 1] + wz * SN[o + 2];
+                  if (s >= best || s < -SKIN_BEHIND || wx * wx + wy * wy + wz * wz - s * s > SKIN_SIDE * SKIN_SIDE) continue;
+                  best = s; at = o;
+                }
+              }
+              if (at < 0) skinAt[p] = 2;
+              else {
+                skinAt[p] = 1;
+                skinPl[p4] = SN[at]; skinPl[p4 + 1] = SN[at + 1]; skinPl[p4 + 2] = SN[at + 2];
+                skinPl[p4 + 3] = SN[at] * SP[at] + SN[at + 1] * SP[at + 1] + SN[at + 2] * SP[at + 2];
+              }
+            }
+            if (skinAt[p] === 1) {
+              const s = skinPl[p4] * x + skinPl[p4 + 1] * y + skinPl[p4 + 2] * z - skinPl[p4 + 3];
+              if (s < over && s > -2 * SKIN_BEHIND) { over = s; gx = skinPl[p4]; gy = skinPl[p4 + 1]; gz = skinPl[p4 + 2]; }
+            }
+          } else {
+            // (none of it stands out further than that near here, and what does elsewhere is far)
+            over = Math.min(d - out, OUT_SEEN);
+          }
+        }
+        slack[p] = over - MARGIN;
+        if (over >= MARGIN + AHEAD) continue;
+        const bone = col.lastBone;
+        // (out along the skin where that is what stands highest, else along the collider)
+        if (gx === 0 && gy === 0 && gz === 0) { col.gradient(d); gx = col.gx; gy = col.gy; gz = col.gz; }
+        // the plane through where it would lie on the body from here (which it may not have come down to yet)
+        const push = MARGIN - over;
         x += gx * push; y += gy * push; z += gz * push;
         plane[p4] = gx; plane[p4 + 1] = gy; plane[p4 + 2] = gz;
         plane[p4 + 3] = gx * x + gy * y + gz * z;
         planeBone[p] = bone;
-      } else {
-        // reuse the contact plane found on the previous substep
-        bone = planeBone[p];
-        if (bone < 0) continue;
-        gx = plane[p4]; gy = plane[p4 + 1]; gz = plane[p4 + 2];
-        push = plane[p4 + 3] - (gx * x + gy * y + gz * z);
-        if (push <= 0) continue;
-        x += gx * push; y += gy * push; z += gz * push;
+        // how far the body goes by there in a substep: the bone has come from where it was a step ago
+        const b3 = bone * 3, b9 = bone * 9;
+        const dx = x - O[b3], dy = y - O[b3 + 1], dz = z - O[b3 + 2];
+        const lx = R[b9] * dx + R[b9 + 3] * dy + R[b9 + 6] * dz;
+        const ly = R[b9 + 1] * dx + R[b9 + 4] * dy + R[b9 + 7] * dz;
+        const lz = R[b9 + 2] * dx + R[b9 + 5] * dy + R[b9 + 8] * dz;
+        bodyGo[o] = (x - (Rp[b9] * lx + Rp[b9 + 1] * ly + Rp[b9 + 2] * lz + Op[b3])) / SUB;
+        bodyGo[o + 1] = (y - (Rp[b9 + 3] * lx + Rp[b9 + 4] * ly + Rp[b9 + 5] * lz + Op[b3 + 1])) / SUB;
+        bodyGo[o + 2] = (z - (Rp[b9 + 6] * lx + Rp[b9 + 7] * ly + Rp[b9 + 8] * lz + Op[b3 + 2])) / SUB;
+        con[nCon++] = p;
       }
+      this.nCon = nCon;
+    }
+    for (let k = 0, nCon = this.nCon; k < nCon; k++) {
+      const p = con[k], o = p * 3, p4 = p * 4;
+      let x = pos[o], y = pos[o + 1], z = pos[o + 2];
+      const gx = plane[p4], gy = plane[p4 + 1], gz = plane[p4 + 2];
+      const push = plane[p4 + 3] - (gx * x + gy * y + gz * z);
+      if (push <= 0) continue;
+      x += gx * push; y += gy * push; z += gz * push;
       // friction against the moving body
-      const b3 = bone * 3, b9 = bone * 9;
-      const R = skel.R, Rp = skel.prevR, O = skel.o, Op = skel.prevO;
-      const dx = x - O[b3], dy = y - O[b3 + 1], dz = z - O[b3 + 2];
-      const lx = R[b9] * dx + R[b9 + 3] * dy + R[b9 + 6] * dz;
-      const ly = R[b9 + 1] * dx + R[b9 + 4] * dy + R[b9 + 7] * dz;
-      const lz = R[b9 + 2] * dx + R[b9 + 5] * dy + R[b9 + 8] * dz;
-      const bx = (x - (Rp[b9] * lx + Rp[b9 + 1] * ly + Rp[b9 + 2] * lz + Op[b3])) / SUB;
-      const by = (y - (Rp[b9 + 3] * lx + Rp[b9 + 4] * ly + Rp[b9 + 5] * lz + Op[b3 + 1])) / SUB;
-      const bz = (z - (Rp[b9 + 6] * lx + Rp[b9 + 7] * ly + Rp[b9 + 8] * lz + Op[b3 + 2])) / SUB;
-      let rx = x - prev[o] - bx, ry = y - prev[o + 1] - by, rz = z - prev[o + 2] - bz;
+      let rx = x - prev[o] - bodyGo[o], ry = y - prev[o + 1] - bodyGo[o + 1], rz = z - prev[o + 2] - bodyGo[o + 2];
       const rn = rx * gx + ry * gy + rz * gz;
       rx -= gx * rn; ry -= gy * rn; rz -= gz * rn;
       const tl = Math.sqrt(rx * rx + ry * ry + rz * rz);
@@ -396,7 +1328,10 @@ export class Skirt {
     this.ang[a2 * 2] = this.ang[a * 2]; this.ang[a2 * 2 + 1] = this.ang[a * 2 + 1];
     this.fade[a2] = this.fade[a];
     this.slack[a2] = 0;
+    this.room[a2] = this.room[a];
     this.planeBone[a2] = -1;
+    this.looked[a2] = 0;
+    for (let k = 0; k < 3; k++) this.pos0[a2 * 3 + k] = this.pos0[a * 3 + k];
     this.nInc[a2] = 0;
     for (let k = 0; k < 4; k++) vc[a2 * 4 + k] = -1;
     for (const c of plus) {
@@ -416,8 +1351,11 @@ export class Skirt {
         for (let j = 0; j < 4; j++) if (cc[cm * 4 + j] === v) { this.weak[v] = 1; this.tear[v] = Math.max(this.tear[v], 0.6); }
       }
     }
+    this.ringCut[this.rowP[a]] = 1;
+    this.joinDirty = this.linkDirty = true;
     this.indexDirty = true;
     this.topoDirty = true;
+    this.homing = false;
     this.evSplits++;
     this.evPanX = this.pos[a * 3];
     return true;
@@ -459,6 +1397,8 @@ export class Skirt {
       if (t > 3.4) {
         alive[c] = 0;
         this.detached[c] = 0;
+        this.ringCut[(c / SU) | 0] = this.ringCut[((c / SU) | 0) + 1] = 1;
+        this.joinDirty = this.linkDirty = true;
         for (let k = 0; k < 4; k++) this.removeInc(cc[c * 4 + k], c);
         this.indexDirty = true;
       } else if (t > 2.4) {
@@ -489,16 +1429,178 @@ export class Skirt {
       const l = Math.hypot(nrm[o], nrm[o + 1], nrm[o + 2]) || 1;
       nrm[o] /= l; nrm[o + 1] /= l; nrm[o + 2] /= l;
     }
+    this.nrmFresh = true;
+  }
+
+  /** follow every column down from the waist to the last piece of it that still hangs there */
+  updateSpan() {
+    const { cc, alive, detached, pos, span } = this;
+    for (let i = 0; i < SU; i++) {
+      let p = i;
+      for (let r = 0; r < SV - 1; r++) {
+        const c = r * SU + i;
+        if (!alive[c] || detached[c]) break;
+        p = cc[c * 4 + 2];
+      }
+      const a = i * 4, b = (SU + i) * 4;
+      span[a] = pos[i * 3]; span[a + 1] = pos[i * 3 + 1]; span[a + 2] = pos[i * 3 + 2];
+      span[b] = pos[p * 3]; span[b + 1] = pos[p * 3 + 1]; span[b + 2] = pos[p * 3 + 2];
+    }
+  }
+
+  /**
+   * Draw the pleats into the simulated surface: for every corner of every cell where it lies
+   * in its pleat, and which way the panel it belongs to faces.
+   *
+   * Seen from above, the cloth of a pleat runs from its outer fold O back under the pleat
+   * before it to the inner fold I (the first UNDER columns), then forward to the next outer
+   * fold O' (the rest). O and O' lie in the simulated surface, W apart; pressed closed, W is the
+   * width w the pleat shows and I lies flat under O; laid out flat, W is all the cloth. In
+   * between, O, I and O' are a triangle with two sides given by the cloth.
+   *
+   * A corner is found by going along its row from its own particle to where it lies in the
+   * pleat and then in under the surface there, so the layers of a closed pleat lie exactly
+   * under one another however the skirt curves.
+   */
+  updatePleats() {
+    const { pos, nrm, cc, vc, alive, nCells, n, tan, openQ, nEdge, qCell, pW, pA, pD, depth, restH, wide, rowP, room: slack, joinL, even } = this;
+    if (this.joinDirty) {
+      this.joinDirty = false;
+      for (let c = 0; c < nCells; c++) {
+        const l = c % SU === 0 ? c + SU - 1 : c - 1;
+        joinL[c] = alive[c] && alive[l] ? (cc[l * 4 + 1] === cc[c * 4] ? 1 : 0) | (cc[l * 4 + 3] === cc[c * 4 + 2] ? 2 : 0) : 0;
+      }
+    }
+    tan.fill(0, 0, n * 3);
+    openQ.fill(0, 0, n);
+    nEdge.fill(0, 0, n);
+    even.fill(1, 0, n);
+    for (let c = 0; c < nCells; c++) {
+      if (!alive[c]) continue;
+      const r = (c / SU) | 0;
+      {
+        const a = cc[c * 4], b = cc[c * 4 + 1], d = cc[c * 4 + 2], e = cc[c * 4 + 3], a3 = a * 3, b3 = b * 3, d3 = d * 3, e3 = e * 3;
+        const f = Math.min(nrm[a3] * nrm[e3] + nrm[a3 + 1] * nrm[e3 + 1] + nrm[a3 + 2] * nrm[e3 + 2],
+          nrm[b3] * nrm[d3] + nrm[b3 + 1] * nrm[d3 + 1] + nrm[b3 + 2] * nrm[d3 + 2]);
+        if (f < even[a]) even[a] = f;
+        if (f < even[b]) even[b] = f;
+        if (f < even[d]) even[d] = f;
+        if (f < even[e]) even[e] = f;
+      }
+      for (let k = 0; k < 2; k++) {
+        const p = cc[c * 4 + k * 2], q = cc[c * 4 + k * 2 + 1], po = p * 3, qo = q * 3;
+        const dx = pos[qo] - pos[po], dy = pos[qo + 1] - pos[po + 1], dz = pos[qo + 2] - pos[po + 2];
+        // how wide the edge is for its row
+        const o = Math.sqrt(dx * dx + dy * dy + dz * dz) / restH[r + k];
+        tan[po] += dx; tan[po + 1] += dy; tan[po + 2] += dz;
+        tan[qo] += dx; tan[qo + 1] += dy; tan[qo + 2] += dz;
+        openQ[p] += o; openQ[q] += o;
+        nEdge[p]++; nEdge[q]++;
+      }
+    }
+    for (let p = 0; p < n; p++) if (nEdge[p] > 0) openQ[p] /= nEdge[p];
+    // a pleat opens as a whole: even the opening out over its width
+    for (let pass = 0; pass < 2; pass++) {
+      for (let c = 0; c < nCells; c++) {
+        if (alive[c]) qCell[c] = 0.25 * (openQ[cc[c * 4]] + openQ[cc[c * 4 + 1]] + openQ[cc[c * 4 + 2]] + openQ[cc[c * 4 + 3]]);
+      }
+      for (let p = 0; p < n; p++) {
+        let sum = 0, cnt = 0;
+        for (let k = 0; k < 4; k++) { const c = vc[p * 4 + k]; if (c >= 0 && alive[c]) { sum += qCell[c]; cnt++; } }
+        if (cnt > 0) openQ[p] = sum / cnt;
+      }
+    }
+    const S = this.cloth;
+    for (let p = 0; p < n; p++) {
+      if (nEdge[p] === 0) continue;
+      const o3 = p * 3, w = wide[rowP[p]];
+      const W = Math.min(S, Math.max(w, w * openQ[p]));
+      const U = (S - w) / 2, F = (S + w) / 2;
+      const a = (W * W + U * U - F * F) / (2 * W);
+      // (stiff panels would stand a pleat on end the moment it opens a hair: cloth eases into it)
+      const h = Math.sqrt(Math.max(0, U * U - a * a)) * Math.min(1, Math.sqrt((W - w) / (0.2 * (S - w))));
+      // (where the cloth is crumpled the folds are pressed flat into it: drawn standing they would cut through one another)
+      const ev = Math.min(1, Math.max(0, (even[p] - 0.55) / 0.35));
+      pW[p] = W; pA[p] = a; pD[p] = (h + 2 * PLY) * ev * ev * (3 - 2 * ev);
+      depth[p] += (h - depth[p]) * 0.3;
+      // the way the columns run on, square to the normal
+      const nx = nrm[o3], ny = nrm[o3 + 1], nz = nrm[o3 + 2];
+      let tx = tan[o3], ty = tan[o3 + 1], tz = tan[o3 + 2];
+      const d = tx * nx + ty * ny + tz * nz;
+      tx -= nx * d; ty -= ny * d; tz -= nz * d;
+      const l = Math.sqrt(tx * tx + ty * ty + tz * tz) || 1;
+      tan[o3] = tx / l; tan[o3 + 1] = ty / l; tan[o3 + 2] = tz / l;
+    }
+    const { rPos, rNrm, rTear, rFade, rFold, tear, fade } = this;
+    for (let c = 0; c < nCells; c++) {
+      if (!alive[c]) continue;
+      const m0 = c % SU % PER, under = m0 < UNDER;
+      for (let k = 0; k < 4; k++) {
+        const p = cc[c * 4 + k], v = c * 4 + k, v3 = v * 3, m = m0 + (k & 1);
+        const W = pW[p], a = pA[p], D = pD[p];
+        // along the surface from the outer fold, and under it
+        let along: number, sink: number;
+        if (m <= UNDER) { const f = m / UNDER; along = a * f; sink = D * f; }
+        else { const g = (m - UNDER) / (PER - UNDER); along = a + (W - a) * g; sink = D * (1 - g); }
+        // the particle of this column lies m columns on from the outer fold: so many columns back from it
+        const back = m - (along * PER) / W;
+        let x: number, y: number, z: number, nx: number, ny: number, nz: number, tx: number, ty: number, tz: number, room: number;
+        let whole = true;
+        if (back <= 0) {
+          // (a hair further on, where the pleat is laid out flat)
+          const o3 = p * 3, e = (-back * W) / PER;
+          nx = nrm[o3]; ny = nrm[o3 + 1]; nz = nrm[o3 + 2]; tx = tan[o3]; ty = tan[o3 + 1]; tz = tan[o3 + 2];
+          x = pos[o3] + tx * e; y = pos[o3 + 1] + ty * e; z = pos[o3 + 2] + tz * e;
+          room = slack[p];
+        } else {
+          // walk back along the row, cell by cell, as far as the cloth is whole
+          const steps = back | 0, bit = k < 2 ? 1 : 2, base = k & 2;
+          let cur = c, right = (k & 1) === 1, q0 = p, q1 = -1, s = 0;
+          while (s <= steps) {
+            if (right) right = false;
+            else { if (!(joinL[cur] & bit)) break; cur = cur % SU === 0 ? cur + SU - 1 : cur - 1; }
+            q1 = q0; q0 = cc[cur * 4 + base]; s++;
+          }
+          const a3 = q0 * 3;
+          if (s > steps) {
+            // between q1 and q0
+            const b3 = q1 * 3, f = back - steps, g = 1 - f;
+            x = pos[b3] * g + pos[a3] * f; y = pos[b3 + 1] * g + pos[a3 + 1] * f; z = pos[b3 + 2] * g + pos[a3 + 2] * f;
+            nx = nrm[b3] * g + nrm[a3] * f; ny = nrm[b3 + 1] * g + nrm[a3 + 1] * f; nz = nrm[b3 + 2] * g + nrm[a3 + 2] * f;
+            tx = tan[b3] * g + tan[a3] * f; ty = tan[b3 + 1] * g + tan[a3 + 1] * f; tz = tan[b3 + 2] * g + tan[a3 + 2] * f;
+            room = Math.min(slack[q1], slack[q0]);
+          } else {
+            // torn off before that: straight on from the last of it, and nothing lies over it any more
+            whole = false;
+            const e = ((back - s) * W) / PER;
+            nx = nrm[a3]; ny = nrm[a3 + 1]; nz = nrm[a3 + 2]; tx = tan[a3]; ty = tan[a3 + 1]; tz = tan[a3 + 2];
+            x = pos[a3] - tx * e; y = pos[a3 + 1] - ty * e; z = pos[a3 + 2] - tz * e;
+            room = slack[q0];
+          }
+        }
+        // against the body the folds lie as flat as the room under the cloth makes them
+        const most = MARGIN - 0.003 + Math.max(0, room), deep = Math.min(sink, most);
+        rPos[v3] = x - nx * deep; rPos[v3 + 1] = y - ny * deep; rPos[v3 + 2] = z - nz * deep;
+        // the right side of the panel: the one that faces out when the pleat is open
+        const ct = under ? D : -D, cn = under ? a : W - a;
+        let px = tx * ct + nx * cn, py = ty * ct + ny * cn, pz = tz * ct + nz * cn;
+        const il = 1 / (Math.sqrt(px * px + py * py + pz * pz) || 1);
+        rNrm[v3] = px * il; rNrm[v3 + 1] = py * il; rNrm[v3 + 2] = pz * il;
+        rFold[v * 4] = whole ? along : 1; rFold[v * 4 + 1] = deep; rFold[v * 4 + 2] = cn < 0 ? -1 : 1; rFold[v * 4 + 3] = Math.min(D, most);
+        rTear[v] = tear[p];
+        rFade[v] = fade[p];
+      }
+    }
   }
 
   rebuildIndex() {
-    const { cc, alive, index, nCells } = this;
+    const { alive, index, nCells } = this;
     let k = 0;
     for (let c = 0; c < nCells; c++) {
       if (!alive[c]) continue;
-      const a = cc[c * 4], b = cc[c * 4 + 1], d = cc[c * 4 + 2], e = cc[c * 4 + 3];
-      index[k++] = a; index[k++] = d; index[k++] = b;
-      index[k++] = b; index[k++] = d; index[k++] = e;
+      const v = c * 4;
+      index[k++] = v; index[k++] = v + 2; index[k++] = v + 1;
+      index[k++] = v + 1; index[k++] = v + 2; index[k++] = v + 3;
     }
     this.indexCount = k;
     this.indexDirty = false;
@@ -521,7 +1623,9 @@ export class Skirt {
       }
     }
     this.grabTarget = [point[0], point[1], point[2]];
+    this.grabAt = [point[0], point[1], point[2]];
     this.topoDirty = true;
+    if (this.grabIds.length > 0) this.wake();
     return this.grabIds.length > 0;
   }
 
@@ -563,24 +1667,32 @@ export class Skirt {
       }
     }
     this.prev.set(this.pos);
+    this.wake();
     this.invM.set(s.invM); this.uv.set(s.uv); this.ang.set(s.ang); this.tear.fill(0); this.tear.set(s.tear);
     this.weak.fill(0); this.weak.set(s.weak); this.rowP.set(s.rowP);
     this.vc.fill(-1); this.vc.set(s.vc); this.nInc.fill(0); this.nInc.set(s.nInc);
     this.cc.set(s.cc); this.alive.set(s.alive);
     this.fade.fill(1);
+    this.ringCut.fill(0);
+    for (let p = SU * SV; p < s.n; p++) this.ringCut[this.rowP[p]] = 1;
+    for (let c = 0; c < this.nCells; c++) if (!this.alive[c]) this.ringCut[(c / SU) | 0] = this.ringCut[((c / SU) | 0) + 1] = 1;
     this.detachT.fill(0);
     this.detached.fill(0);
     this.slack.fill(0);
+    this.homing = false;
     this.grabIds = [];
     this.topoDirty = true;
+    this.joinDirty = this.linkDirty = true;
     this.indexDirty = true;
     this.attrDirty = true;
     this.updateNormals();
+    this.updatePleats();
   }
 
   /** sew everything back together */
   mend() {
     this.restore(this.snap0, true);
+    this.homing = true;
   }
 
   get damaged(): boolean {

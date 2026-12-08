@@ -1,5 +1,13 @@
 import * as THREE from 'three';
 import { BodyMesh, NU, NR, J_WEB } from '../body/bodyMesh';
+import { Y_WAIST } from './skirt';
+
+/** wales around one leg: the needles of the machine that knitted it */
+export const WALES = 400;
+/** how many ladders one wale of one leg can carry */
+export const LADDERS = 2;
+/** wales to a column of the mesh, on average */
+const WPC = WALES / NU;
 
 const H0 = 0.0006; // resting height above the skin
 const SUB = 6;
@@ -11,9 +19,13 @@ const ALPHA_D = 90;
 const MU_S = 0.9;
 const MU_K = 0.7;
 const ADH = 3.5e-5;
-/** yarn released by an unravelled stitch lets the ladder widen by about this much */
+/** a wale that has run lies this many times as wide as it was knitted: its stitches are floats now */
 const LADDER_SLACK = 2.2;
 const SV_STRETCH = 1.2;
+/** rows either way over which the slack of the knit along the leg is taken */
+const SPAN = 4;
+/** rest-pose height of the top edge of the tights: under the skirt's waistband */
+export const Y_TOP = Y_WAIST + 0.028;
 /** edges shorter than this on the body are measured as if they had this length when judging a tear */
 const MIN_EDGE = 0.0015;
 const MAX_AWAKE = 9000;
@@ -21,14 +33,24 @@ const MAX_AWAKE = 9000;
 export interface HosSnapshot {
   integ: Float32Array;
   ladder: Float32Array;
+  ladders: Float32Array;
   off: Float32Array;
   hasOff: Uint8Array;
   track: Int32Array;
   dead: Uint8Array;
 }
 
+/** a ladder that is still running: the head of it */
 interface Run {
-  cell: number;
+  side: number;
+  /** its first wale, and how many wales wide it is */
+  wale: number;
+  width: number;
+  /** where each of its wales is kept in the table of ladders */
+  slots: number[];
+  /** the row and column of cells its head is in, and which way along the leg it runs */
+  row: number;
+  col: number;
   dir: number;
   budget: number;
 }
@@ -60,7 +82,19 @@ export class Hosiery {
   readonly nCells: number;
   cellOK: Uint8Array;
   integ: Float32Array;
+  /** per cell: how many of its wales have run */
   ladder: Float32Array;
+  /**
+   * The ladders, wale by wale: for each leg LADDERS rows of WALES entries, each one stretch of
+   * a wale that has run: from which row of the mesh to which (cells and fractions of them), four
+   * times the width of the ladder it belongs to plus the number of its wales that lie before
+   * this one, and how plainly it shows (it fades while the tights are mended). No entry: width 0.
+   */
+  ladders: Float32Array;
+  ladderTex: THREE.DataTexture;
+  private laddersDirty = false;
+  /** what the last refresh of the damage textures took, ms */
+  texMs = 0;
   private strengthK: Float32Array;
   private tearable: Uint8Array;
   private bodyLen: Float32Array; // top, bottom, left, right
@@ -85,16 +119,38 @@ export class Hosiery {
   /** tear resistance multiplier (UI) */
   strength = 1;
 
+  /** per vertex: area of the knit now over its area off the body */
   stretch: Float32Array;
+  /**
+   * per vertex: length of the knit along the leg now over its length on the body at rest, taken
+   * over a few rows either way (a knit that has gone slack does not stay slack in one place)
+   */
+  lengthwise: Float32Array;
+  /** per vertex: metres of knit down its wale from the row of the crotch to here, as it lies now */
+  along: Float32Array;
+  /** the same on the body at rest */
+  private along0: Float32Array;
+  /** the vertex SPAN rows up the wale of each vertex, and the one as far down */
+  private spanUp: Int32Array;
+  private spanDn: Int32Array;
   private sumNow: Float32Array;
   private sumRest: Float32Array;
 
   tex: [THREE.DataTexture, THREE.DataTexture];
   private texData: [Uint8Array, Uint8Array];
   private texDirty = true;
+  /** the sums of what the knit was made for (updateStretch) are to be taken again */
+  private restStale = true;
+  /** whose turn it is to be measured (updateStretch), and which measure a body that has stopped is still owed */
+  private stretchTurn = 0;
+  private stretchOwed = 0;
 
   private runs: Run[] = [];
   private runClock = 0;
+  /** metres from one wale to the next on the body at rest, row by row, and the rows a ladder may reach */
+  private walePitch = new Float32Array(NR);
+  private jLo = 0;
+  private jHi = 0;
   private quiet = 0;
   private awakeAge = 0;
   private mendT = 0;
@@ -106,6 +162,27 @@ export class Hosiery {
   private grabT = [0, 0, 0];
   private grabPrevT = [0, 0, 0];
   private grabNext = [0, 0, 0];
+  /**
+   * The pinch, for whoever draws the knit: pulled by a pinch the knit is drawn tight along the
+   * lines that run out from the fingers and gathers between them, and for a few seconds after it
+   * is let go it has not yet lain flat again. (The folds are too fine for the mesh: they are
+   * drawn, not simulated.)
+   */
+  readonly pinch = {
+    /** where it is, as the place on the body at rest that the knit there was made for; and how far it is pulled, 0..1 */
+    at: new THREE.Vector4(0, 0, 0, 0),
+    /** the normal of the body there and two ways across it, at rest */
+    n: new THREE.Vector3(0, 0, 1),
+    u: new THREE.Vector3(1, 0, 0),
+    v: new THREE.Vector3(0, 1, 0),
+    /** which way it is dragged over the body, along u and v (shorter the more it is lifted straight off); and the leg */
+    dir: new THREE.Vector3(),
+    /** the vertex of the body under it, and how far the knit is pulled from there (metres, in the world) */
+    vertex: -1,
+    pull: [0, 0, 0],
+  };
+  private pinchV0 = -1;
+  private pinchBase = [0, 0, 0];
 
   // events
   evTears = 0;
@@ -135,8 +212,13 @@ export class Hosiery {
     this.hasOff = new Uint8Array(n);
     this.vCells = new Int32Array(n * 4).fill(-1);
     this.stretch = new Float32Array(n).fill(2);
+    this.lengthwise = new Float32Array(n).fill(1);
     this.sumNow = new Float32Array(n);
     this.sumRest = new Float32Array(n);
+    this.along = new Float32Array(n);
+    this.along0 = new Float32Array(n);
+    this.spanUp = new Int32Array(n);
+    this.spanDn = new Int32Array(n);
     this.awakeList = new Int32Array(n);
     this.boundary = new Int32Array(n);
     this.bTarget = new Float32Array(n * 3);
@@ -147,6 +229,12 @@ export class Hosiery {
     this.cellOK = new Uint8Array(nc);
     this.integ = new Float32Array(nc).fill(1);
     this.ladder = new Float32Array(nc);
+    this.ladders = new Float32Array(WALES * 2 * LADDERS * 4);
+    this.ladderTex = new THREE.DataTexture(this.ladders, WALES, 2 * LADDERS, THREE.RGBAFormat, THREE.FloatType);
+    this.ladderTex.magFilter = this.ladderTex.minFilter = THREE.NearestFilter;
+    this.ladderTex.generateMipmaps = false;
+    this.ladderTex.colorSpace = THREE.NoColorSpace;
+    this.ladderTex.needsUpdate = true;
     this.strengthK = new Float32Array(nc);
     this.tearable = new Uint8Array(nc);
     this.bodyLen = new Float32Array(nc * 4);
@@ -158,10 +246,19 @@ export class Hosiery {
 
     // waist line of the tights sits under the skirt's waistband
     let jTop = 1;
-    while (body.rest[body.vid(0, NU / 2, jTop) * 3 + 1] > 1.0) jTop++;
+    while (body.rest[body.vid(0, NU / 2, jTop) * 3 + 1] > Y_TOP) jTop++;
     this.jTop = jTop;
     const jLo = body.jCrotch + 3;
     const jHi = J_WEB - 1; // over the toes the fabric stays put
+    this.jLo = jLo; this.jHi = jHi;
+    for (let j = body.jCrotch; j < NR; j++) {
+      let girth = 0;
+      for (let i = 0; i < NU; i++) {
+        const a = body.vid(0, i, j) * 3, b = body.vid(0, (i + 1) % NU, j) * 3, G = body.gRest;
+        girth += Math.hypot(G[a] - G[b], G[a + 1] - G[b + 1], G[a + 2] - G[b + 2]);
+      }
+      this.walePitch[j] = girth / WALES;
+    }
 
     for (let v = 0; v < n; v++) {
       const j = body.rowOf[v];
@@ -228,8 +325,14 @@ export class Hosiery {
     const t0 = mk(), t1 = mk();
     this.tex = [t0.t, t1.t];
     this.texData = [t0.data, t1.data];
+    for (let v = 0; v < n; v++) {
+      const j = body.rowOf[v];
+      this.spanUp[v] = this.nb(v, 0, -Math.min(SPAN, Math.max(0, j - jTop)));
+      this.spanDn[v] = this.nb(v, 0, SPAN);
+    }
+    this.measureAlong(body.gRest, this.along0);
     this.followSkin();
-    this.updateStretch();
+    this.updateStretch(3);
     this.updateTextures();
   }
 
@@ -370,12 +473,14 @@ export class Hosiery {
   }
 
   // ---------------------------------------------------------- simulation
-  step(dt: number) {
+  /** `moved`: whether the body under the knit has moved since the last step */
+  step(dt: number, moved = true) {
     this.evStrain = 0;
     this.evSlide = 0;
     this.evDamaged = false;
     this.bPrev.set(this.pos);
     this.followSkin();
+    const busy = moved || this.nAwake > 0 || this.mendT > 0 || this.texDirty;
     if (this.mendT > 0) this.stepMend(dt);
 
     if (this.nAwake > 0) {
@@ -395,10 +500,25 @@ export class Hosiery {
       this.updateSleep(dt);
     }
     this.advanceRuns(dt);
+    this.stepPinch(dt);
     if (this.listsDirty) this.rebuildLists();
     this.updateNormals();
-    this.updateStretch();
-    if (this.texDirty) this.updateTextures();
+    // (a knit that lies still on a body that stands still is stretched as it was)
+    // How it is stretched only shows in how it is drawn. While the body alone moves under it,
+    // the two measures of that are taken in turns, one in a step; whichever is left behind
+    // when the body stops is caught up with in the step after.
+    if (this.texDirty || this.nAwake > 0) {
+      this.updateStretch(3);
+      this.stretchOwed = 0;
+    } else if (busy) {
+      const turn = 1 + (this.stretchTurn++ & 1);
+      this.updateStretch(turn);
+      this.stretchOwed = 3 - turn;
+    } else if (this.stretchOwed !== 0) {
+      this.updateStretch(this.stretchOwed);
+      this.stretchOwed = 0;
+    }
+    if (this.texDirty || this.laddersDirty) this.updateTextures();
   }
 
   private simulate(dt: number) {
@@ -485,11 +605,12 @@ export class Hosiery {
       if (this.integ[c] < 0.5) continue;
       const c4 = c * 4;
       const a = cc[c4], b = cc[c4 + 1], d = cc[c4 + 2], e = cc[c4 + 3];
-      const lad = this.ladder[c] > 0.5;
-      if (lad) {
-        // an unravelled wale: the course floats are nearly slack
-        this.spring(a, b, rest[c4] * LADDER_SLACK, bl[c4] * 2.6, ALPHA_U);
-        this.spring(d, e, rest[c4 + 1] * LADDER_SLACK, bl[c4 + 1] * 2.6, ALPHA_U);
+      const lad = this.ladder[c];
+      if (lad > 0) {
+        // the wales that have run are floats now, nearly slack: the cell is that much wider
+        const share = Math.min(1, lad / WPC), wide = 1 + share * (LADDER_SLACK - 1), lock = LOCK + share * 0.9;
+        this.spring(a, b, rest[c4] * wide, bl[c4] * lock, ALPHA_U);
+        this.spring(d, e, rest[c4 + 1] * wide, bl[c4 + 1] * lock, ALPHA_U);
       } else {
         this.spring(a, b, rest[c4], bl[c4] * LOCK, ALPHA_U);
         this.spring(d, e, rest[c4 + 1], bl[c4 + 1] * LOCK, ALPHA_U);
@@ -618,29 +739,108 @@ export class Hosiery {
     if (spawnRuns) {
       const reach = 4 + (1 - Math.min(1, this.denier / 80)) * 46;
       for (const dir of [-1, 1]) {
-        if (Math.random() < 0.82) this.runs.push({ cell: c, dir, budget: 2 + Math.floor(reach * Math.pow(Math.random(), 1.6)) });
+        if (Math.random() < 0.82) this.startRun(c, dir, 2 + Math.floor(reach * Math.pow(Math.random(), 1.6)));
       }
     }
   }
 
-  /** ladders: a broken stitch unravels along its wale */
+  /** how far around the leg (0..1 along its row) the vertex in column i of row j lies */
+  private layAt(s: number, i: number, j: number): number {
+    return this.body.rLay[((s * NR + j) * (NU + 1) + i) * 2];
+  }
+
+  /**
+   * The column of the row of cells j that a wale runs through. (The columns of the mesh do not
+   * follow the wales: around the leg a wale keeps its share of the girth, a column its bearing.)
+   */
+  private colOfWale(s: number, j: number, lay: number, hint: number): number {
+    const edge = (i: number) => 0.5 * (this.layAt(s, i, j) + this.layAt(s, i, j + 1));
+    let i = Math.min(NU - 1, Math.max(0, hint));
+    while (i > 0 && lay < edge(i)) i--;
+    while (i < NU - 1 && lay >= edge(i + 1)) i++;
+    return i;
+  }
+
+  /** where in the table a wale keeps the ladder that crosses a row, or -1; with free: a place for a new one */
+  private ladderSlot(s: number, wale: number, row: number, free = false): number {
+    for (let k = 0; k < LADDERS; k++) {
+      const o = ((s * LADDERS + k) * WALES + wale) * 4, L = this.ladders;
+      if (free ? L[o + 2] === 0 : L[o + 2] > 0 && row >= L[o] && row < L[o + 1]) return o;
+    }
+    return -1;
+  }
+
+  /** a stitch has broken at the edge of the cell c: one to three of its wales begin to run from there */
+  private startRun(c: number, dir: number, budget: number) {
+    const rows = NR - 1;
+    const side = c >= rows * NU ? 1 : 0, r = c - side * rows * NU, j = (r / NU) | 0, i = r % NU;
+    // the wales that lie wholly in the cell, at the edge the ladder leaves it by
+    const je = dir > 0 ? j + 1 : j;
+    const w0 = Math.ceil(this.layAt(side, i, je) * WALES), w1 = Math.floor(this.layAt(side, i + 1, je) * WALES);
+    if (w1 - w0 < 1) return;
+    // A ladder is a wale or two wide, three on a fine ankle: never more than two millimetres
+    // of leg, at the widest place it may come to. (A wale that has run lies wider than it was
+    // knitted, and makes room for itself: see LADDER_SLACK.)
+    let pitch = 0;
+    for (let k = 0, jj = je; k <= budget && jj >= this.jLo && jj <= this.jHi; k++, jj += dir) pitch = Math.max(pitch, this.walePitch[jj]);
+    let most = 1;
+    while (most < 3 && (most + 1) * pitch * (1 + (most + 1) * (LADDER_SLACK - 1) / WPC) <= 0.002) most++;
+    const roll = Math.random();
+    const width = Math.min(w1 - w0, most, roll < 0.6 ? 1 : roll < 0.9 ? 2 : 3);
+    const wale = w0 + Math.floor(Math.random() * (w1 - w0 - width + 1));
+    const slots: number[] = [];
+    for (let k = 0; k < width; k++) {
+      // (not where one runs already)
+      if (this.ladderSlot(side, wale + k, je + (dir > 0 ? 0.5 : -0.5)) >= 0) return;
+      const o = this.ladderSlot(side, wale + k, 0, true);
+      if (o < 0) return;
+      slots.push(o);
+    }
+    // it begins in the middle of the cell that is gone, so that no knit is left between the two
+    for (let k = 0; k < width; k++) {
+      const o = slots[k], L = this.ladders;
+      L[o] = dir > 0 ? j + 0.5 : j; L[o + 1] = dir > 0 ? j + 1 : j + 0.5;
+      L[o + 2] = 4 * width + k; L[o + 3] = 1;
+    }
+    this.laddersDirty = true;
+    this.runs.push({ side, wale, width, slots, row: j, col: i, dir, budget });
+  }
+
+  /** ladders: a broken stitch unravels along its wale, a row of cells at every tick */
   private advanceRuns(dt: number) {
     if (this.runs.length === 0) return;
     this.runClock += dt;
-    const tick = 0.016;
+    const tick = 0.016, rows = NR - 1, L = this.ladders;
     while (this.runClock >= tick) {
       this.runClock -= tick;
       for (let r = this.runs.length - 1; r >= 0; r--) {
         const run = this.runs[r];
-        const nx = this.cellNb(run.cell, 0, run.dir);
-        if (nx < 0 || !this.cellOK[nx] || !this.tearable[nx] || this.integ[nx] < 0.5 || this.ladder[nx] > 0.5 || run.budget <= 0) {
+        const j = run.row + run.dir;
+        let nx = -1, col = run.col;
+        if (run.budget > 0 && j >= 0 && j < rows) {
+          col = this.colOfWale(run.side, j, (run.wale + run.width / 2) / WALES, run.col);
+          nx = (run.side * rows + j) * NU + col;
+          if (!this.cellOK[nx] || !this.tearable[nx] || this.integ[nx] < 0.5) nx = -1;
+          // (it ends where it meets a ladder that is there already)
+          for (let k = 0; k < run.width && nx >= 0; k++) {
+            const o = this.ladderSlot(run.side, run.wale + k, j + 0.5);
+            if (o >= 0 && o !== run.slots[k]) nx = -1;
+          }
+        }
+        if (nx < 0) {
           this.runs.splice(r, 1);
           continue;
         }
-        this.ladder[nx] = 1;
-        run.cell = nx;
+        this.ladder[nx] = Math.min(WPC, this.ladder[nx] + run.width);
+        for (const o of run.slots) {
+          if (run.dir > 0) L[o + 1] = j + 1;
+          else L[o] = j;
+        }
+        run.row = j;
+        run.col = col;
         run.budget--;
         this.texDirty = true;
+        this.laddersDirty = true;
         this.evLadder++;
         this.evDamaged = true;
         const cc = this.body.cellCorner;
@@ -738,45 +938,102 @@ export class Hosiery {
     for (let k = 0; k < this.nBoundary; k++) if (this.hasOff[this.boundary[k]]) one(this.boundary[k]);
   }
 
-  private updateStretch() {
+  /**
+   * How far down its wale every vertex lies, over the surface P, counted from the row of the
+   * crotch (up from there it is negative). Where the knit is gone the wale is taken to run on
+   * as it lay on the body.
+   */
+  private measureAlong(P: Float32Array, out: Float32Array) {
+    const cc = this.body.cellCorner, len0 = this.bodyLen, ok = this.cellOK;
+    const rows = NR - 1, jRef = this.body.jCrotch;
+    for (let s = 0; s < 2; s++) {
+      for (let j = jRef; j < rows; j++) {
+        for (let c = (s * rows + j) * NU, end = c + NU; c < end; c++) {
+          const a = cc[c * 4], d = cc[c * 4 + 2], a3 = a * 3, d3 = d * 3;
+          // (the root of the squares, not Math.hypot: that one takes ten times as long, for cases that do not come up here)
+          const x = P[d3] - P[a3], y = P[d3 + 1] - P[a3 + 1], z = P[d3 + 2] - P[a3 + 2];
+          out[d] = out[a] + (ok[c] ? Math.sqrt(x * x + y * y + z * z) : len0[c * 4 + 2]);
+        }
+      }
+      for (let j = jRef - 1; j >= 0; j--) {
+        for (let c = (s * rows + j) * NU, end = c + NU; c < end; c++) {
+          const a = cc[c * 4], b = cc[c * 4 + 1], d = cc[c * 4 + 2], e = cc[c * 4 + 3];
+          const a3 = a * 3, b3 = b * 3, d3 = d * 3, e3 = e * 3;
+          const x = P[d3] - P[a3], y = P[d3 + 1] - P[a3 + 1], z = P[d3 + 2] - P[a3 + 2];
+          const u = P[e3] - P[b3], v = P[e3 + 1] - P[b3 + 1], w = P[e3 + 2] - P[b3 + 2];
+          out[a] = out[d] - (ok[c] ? Math.sqrt(x * x + y * y + z * z) : len0[c * 4 + 2]);
+          out[b] = out[e] - (ok[c] ? Math.sqrt(u * u + v * v + w * w) : len0[c * 4 + 3]);
+        }
+      }
+    }
+  }
+
+  /** how the knit is stretched: `what` 1 its area, 2 its length down the wales, 3 both */
+  private updateStretch(what: number) {
     const P = this.pos, cc = this.body.cellCorner;
-    this.sumNow.fill(0);
-    this.sumRest.fill(0);
+    const { sumNow, sumRest, along, along0, spanUp, spanDn } = this;
+    if (what & 2) {
+      this.measureAlong(P, along);
+      for (let v = 0; v < this.n; v++) {
+        const up = spanUp[v], dn = spanDn[v], l0 = along0[dn] - along0[up];
+        if (l0 > 1e-6) this.lengthwise[v] = (along[dn] - along[up]) / l0;
+      }
+    }
+    if (!(what & 1)) return;
+    // (what the knit was made for there changes only with the damage)
+    const fresh = this.texDirty || this.restStale;
+    this.restStale = false;
+    sumNow.fill(0);
+    if (fresh) sumRest.fill(0);
     for (let c = 0; c < this.nCells; c++) {
-      if (!this.cellOK[c]) continue;
+      // (a hole is not knit pulled thin: what has opened does not count)
+      if (!this.cellOK[c] || this.integ[c] < 0.5) continue;
       const a = cc[c * 4], b = cc[c * 4 + 1], d = cc[c * 4 + 2], e = cc[c * 4 + 3];
       const a3 = a * 3, b3 = b * 3, d3 = d * 3, e3 = e * 3;
       const ux = P[e3] - P[a3], uy = P[e3 + 1] - P[a3 + 1], uz = P[e3 + 2] - P[a3 + 2];
       const vx = P[b3] - P[d3], vy = P[b3 + 1] - P[d3 + 1], vz = P[b3 + 2] - P[d3 + 2];
       const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
       const area = 0.5 * Math.sqrt(nx * nx + ny * ny + nz * nz);
-      const g = this.garmentArea[c];
-      this.sumNow[a] += area; this.sumNow[b] += area; this.sumNow[d] += area; this.sumNow[e] += area;
-      this.sumRest[a] += g; this.sumRest[b] += g; this.sumRest[d] += g; this.sumRest[e] += g;
+      sumNow[a] += area; sumNow[b] += area; sumNow[d] += area; sumNow[e] += area;
+      if (fresh) { const g = this.garmentArea[c]; sumRest[a] += g; sumRest[b] += g; sumRest[d] += g; sumRest[e] += g; }
     }
-    for (let v = 0; v < this.n; v++) {
-      if (this.sumRest[v] > 0) this.stretch[v] = this.sumNow[v] / this.sumRest[v];
-    }
+    for (let v = 0; v < this.n; v++) if (sumRest[v] > 0) this.stretch[v] = sumNow[v] / sumRest[v];
   }
 
+  /**
+   * What the shaders read of the damage (KNIT_PARS in render/shade.ts): per cell how whole it is,
+   * how many of its wales have run and whether a hole is next to it, and the table of the ladders.
+   */
   private updateTextures() {
+    if (this.texDirty) this.restStale = true;
+    const t0 = performance.now();
     this.texDirty = false;
     const rows = NR - 1;
+    const shut = this.mendT * this.mendT, fade = this.mendT > 0 ? 1 - this.mendT : 1;
     for (let s = 0; s < 2; s++) {
       const data = this.texData[s];
-      for (let j = 0; j < rows; j++) {
-        for (let i = 0; i < NU; i++) {
-          const c = (s * rows + j) * NU + i, o = (j * NU + i) * 4;
-          let integ = this.cellOK[c] ? this.integ[c] : 0;
-          if (this.mendT > 0 && integ < 0.5) integ = this.mendT * this.mendT;
-          data[o] = Math.round(integ * 255);
-          data[o + 1] = Math.round(this.ladder[c] * (this.mendT > 0 ? 1 - this.mendT : 1) * 255);
-          data[o + 2] = this.tearable[c] ? 255 : 0;
-          data[o + 3] = 255;
+      for (let c = s * rows * NU, o = 0, end = c + rows * NU; c < end; c++, o += 4) {
+        const whole = this.cellOK[c] ? this.integ[c] : 0;
+        data[o] = whole < 0.5 && this.mendT > 0 ? Math.round(shut * 255) : whole > 0.5 ? 255 : 0;
+        data[o + 1] = Math.min(255, Math.round(this.ladder[c] * fade * 31.875));
+        data[o + 2] = this.cellOK[c] ? 0 : 255;
+      }
+      // what lies beside a hole is drawn with more care than the rest: mark it
+      for (let j = 0, c = s * rows * NU; j < rows; j++) {
+        for (let i = 0; i < NU; i++, c++) {
+          if (!this.cellOK[c] || this.integ[c] > 0.5) continue;
+          for (let jj = Math.max(0, j - 1), je = Math.min(rows - 1, j + 1); jj <= je; jj++) {
+            for (let di = -1; di <= 1; di++) data[(jj * NU + ((i + di + NU) % NU)) * 4 + 2] = 255;
+          }
         }
       }
       this.tex[s].needsUpdate = true;
     }
+    if (this.laddersDirty) {
+      this.laddersDirty = false;
+      this.ladderTex.needsUpdate = true;
+    }
+    this.texMs = performance.now() - t0;
   }
 
   // ----------------------------------------------------------------- grab
@@ -816,7 +1073,66 @@ export class Hosiery {
     }
     this.grabT = this.grabPrevT = this.grabNext = [point[0], point[1], point[2]];
     this.quiet = 0;
-    return this.grabIds.length > 0;
+    if (this.grabIds.length === 0) return false;
+    this.startPinch(v0, point);
+    return true;
+  }
+
+  private startPinch(v0: number, point: number[]) {
+    const b = this.body, R = b.rest, RN = b.restN, p = this.pinch;
+    // the middle of what is held
+    let x = 0, y = 0, z = 0, nx = 0, ny = 0, nz = 0;
+    for (const u of this.grabIds) {
+      x += R[u * 3]; y += R[u * 3 + 1]; z += R[u * 3 + 2];
+      nx += RN[u * 3]; ny += RN[u * 3 + 1]; nz += RN[u * 3 + 2];
+    }
+    const k = 1 / this.grabIds.length;
+    p.at.set(x * k, y * k, z * k, 0);
+    p.n.set(nx, ny, nz).normalize();
+    // across the body: toward the next column of the mesh
+    const s = b.sideOf[v0], i = b.colOf[v0], j = b.rowOf[v0];
+    const va = b.vid(s, (i + 1) % NU, j) * 3, vb = b.vid(s, (i + NU - 1) % NU, j) * 3;
+    p.u.set(R[va] - R[vb], R[va + 1] - R[vb + 1], R[va + 2] - R[vb + 2]);
+    p.u.addScaledVector(p.n, -p.u.dot(p.n)).normalize();
+    p.v.crossVectors(p.n, p.u);
+    p.dir.set(0, 0, s);
+    this.pinchV0 = v0;
+    // (counted from the skin it was made for: dragged over the leg, the knit slides)
+    const t = v0 * 3, S = b.gPos;
+    this.pinchBase = [point[0] - S[t], point[1] - S[t + 1], point[2] - S[t + 2]];
+  }
+
+  /** how far the pinch is pulled, and which way; let go, the folds it left take a few seconds to lie flat */
+  private stepPinch(dt: number) {
+    const p = this.pinch;
+    if (this.grabIds.length === 0) {
+      p.vertex = -1;
+      if (p.at.w > 0) {
+        p.at.w *= Math.exp(-dt / 1.1);
+        if (p.at.w < 0.01) p.at.w = 0;
+      }
+      return;
+    }
+    const b = this.body, S = b.gPos, N = b.gNrm, v0 = this.pinchV0, t = v0 * 3;
+    const dx = this.grabT[0] - S[t] - this.pinchBase[0], dy = this.grabT[1] - S[t + 1] - this.pinchBase[1], dz = this.grabT[2] - S[t + 2] - this.pinchBase[2];
+    const len = Math.hypot(dx, dy, dz);
+    p.vertex = v0; p.pull[0] = dx; p.pull[1] = dy; p.pull[2] = dz;
+    const a = Math.min(1, Math.max(0, (len - 0.004) / 0.03));
+    // (it comes on with the pull, a little behind it)
+    p.at.w += (a * a * (3 - 2 * a) - p.at.w) * Math.min(1, dt * 18);
+    if (len < 1e-5) return;
+    // the same two ways across the body as it stands now
+    const s = b.sideOf[v0], i = b.colOf[v0], j = b.rowOf[v0];
+    const va = b.vid(s, (i + 1) % NU, j) * 3, vb = b.vid(s, (i + NU - 1) % NU, j) * 3;
+    const nx = N[t], ny = N[t + 1], nz = N[t + 2];
+    let ux = S[va] - S[vb], uy = S[va + 1] - S[vb + 1], uz = S[va + 2] - S[vb + 2];
+    const un = ux * nx + uy * ny + uz * nz;
+    ux -= un * nx; uy -= un * ny; uz -= un * nz;
+    const ul = Math.hypot(ux, uy, uz) || 1;
+    ux /= ul; uy /= ul; uz /= ul;
+    const vx = ny * uz - nz * uy, vy = nz * ux - nx * uz, vz = nx * uy - ny * ux;
+    p.dir.x = (dx * ux + dy * uy + dz * uz) / len;
+    p.dir.y = (dx * vx + dy * vy + dz * vz) / len;
   }
 
   moveGrab(target: number[]) {
@@ -830,12 +1146,19 @@ export class Hosiery {
       if (this.awake[u]) { this.w[u] = 1; this.vel[u * 3] = this.vel[u * 3 + 1] = this.vel[u * 3 + 2] = 0; }
     }
     this.grabIds = [];
+    // (most of the folds go with the pull)
+    this.pinch.at.w *= 0.55;
     this.evSnap++;
     this.quiet = 0;
   }
 
   get grabbing() {
     return this.grabIds.length > 0;
+  }
+
+  /** something of the knit is still going on by itself: on a body that stands still, a step would change it */
+  get busy() {
+    return this.nAwake > 0 || this.mendT > 0 || this.runs.length > 0 || this.pinch.at.w > 0 || this.texDirty || this.laddersDirty || this.grabIds.length > 0;
   }
 
   /** once the pinched scrap has torn free of the garment, drop it */
@@ -866,7 +1189,7 @@ export class Hosiery {
   snapshot(): HosSnapshot {
     this.sleepAll();
     return {
-      integ: this.integ.slice(), ladder: this.ladder.slice(), off: this.off.slice(),
+      integ: this.integ.slice(), ladder: this.ladder.slice(), ladders: this.ladders.slice(), off: this.off.slice(),
       hasOff: this.hasOff.slice(), track: this.track.slice(), dead: this.dead.slice(),
     };
   }
@@ -876,11 +1199,12 @@ export class Hosiery {
     this.evSnap = 0;
     this.awake.fill(0); this.w.fill(0);
     this.nAwake = this.nActive = this.nBoundary = 0;
-    this.integ.set(s.integ); this.ladder.set(s.ladder); this.off.set(s.off);
+    this.integ.set(s.integ); this.ladder.set(s.ladder); this.ladders.set(s.ladders); this.off.set(s.off);
     this.hasOff.set(s.hasOff); this.track.set(s.track); this.dead.set(s.dead);
     this.runs = [];
     this.mendT = 0;
-    this.texDirty = true;
+    this.pinch.at.w = 0;
+    this.texDirty = this.laddersDirty = true;
   }
 
   get damaged(): boolean {
@@ -894,6 +1218,14 @@ export class Hosiery {
     this.release();
     this.sleepAll();
     this.runs = [];
+    this.pinch.at.w = 0;
+    // Knit that has slid lies on skin it was not made for. It is to go home: from here on it is
+    // counted from its own skin, so that it glides there as the holes close, and does not jump.
+    for (let v = 0; v < this.n; v++) {
+      if (!this.hasOff[v] || this.dead[v] || this.track[v] === v) continue;
+      this.track[v] = v;
+      this.storeOffsets(v);
+    }
     this.mendT = 0.0001;
   }
 
@@ -906,11 +1238,14 @@ export class Hosiery {
       this.off[o] *= 1 - k; this.off[o + 1] *= 1 - k;
       this.off[o + 2] += (H0 - this.off[o + 2]) * k;
     }
-    this.texDirty = true;
+    // (the ladders fade as the holes close)
+    for (let o = 0; o < this.ladders.length; o += 4) if (this.ladders[o + 2] > 0) this.ladders[o + 3] = 1 - this.mendT;
+    this.texDirty = this.laddersDirty = true;
     if (this.mendT >= 1) {
       this.mendT = 0;
       this.integ.fill(1);
       this.ladder.fill(0);
+      this.ladders.fill(0);
       this.dead.fill(0);
       this.hasOff.fill(0);
       for (let v = 0; v < this.n; v++) { this.track[v] = v; this.off[v * 3] = 0; this.off[v * 3 + 1] = 0; this.off[v * 3 + 2] = H0; }

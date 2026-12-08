@@ -1,0 +1,134 @@
+import type { BodyMesh } from '../body/bodyMesh';
+import { DIM, sdfRest } from '../body/sdf';
+import { H, STANCE } from '../body/figure';
+
+// Skin is not one colour. Where bone lies right under it (kneecap, shin, ankle) it is tight
+// and pale or flushed; where it never sees the sun (inside of the thigh, hollow of the knee)
+// it is lighter; where it bears weight or rubs (heel, ball of the foot, knee) it is redder
+// and rougher. Each vertex of the body gets four numbers for this, worked out once from the
+// landmarks of the figure:
+//
+//   .x  flush     0..1    how much redder than the body's tone
+//   .y  pallor   -1..1    lighter and cooler (+) or deeper and warmer (-)
+//   .z  polish   -1..1    smoother (+) or rougher (-) than the average
+//   .w  open      0..1    share of the sky its own leg and the trunk leave it in the rest pose
+
+const ss = (a: number, b: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+const bell = (...d: number[]) => {
+  let s = 0;
+  for (const v of d) s += v * v;
+  return Math.exp(-s);
+};
+
+/** columns of the grid around a leg: 0 inside, 16 front, 32 outside, 48 back */
+const FRONT = 16, BACK = 48;
+
+export function skinRegions(body: BodyMesh): Float32Array {
+  const R = body.rest, N = body.restN;
+  /** rest position of the +X leg's skin in a column of the grid, at a height */
+  const at = (col: number, y: number) => {
+    let best = 1, bd = 1e9;
+    for (let j = 1; j < 170; j++) {
+      const d = Math.abs(R[body.vid(0, col, j) * 3 + 1] - y);
+      if (d < bd) { bd = d; best = j; }
+    }
+    const v = body.vid(0, col, best) * 3;
+    return [R[v], R[v + 1], R[v + 2]];
+  };
+  const knee = at(FRONT, H.patella), hollow = at(BACK, H.kneeJoint + 0.012);
+  const az = DIM.ANKLE[2];
+
+  const reg = new Float32Array(body.n * 4);
+  for (let v = 0; v < body.n; v++) {
+    const x = R[v * 3], y = R[v * 3 + 1], z = R[v * 3 + 2];
+    const sg = x < 0 ? -1 : 1, ax = Math.abs(x);
+    /** how far the skin faces away from the other leg, and forward */
+    const out = N[v * 3] * sg, ny = N[v * 3 + 1], nz = N[v * 3 + 2];
+    let flush = 0, pallor = 0, polish = 0;
+
+    // knee: flushed over and under the kneecap, paler where the bone itself shows through
+    const front = ss(-0.1, 0.5, nz);
+    const patch = bell((ax - knee[0]) / 0.043, (y - (knee[1] - 0.014)) / 0.064) * front;
+    const cap = bell((ax - knee[0]) / 0.019, (y - (knee[1] + 0.004)) / 0.023) * front;
+    flush += 0.6 * patch - 0.32 * cap;
+    pallor += -0.3 * patch + 0.4 * cap;
+    polish += -0.35 * patch + 0.3 * cap;
+
+    // hollow of the knee: thin skin that never sees the sun
+    const back = ss(-0.1, 0.5, -nz);
+    pallor += 0.45 * bell((ax - hollow[0]) / 0.042, (y - hollow[1]) / 0.052) * back;
+
+    // inside of the thigh, up into the groin
+    pallor += 0.38 * ss(0.15, 0.75, -out) * ss(H.kneeJoint + 0.05, H.kneeJoint + 0.17, y);
+    // seat: pale as well
+    pallor += 0.2 * ss(H.crotch - 0.01, H.crotch + 0.06, y) * ss(0.2, 0.8, -nz);
+
+    // shin: tight over the bone along its crest
+    const shin = ss(H.ankleJoint + 0.06, H.ankleJoint + 0.15, y) * (1 - ss(H.kneeJoint - 0.11, H.kneeJoint - 0.04, y)) * ss(0.35, 0.9, nz);
+    polish += 0.5 * shin;
+    pallor += 0.1 * shin;
+
+    // what the sun reaches: the outside and the front, more toward the feet
+    const sun = ss(0.1, 0.8, Math.max(out, nz)) * (1 - ss(H.crotch - 0.06, H.crotch + 0.08, y)) * (1 - 0.5 * ss(0, H.crotch, y));
+    pallor -= 0.16 * sun;
+
+    if (y < H.ankleJoint + 0.05) {
+      const fz = z - az; // forward of the ankle joint
+      // heel
+      const heel = bell((ax - STANCE.ankle) / 0.036, (y - 0.022) / 0.03, (fz + 0.034) / 0.034);
+      flush += 0.5 * heel;
+      polish -= 0.3 * heel;
+      // sole: no pigment, and flushed where it carries the weight
+      const sole = ss(0.2, 0.7, -ny) * (1 - ss(0.022, 0.042, y));
+      pallor += 0.3 * sole;
+      flush += 0.2 * sole + 0.3 * sole * ss(0.085, 0.125, fz);
+      polish -= 0.25 * sole;
+      // toes
+      flush += 0.14 * ss(0.115, 0.14, fz) + 0.26 * ss(0.14, 0.185, fz);
+      // ankle bones
+      const inner = bell((y - H.malleolusIn) / 0.021, (fz - 0.004) / 0.024) * ss(0.3, 0.8, -out);
+      const outer = bell((y - H.malleolusOut) / 0.021, (fz + 0.008) / 0.024) * ss(0.3, 0.8, out);
+      flush += 0.2 * (inner + outer);
+      polish += 0.25 * (inner + outer);
+    }
+    reg[v * 4] = Math.min(1, Math.max(0, flush));
+    reg[v * 4 + 1] = Math.min(1, Math.max(-1, pallor));
+    reg[v * 4 + 2] = Math.min(1, Math.max(-1, polish));
+    reg[v * 4 + 3] = 1;
+  }
+  return reg;
+}
+
+/**
+ * How open each vertex of the rest pose is to the sky, given its own leg and the trunk (the
+ * other leg moves, so the shader accounts for it frame by frame). Folds and clefts close in:
+ * the cleft of the seat, the groin, the gaps between the toes, the navel.
+ */
+export function skinOpenness(body: BodyMesh, reg: Float32Array) {
+  const R = body.rest, N = body.restN;
+  const REACH = [0.004, 0.01, 0.02, 0.035, 0.055], SHARE = [0.3, 0.26, 0.2, 0.14, 0.1];
+  for (let v = 0; v < body.n; v++) {
+    const mask = body.sideOf[v] === 0 ? 1 : 2;
+    const x = R[v * 3], y = R[v * 3 + 1], z = R[v * 3 + 2];
+    const nx = N[v * 3], ny = N[v * 3 + 1], nz = N[v * 3 + 2];
+    let closed = 0;
+    for (let k = 0; k < REACH.length; k++) {
+      const h = REACH[k];
+      const d = sdfRest(x + nx * h, y + ny * h, z + nz * h, mask);
+      closed += SHARE[k] * Math.min(1.2, Math.max(0, 1 - d / h));
+    }
+    reg[v * 4 + 3] = Math.min(1, Math.max(0, 1 - 1.15 * closed));
+  }
+}
+
+/** a per-vertex array of the body spread over the vertices the renderer draws */
+export function toRender(body: BodyMesh, src: Float32Array, size: number, out: Float32Array = new Float32Array(body.nRender * size)): Float32Array {
+  for (let r = 0; r < body.nRender; r++) {
+    const v = body.rMap[r] * size;
+    for (let k = 0; k < size; k++) out[r * size + k] = src[v + k];
+  }
+  return out;
+}

@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 const BG_VERT = /* glsl */ `
 varying vec2 vUv;
@@ -42,11 +41,6 @@ export class Stage {
     renderer.toneMappingExposure = 1.0;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
-
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.42;
-    pmrem.dispose();
 
     this.bg = new THREE.ShaderMaterial({
       vertexShader: BG_VERT,
@@ -103,9 +97,10 @@ export class Stage {
     this.resize();
   }
 
-  resize() {
-    const w = this.canvas.clientWidth || window.innerWidth;
-    const h = this.canvas.clientHeight || window.innerHeight;
+  /** fit the canvas to its element; a given size renders at exactly that many pixels (for pictures) */
+  resize(width?: number, height?: number) {
+    const w = width ?? (this.canvas.clientWidth || window.innerWidth);
+    const h = height ?? (this.canvas.clientHeight || window.innerHeight);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();

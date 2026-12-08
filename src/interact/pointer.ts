@@ -65,6 +65,16 @@ export class Pointer {
     return this.mode !== 'none';
   }
 
+  /** a hand is on the figure or its clothes (turning the view is not) */
+  get holding() {
+    return this.mode !== 'none' && this.mode !== 'orbit';
+  }
+
+  /** the pointer has moved since its hover was last looked at */
+  get hovering() {
+    return this.hoverDirty;
+  }
+
   private setRay(x: number, y: number) {
     const r = this.canvas.getBoundingClientRect();
     this.ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
