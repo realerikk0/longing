@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
@@ -40,4 +41,13 @@ export default defineConfig({
   plugins: [saveShots()],
   server: { port: 5183, strictPort: true },
   build: { target: 'es2022', chunkSizeWarningLimit: 1500 },
+  test: {
+    // Only the tests of this tree. Other checkouts of the project may lie below it (git worktrees
+    // under .claude/worktrees and .worktrees), each with tests of its own, and those are not ours
+    // to run.
+    include: ['tests/**/*.test.ts'],
+    // The tests work cloth out step by step and some take seconds on a fast machine: the five
+    // seconds a test is given otherwise are too few on a slower one (the long ones ask for more).
+    testTimeout: 60_000,
+  },
 });

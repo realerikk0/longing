@@ -24,8 +24,9 @@ import { Skirt, SU, SV } from '../src/sim/skirt';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const STEP = 1 / 60;
-/** (milliseconds: what a test may take that works a skirt through hundreds of steps) */
-const LONG = 30000;
+/** (milliseconds: what a test may take that works a skirt through hundreds of steps; the longest takes
+ *  seven or eight seconds on the machine this was written on, and several times that elsewhere) */
+const LONG = 120000;
 
 /** a figure of its own, standing still, and skirts for it */
 function figure() {
