@@ -14,9 +14,11 @@ import { SHARED, syncShared } from './render/shade';
 import { flatSkinDetail, makeSkinDetail } from './render/skinDetail';
 import { skinOpenness, skinRegions, toRender } from './render/skinRegions';
 import { makeSkinMaterial } from './render/skinMaterial';
+import { makeScatterLUT } from './render/skinScatter';
 import { makeSkirtMaterial, makeWaistband } from './render/skirtMaterial';
 import { FABRIC_COLORS, makeHosieryMaterial, tauForDenier } from './render/hosieryMaterial';
 import { KnitBuffer } from './render/knitBuffer';
+import { Rays, rayFloor, type RayPart } from './render/rays';
 import { KnitMesh } from './render/knitMesh';
 import { Pointer } from './interact/pointer';
 import { AudioEngine } from './audio/audio';
@@ -63,7 +65,8 @@ skinGeo.setIndex(new THREE.BufferAttribute(body.indices, 1));
 const skinMat = makeSkinMaterial(flatSkinDetail());
 /**
  * The parts of the skin's look that take a moment to work out: how open each fold of the body
- * is to the sky, and the tile of its fine relief. The first frame goes out without them.
+ * is to the sky, the tile of its fine relief, and how light spreads under it. The first frame
+ * goes out without them.
  */
 let refined = false;
 function refineSkin() {
@@ -74,6 +77,8 @@ function refineSkin() {
   aRegion.needsUpdate = true;
   skinMat.uniforms.uDetail.value.dispose();
   skinMat.uniforms.uDetail.value = makeSkinDetail(stage.renderer.capabilities.getMaxAnisotropy()).texture;
+  skinMat.uniforms.uScatter.value.dispose();
+  skinMat.uniforms.uScatter.value = makeScatterLUT();
   wake();
 }
 const skin = new THREE.Mesh(skinGeo, skinMat.material);
@@ -102,8 +107,9 @@ hosMesh.receiveShadow = true;
 hosMesh.renderOrder = 2;
 stage.scene.add(hosMesh);
 const knitBuf = new KnitBuffer(hosGeo);
-/** the picture: first what the tights keep from the skin, then everything */
+/** the picture: first the rays, and what the tights keep from the skin, then everything */
 function draw() {
+  rays.update(stage.renderer);
   knitBuf.render(stage.renderer, stage.camera);
   stage.render();
 }
@@ -140,6 +146,21 @@ stage.scene.add(waistband);
 const bandPos = waistband.geometry.attributes.position as THREE.BufferAttribute;
 const bandNrm = waistband.geometry.attributes.normal as THREE.BufferAttribute;
 const bandRest = { pos: (bandPos.array as Float32Array).slice(), nrm: (bandNrm.array as Float32Array).slice(), at: new Float64Array(12).fill(NaN) };
+// What the rays from the skin and the floor may find in their way: the body itself, and the
+// skirt and its waistband while they are worn (render/rays.ts). The tights lie on the skin: they keep
+// light from it, but no ray from it runs into them.
+const rays = new Rays(stage.renderer, rPos, rNrm, () => {
+  const parts: RayPart[] = [{ pos: rPos, index: body.indices, count: body.indices.length }];
+  if (skirtMesh.visible) parts.push({ pos: skirt.rPos, index: skirt.index, count: skirt.indexCount });
+  if (waistband.visible) {
+    const idx = waistband.geometry.index!;
+    parts.push({ pos: bandPos.array as Float32Array, index: idx.array, count: idx.count });
+  }
+  return parts;
+});
+Object.assign(skinMat.uniforms, rays.uniforms);
+rays.lamps = stage.scene.children.filter((o): o is THREE.DirectionalLight => (o as THREE.DirectionalLight).isDirectionalLight);
+rayFloor(stage.floor.material, rays);
 function seatWaistband() {
   const o = skel.o, R = skel.R, r = skel.restO, at = bandRest.at;
   let same = true;
@@ -179,6 +200,7 @@ function syncBuffers() {
   if (skirt.indexDirty) {
     skirt.rebuildIndex();
     skirtGeo.index!.needsUpdate = true;
+    rays.reshape();
   }
   skirtGeo.setDrawRange(0, skirt.indexCount);
   if (skirt.attrDirty) {
@@ -245,6 +267,7 @@ const ui = new UI({
   setSkirtStrength: (x) => { skirt.strength = x; },
   setQuality: (pr) => stage.setQuality(pr, stage.key.castShadow),
   setShadows: (on) => { stage.key.castShadow = on; },
+  setRays: (on) => { rays.on = on; },
   setDebug: (on) => { debugOn = on; if (!on) ui.setDebug(null); },
   click: () => { audio.unlock(); audio.click(); },
 });
@@ -448,7 +471,8 @@ function frame(now: number) {
   pointer.update();
   if (steps > 0) calm = moving() ? 0 : calm + 1;
   const turned = cam.update(dt);
-  if (steps > 0 || turned || redraw) {
+  // (and while the skin wants more rays, pictures go on being drawn although nothing moves)
+  if (steps > 0 || turned || redraw || rays.pending) {
     if (steps > 0 || redraw) {
       syncBuffers();
       stage.renderer.shadowMap.needsUpdate = true;
@@ -462,7 +486,7 @@ function frame(now: number) {
   }
   gpu.poll();
   if (!refined) setTimeout(refineSkin, 0);
-  const more = calm < CALM || turned || pointer.busy;
+  const more = calm < CALM || turned || pointer.busy || rays.pending;
   if (debugOn && (++frames % 12 === 0 || !more)) {
     timing.fps = 1000 / Math.max(1, timing.frame);
     ui.setDebug(
@@ -492,7 +516,7 @@ if (debugOn) ui.setDebug('');
 
 // deterministic hooks for verification and scripting
 (window as any).__lab = {
-  stage, studio, cam, body, skel, pose, balance, collider, skirt, hos, knit, knitBuf, audio, pointer, timing, ui, skinMat, hosMat, shared: SHARED,
+  stage, studio, cam, body, skel, pose, balance, collider, skirt, hos, knit, knitBuf, rays, audio, pointer, timing, ui, skinMat, hosMat, shared: SHARED,
   life, wake, stir, gpu,
   /** whether the loop is going, and how many steps in a row have found nothing moving */
   get loop() { return { running: asked !== 0, calm, moving: moving(), alive: balance.alive, ...done }; },
@@ -542,6 +566,12 @@ if (debugOn) ui.setDebug('');
       skel.update();
       body.skin(skel);
     }
+  },
+  /** send all the rays that are wanted now, and draw (for pictures that should not depend on how long the page has stood) */
+  settle() {
+    rays.settle(stage.renderer);
+    knitBuf.render(stage.renderer, stage.camera);
+    stage.render();
   },
   /** advance the simulation synchronously (works even when the page is not animating) */
   tick(n = 1) {
@@ -605,6 +635,7 @@ if (debugOn) ui.setDebug('');
     stage.resize(width, height);
     try {
       this.tick(0);
+      this.settle();
       const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/png'));
       const r = await fetch(`/__shot?name=${encodeURIComponent(name + '.png')}`, { method: 'POST', headers: { 'x-longing': 'shot' }, body: blob });
       if (!r.ok) throw new Error(`could not save ${name}: the dev server answered ${r.status}`);
@@ -639,6 +670,7 @@ if (debugOn) ui.setDebug('');
     try {
       for (const [name, az, pol, dist, y, x, z] of views) {
         this.view(az, pol, dist, y, x, z);
+        this.settle();
         const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/png'));
         const file = `${tag}-${name}.png`;
         const r = await fetch(`/__shot?name=${encodeURIComponent(file)}`, { method: 'POST', headers: { 'x-longing': 'shot' }, body: blob });

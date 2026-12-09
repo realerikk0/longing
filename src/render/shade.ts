@@ -403,14 +403,21 @@ export function swap(src: string, from: string, to: string): string {
 }
 
 /**
- * The loop over the directional lights, with two hooks, each an expression in
+ * The loop over the directional lights, with hooks, each an expression in
  * directLight.direction (the direction to the light, in view space) that scales the light:
- * `unshadowed` for the lights that have no shadow map, `every` for all of them.
+ * `unshadowed` for the lights that have no shadow map, `every` for all of them; `shadowed`
+ * takes what the shadow map says of a light that has one and gives what to scale it by instead.
  */
-export function lightsBegin(hooks: { unshadowed?: string; every?: string }): string {
-  const src = THREE.ShaderChunk.lights_fragment_begin;
+export function lightsBegin(hooks: { unshadowed?: string; every?: string; shadowed?: (shadow: string) => string }): string {
+  let src = THREE.ShaderChunk.lights_fragment_begin;
   const anchor = /vDirectionalShadowCoord\[ i \] \) : 1\.0;\s*#endif/;
   if (!anchor.test(src)) throw new Error('shader: three.js chunk changed: the loop over the directional lights');
+  if (hooks.shadowed) {
+    const line = /directLight\.color \*= (\( directLight\.visible && receiveShadow \) \? getShadow\( directionalShadowMap\[ i \][^;]*vDirectionalShadowCoord\[ i \] \) : 1\.0);/;
+    if (!line.test(src)) throw new Error('shader: three.js chunk changed: the shadow of a directional light');
+    const wrap = hooks.shadowed;
+    src = src.replace(line, (_m, shadow: string) => `directLight.color *= ${wrap(shadow)};`);
+  }
   let add = '';
   if (hooks.unshadowed) add += `
 		#if ! defined( USE_SHADOWMAP ) || ( UNROLLED_LOOP_INDEX >= NUM_DIR_LIGHT_SHADOWS )
@@ -418,5 +425,5 @@ export function lightsBegin(hooks: { unshadowed?: string; every?: string }): str
 		#endif`;
   if (hooks.every) add += `
 		directLight.color *= ${hooks.every};`;
-  return src.replace(anchor, (m) => m + add);
+  return src.replace(/vDirectionalShadowCoord\[ i \] \) : 1\.0( \))?;\s*#endif/, (m) => m + add);
 }
