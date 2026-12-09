@@ -1,4 +1,4 @@
-import { DIM, KNUCKLES, TOES, TOE_K, aheadOfKnuckles, legAxis, sdfSide, sdfRest, sdToe, NBONES, B } from './sdf';
+import { DIM, KNUCKLES, TOES, TOE_K, aheadOfKnuckles, legAxis, sdfSide, sdfRest, sdToe, toeAt, NBONES, B } from './sdf';
 import { H } from './figure';
 import type { Flesh } from './flesh';
 import type { Skeleton } from './skeleton';
@@ -80,6 +80,12 @@ export class BodyMesh {
   jCrotch = 0;
   /** cells of one leg that span the open gap between two toes and are not drawn */
   private hidden = new Uint8Array(NU * NR);
+  /**
+   * Triangles that close the skin where two toes part, six numbers each: the cell that is not
+   * drawn whose place it takes and which half of it, its three corners (vertices of the +X leg),
+   * and whether it faces toward +x or -x there.
+   */
+  private walls: number[] = [];
   /** where to sample the normal of a vertex that sits in a crease: an offset into its own toe */
   private probe = new Float32Array(NU * NR * 2);
   /** toe (1..5) whose own shape a vertex lies on, where it no longer follows the merged surface */
@@ -352,6 +358,27 @@ export class BodyMesh {
       if (j === 0) { nr[bc * 3 + 1] = 1; } else grad(bc);
       this.rowOf[bc] = j; this.colOf[bc] = NU; this.sideOf[bc] = 0;
     }
+    // Two columns share the crease between two toes, each with the normal of its own toe. Behind
+    // the webs the toes have not parted yet: there is no crease there, only a shallow valley, and
+    // two normals in one place would show as a seam in a highlight. So the less the two differ,
+    // the more both take the one between them.
+    for (let j = J_FAN + NF; j < NR; j++) {
+      for (let k = 0; k < 4; k++) {
+        for (const [ca, cb] of [[TOP0[k] + ARC[k], TOP0[k + 1]], [NU - TOP0[k] - ARC[k], NU - TOP0[k + 1]]]) {
+          const a = j * NU + ca, b = j * NU + cb, pr = this.probe;
+          if (!(pr[a * 2] || pr[a * 2 + 1]) || !(pr[b * 2] || pr[b * 2 + 1])) continue;
+          if (Math.hypot(rest[a * 3] - rest[b * 3], rest[a * 3 + 1] - rest[b * 3 + 1], rest[a * 3 + 2] - rest[b * 3 + 2]) > 0.0003) continue;
+          const c = nr[a * 3] * nr[b * 3] + nr[a * 3 + 1] * nr[b * 3 + 1] + nr[a * 3 + 2] * nr[b * 3 + 2];
+          const t = Math.min(1, Math.max(0, (c - 0.64) / 0.33)), w = t * t * (3 - 2 * t);
+          if (w <= 0) continue;
+          const mid = [0, 1, 2].map((q) => (nr[a * 3 + q] + nr[b * 3 + q]) / 2);
+          for (const v of [a, b]) {
+            const n = [0, 1, 2].map((q) => nr[v * 3 + q] + (mid[q] - nr[v * 3 + q]) * w), l = Math.hypot(n[0], n[1], n[2]) || 1;
+            nr[v * 3] = n[0] / l; nr[v * 3 + 1] = n[1] / l; nr[v * 3 + 2] = n[2] / l;
+          }
+        }
+      }
+    }
     // mirror to the -X leg
     for (let j = 0; j < NR; j++) {
       for (let i = 0; i < NU; i++) {
@@ -379,16 +406,6 @@ export class BodyMesh {
     /** distance to the surface from an interior point, along (dx, dy) in the plane z */
     const cast = (x: number, y: number, z: number, dx: number, dy: number) => march(x, y, z, dx, dy, 0, 0.2);
     const span = footSpan;
-    /** axis and radius of toe k where the plane z cuts it */
-    const toeAt = (k: number, z: number) => {
-      const t = TOES[k];
-      if (z <= t.tz) {
-        const u = clamp((z - t.bz) / (t.tz - t.bz), 0, 1);
-        return { x: lerp(t.bx, t.tx, u), y: lerp(t.by, t.ty, u), r: lerp(t.rb, t.rt, u), alive: true };
-      }
-      const r2 = t.rt * t.rt - (z - t.tz) * (z - t.tz);
-      return { x: t.tx, y: t.ty, r: r2 > 0 ? Math.sqrt(r2) : 0, alive: r2 > 1e-7 };
-    };
     const zEnd = TOES.map((t) => t.tz + march(t.tx, t.ty, t.tz, 0, 0, 1, 0.05));
     const footZ0 = DIM.PIVOT_Z;
     /** where each toe sits across the width of the forefoot */
@@ -606,7 +623,14 @@ export class BodyMesh {
 
       // A toe that has left the foot behind closes into rings of its own shape. Where it lies
       // against a neighbour the two simply run into each other, and the crease is where they meet.
-      if (m > NA) for (let k = 0; k < 5; k++) if (!solo[k] && clear(k, z[k])) solo[k] = true;
+      // (Not before its row has reached the end of the creases it shared with its neighbours: those
+      // lie between the two toes' rows, ahead of the rows of the one that trails, and a ring further
+      // back than the crease would fold the skin over.)
+      if (m > NA) {
+        for (let k = 0; k < 5; k++) {
+          if (!solo[k] && z[k] >= (k > 0 ? held[k - 1] : -1) && z[k] >= (k < 4 ? held[k] : -1) && clear(k, z[k])) solo[k] = true;
+        }
+      }
       /** the point of toe k's ring in direction a */
       const ring = (k: number, a: number) => {
         const c = cen[k], t = castOwn(k, c[0], c[1], z[k], Math.cos(a), Math.sin(a));
@@ -648,7 +672,9 @@ export class BodyMesh {
         const shared = between(zJ);
         // a toe is free of its neighbour once the plane of its own row no longer cuts their join
         const own = [between(z[k]), between(z[k + 1])];
-        const both = own[0].ok && own[1].ok && shared.ok;
+        // (once either has come free, the crease they shared goes no further: it would run ahead
+        // of the other toe's rows with the one that left, and fold back when that toe comes free too)
+        const both = own[0].ok && own[1].ok && shared.ok && !solo[k] && !solo[k + 1];
         if (both) held[k] = zJ;
         for (let side = 0; side < 2; side++) {
           const me = k + side;
@@ -736,6 +762,29 @@ export class BodyMesh {
         this.hidden[j * NU + NU - TOP0[k + 1]] = 1;
       }
     }
+    // Where two toes part, the web between them ends in a wall. If both come free in the same row,
+    // the last cells of their crease close it. If one comes free first they do not: that toe's
+    // side is closed, but the crease the other still keeps gapes from its upper line to its lower
+    // one until that toe comes free too. Triangles close it: one across the gap where the first
+    // toe leaves, then a strip along the other's side.
+    for (let k = 0; k < 4; k++) {
+      let mA = NT, mB = NT;
+      for (let m = NT; m >= 1; m--) { if (sepL[m][k]) mA = m; if (sepR[m][k]) mB = m; }
+      if (mA === mB) continue;
+      const m1 = Math.min(mA, mB), m2 = Math.max(mA, mB);
+      const cF = mA < mB ? TOP0[k] + ARC[k] : TOP0[k + 1], cL = mA < mB ? TOP0[k + 1] : TOP0[k] + ARC[k];
+      const at = (m: number, col: number) => (J_FAN + NF + m - 1) * NU + col;
+      // (the first faces the toe that comes free later, the others the one that left first)
+      const out = mA < mB ? 1 : -1;
+      const tris: number[][] = [[at(m1, cL), at(m1, cF), at(m1, NU - cL), out]];
+      for (let m = m1; m < m2 - 1; m++) {
+        tris.push([at(m, cL), at(m, NU - cL), at(m + 1, NU - cL), -out], [at(m, cL), at(m + 1, NU - cL), at(m + 1, cL), -out]);
+      }
+      tris.push([at(m2 - 1, cL), at(m2 - 1, NU - cL), at(m2, cL), -out]);
+      const slots: number[] = [];
+      for (let m = m1; m < NT; m++) slots.push(at(m, TOP0[k] + ARC[k]), at(m, NU - TOP0[k + 1]));
+      tris.forEach((t, i) => this.walls.push(slots[i >> 1], i & 1, t[0], t[1], t[2], t[3]));
+    }
   }
 
   /**
@@ -752,7 +801,7 @@ export class BodyMesh {
     G.set(R);
     GN.set(this.restN);
     const jb = J_WEB - 1, mb = jb - (J_FAN + NF) + 1, rows = NR - jb;
-    const TURN = 0.006, HAIR = 0.00005, FINE = 0.0008, RHO = 0.03, STEP = 0.0005, SLACK = 0.00025;
+    const TURN = 0.006, HAIR = 0.00005, FINE = 0.0008, RHO = 0.03, STEP = 0.0005, SLACK = 0.00025, REACH = 0.001;
     const id = (j: number, i: number) => j * NU + (((i % NU) + NU) % NU);
     const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
     /** piecewise linear through (xs, ys), flat beyond both ends */
@@ -799,8 +848,8 @@ export class BodyMesh {
       const a = TOES[k], b = TOES[k + 1];
       /** half way between the sides of the two toes */
       const mid = (z: number) => {
-        const ua = Math.min(1, Math.max(0, (z - a.bz) / (a.tz - a.bz))), ub = Math.min(1, Math.max(0, (z - b.bz) / (b.tz - b.bz)));
-        return (lerp(a.bx, a.tx, ua) + lerp(a.rb, a.rt, ua) + lerp(b.bx, b.tx, ub) - lerp(b.rb, b.rt, ub)) / 2;
+        const pa = toeAt(k, Math.min(z, a.tz)), pb = toeAt(k + 1, Math.min(z, b.tz));
+        return (pa.x + pa.r + pb.x - pb.r) / 2;
       };
       const z1 = Math.max(a.zs, b.zs), z2 = Math.max(z1, Math.min(a.tz, b.tz));
       return (z: number) => (z <= z0 ? x0 : z < z1 ? lerp(x0, mid(z1), (z - z0) / (z1 - z0)) : mid(Math.min(z, z2)));
@@ -809,16 +858,27 @@ export class BodyMesh {
     /** points of the polyline q (x, y, z each), n cells apart by its length plus a charge for turning */
     const spread = (q: number[][], n: number, hairA: number, hairB: number): number[][] => {
       const K = q.length;
-      const turn = (i: number) => {
+      const gap = (a: number, b: number) => Math.hypot(q[b][0] - q[a][0], q[b][1] - q[a][1], q[b][2] - q[a][2]);
+      /**
+       * How sharply the polyline turns at point i, in radians per metre along it. Taken over a
+       * stretch of it on either side: two points a hair apart can point anywhere (a support of
+       * the outline next to a point of the sagging stretch beside it), and that is no turn.
+       */
+      const bend = (i: number) => {
         if (i <= 0 || i >= K - 1) return 0;
-        const ux = q[i][0] - q[i - 1][0], uy = q[i][1] - q[i - 1][1], uz = q[i][2] - q[i - 1][2];
-        const vx = q[i + 1][0] - q[i][0], vy = q[i + 1][1] - q[i][1], vz = q[i + 1][2] - q[i][2];
-        const d = Math.hypot(ux, uy, uz) * Math.hypot(vx, vy, vz);
-        return d < 1e-18 ? 0 : Math.acos(Math.min(1, Math.max(-1, (ux * vx + uy * vy + uz * vz) / d)));
+        let a = i - 1, b = i + 1;
+        while (a > 0 && gap(a, i) < REACH) a--;
+        while (b < K - 1 && gap(i, b) < REACH) b++;
+        const lu = gap(a, i), lv = gap(i, b);
+        if (lu * lv < 1e-18) return 0;
+        const dot = (q[i][0] - q[a][0]) * (q[b][0] - q[i][0]) + (q[i][1] - q[a][1]) * (q[b][1] - q[i][1]) + (q[i][2] - q[a][2]) * (q[b][2] - q[i][2]);
+        return Math.acos(Math.min(1, Math.max(-1, dot / (lu * lv)))) / ((lu + lv) / 2);
       };
       const W = [0];
-      for (let i = 1; i < K; i++) {
-        W[i] = W[i - 1] + Math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1], q[i][2] - q[i - 1][2]) + TURN * 0.5 * (turn(i - 1) + turn(i));
+      for (let i = 1, before = bend(0); i < K; i++) {
+        const len = gap(i - 1, i), here = bend(i);
+        W[i] = W[i - 1] + len * (1 + TURN * 0.5 * (before + here));
+        before = here;
       }
       const out: number[][] = [];
       let s = 0;
@@ -1128,11 +1188,24 @@ export class BodyMesh {
         }
       }
     }
+    const idx = this.indices;
+    // the walls where toes part (see generate), in the places of cells that are not drawn
+    for (let s = 0; s < 2; s++) {
+      for (let w = 0; w < this.walls.length; w += 6) {
+        const cell = this.walls[w], o = ((s * (NR - 1) + Math.floor(cell / NU)) * NU + (cell % NU)) * 6 + this.walls[w + 1] * 3;
+        const [a, b, c] = [0, 1, 2].map((q) => this.walls[w + 2 + q]);
+        const r = [a, b, c].map((v) => (s * NR + Math.floor(v / NU)) * W + (v % NU));
+        // which way round: on the +X leg so that it faces the way given, on the other leg the other way round
+        const R = this.rest;
+        const nx = (R[b * 3 + 1] - R[a * 3 + 1]) * (R[c * 3 + 2] - R[a * 3 + 2]) - (R[b * 3 + 2] - R[a * 3 + 2]) * (R[c * 3 + 1] - R[a * 3 + 1]);
+        const flip = (nx * this.walls[w + 5] < 0) !== (s === 1);
+        idx[o] = r[0]; idx[o + 1] = flip ? r[2] : r[1]; idx[o + 2] = flip ? r[1] : r[2];
+      }
+    }
     // gusset: closes the gap between the last open row and the first closed rings
     const jg = this.jCrotch - 1;
     const fc = jg * W, bcR = jg * W + NU;
     const inL = (jg + 1) * W, inR = (NR + jg + 1) * W;
-    const idx = this.indices;
     idx[k++] = fc; idx[k++] = bcR; idx[k++] = inL;
     idx[k++] = fc; idx[k++] = inR; idx[k++] = bcR;
     this.gIndices.set(idx.subarray(k - 6, k), k - 6);

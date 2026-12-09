@@ -35,7 +35,7 @@ export const DIM = {
   NAVEL_Y: H.navel,
 };
 
-// type, bone, k, a(3), b(3), r1, r2, group, minY, maxY, squash
+// type (0: round cone, 1: ellipsoid, 2: loft, 3: toe), bone, k, a(3), b(3), r1, r2, group, minY, maxY, squash
 // An ellipsoid keeps in r1 whether its blend is the soft kind (see meet).
 // A loft keeps in a its index, its mirror flag and the side of the mid-plane it matters on (0:
 // both), in the last of b whether its blend is the soft kind, and in r1, r2 the two heights
@@ -87,6 +87,9 @@ function RC(kind: Kind, a: number[], r1: number, b: number[], r2: number, k = 0.
 // A loft is a stack of egg-shaped sections along one axis (0: y, the legs;
 // 1: z, the foot). Every section has a centre and four radii, one per
 // quadrant, so each outline of the limb is drawn as its own smooth curve.
+// How square a quadrant is has an exponent: one for the -b half, and one each for the two
+// quadrants of the +b half (the last is taken to be the one before it where a section does not
+// give it: only the top of a foot is one shape toward the inside and another toward the outside).
 interface Loft {
   axis: number;
   t0: number;
@@ -97,7 +100,7 @@ interface Loft {
   box: number[];
 }
 const LOFTS: Loft[] = [];
-const LS = 9; // centre a, centre b, radius +a, radius -a, radius +b, radius -b, shear, exponent of the -b half, of the +b half
+const LS = 10; // centre a, centre b, radius +a, radius -a, radius +b, radius -b, shear, exponent of the -b half, of the +b half toward -a, toward +a
 
 /** smooth curve through keys [t, v1, v2, ...], t ascending */
 function curve(keys: number[][], t: number): number[] {
@@ -126,7 +129,7 @@ function makeLoft(axis: number, t0: number, t1: number, sec: (t: number) => numb
   for (let i = 0; i < n; i++) {
     const t = t0 + i * dt;
     const v = sec(t);
-    for (let c = 0; c < LS; c++) d[i * LS + c] = c >= 2 && c <= 5 ? Math.max(v[c], 0.0005) : c >= 7 ? v[c] ?? 2 : v[c];
+    for (let c = 0; c < LS; c++) d[i * LS + c] = c >= 2 && c <= 5 ? Math.max(v[c], 0.0005) : c === 9 ? v[9] ?? v[8] ?? 2 : c >= 7 ? v[c] ?? 2 : v[c];
     // An exponent of 2 takes the short way through sdLoft: do not miss it by a rounding error.
     // (No more than a rounding error: snapping from further off leaves a step in the surface
     // where a table eases from another exponent into 2.)
@@ -145,10 +148,10 @@ function makeLoft(axis: number, t0: number, t1: number, sec: (t: number) => numb
 }
 
 /** add a loft to both legs */
-function LF(kind: Kind, loft: number, k: number, ownSide = 0) {
-  const bx = LOFTS[loft].box;
-  pushPrim(2, boneOf(kind, 0), k, [loft, 0, ownSide], [bx[1], bx[4], 0], 0, 0, 1);
-  pushPrim(2, boneOf(kind, 1), k, [loft, 1, -ownSide], [bx[1], bx[4], 0], 0, 0, 2);
+function LF(kind: Kind, loft: number, k: number, ownSide = 0, soft = false) {
+  const bx = LOFTS[loft].box, f = soft ? 1 : 0;
+  pushPrim(2, boneOf(kind, 0), k, [loft, 0, ownSide], [bx[1], bx[4], f], 0, 0, 1);
+  pushPrim(2, boneOf(kind, 1), k, [loft, 1, -ownSide], [bx[1], bx[4], f], 0, 0, 2);
 }
 
 function sdLoft(L: Loft, x: number, y: number, z: number): number {
@@ -166,7 +169,7 @@ function sdLoft(L: Loft, x: number, y: number, z: number): number {
   const ra = da > 0 ? D[o + 2] * g + D[p + 2] * f : D[o + 3] * g + D[p + 3] * f;
   const rb = db > 0 ? D[o + 4] * g + D[p + 4] * f : D[o + 5] * g + D[p + 5] * f;
   const qa = da / ra, qb = db / rb;
-  const nb = db < 0 ? D[o + 7] * g + D[p + 7] * f : D[o + 8] * g + D[p + 8] * f;
+  const nb = db < 0 ? D[o + 7] * g + D[p + 7] * f : da > 0 ? D[o + 9] * g + D[p + 9] * f : D[o + 8] * g + D[p + 8] * f;
   let d: number;
   if (nb !== 2) {
     // superellipse quadrant: below 2 it comes to a ridge, above 2 it flattens
@@ -194,7 +197,7 @@ function sdLoft(L: Loft, x: number, y: number, z: number): number {
 // ---- anatomy ------------------------------------------------------------
 const ss01 = (t: number) => { const u = Math.min(1, Math.max(0, t)); return u * u * (3 - 2 * u); };
 const dome = (u: number) => Math.sqrt(Math.max(0, 1 - u * u));
-const shrink = (v: number[], g: number) => [v[0], v[1], v[2] * g, v[3] * g, v[4] * g, v[5] * g, v[6], v[7], v[8]];
+const shrink = (v: number[], g: number) => [v[0], v[1], v[2] * g, v[3] * g, v[4] * g, v[5] * g, v[6], v[7], v[8], v[9] ?? v[8]];
 
 // The leg and, above it, the trunk, drawn as four outlines from the ankle to past the waist:
 // [y, inner x, outer x, back z, front z, where the section is widest (0 back .. 1 front),
@@ -396,71 +399,130 @@ LF('shin', makeLoft(0, ANKLE_TOP - ANKLE_DOME, DIM.KNEE[1] + KNEE_DOME, (y) =>
 }
 const AXK = DIM.ANKLE[0], AZK = DIM.ANKLE[2];
 // the outer ankle bone sits lower and further back than the inner one
-E('shin', [AXK + 0.0235 * FOOT, H.malleolusOut, AZK - 0.006 * FOOT], [0.0105 * FOOT, 0.021 * FOOT, 0.014 * FOOT], 0.012);
-E('shin', [AXK - 0.0235 * FOOT, H.malleolusIn, AZK + 0.006 * FOOT], [0.0105 * FOOT, 0.022 * FOOT, 0.015 * FOOT], 0.012);
+// Each is a broad, low swelling under the skin, not a marble: it stands only a few millimetres
+// proud of the shin, and a long blend lets it run out into the shin all around.
+E('shin', [AXK + 0.0235 * FOOT, H.malleolusOut + 0.001, AZK - 0.007 * FOOT], [0.007 * FOOT, 0.015 * FOOT, 0.0115 * FOOT], 0.016);
+E('shin', [AXK - 0.0235 * FOOT, H.malleolusIn + 0.001, AZK + 0.006 * FOOT], [0.0062 * FOOT, 0.014 * FOOT, 0.014 * FOOT], 0.016);
 
 // The foot, relative to the ankle, as outlines along its length:
 // [z, inner x, outer x, sole y, top y, ridge (0 inner .. 1 outer), widest height (0 sole .. 1 top), tilt,
-//  squareness of the sole, of the top]
+//  squareness of the sole, of the top toward the inside, of the top toward the outside]
 // The tilt lifts the inner border (the arch) and lets the top slope away to the outside.
+// The top is a ridge that runs from the shin down to the big toe. Toward the inside it falls
+// off steeply; toward the outside it slopes away long and almost straight, down to a rim that
+// is not half as tall as the ridge. In front of the ankle the ridge runs straight on up into the
+// shin. Across the balls of the foot the cut is low and wide: about 37 mm at its tallest, which is
+// what scanned feet measure there (the girth is then some 2.4 times the breadth).
 const FOOT_T: number[][] = [
-  [-0.0495, -0.0265, 0.0308, 0.0, 0.068, 0.48, 0.36, 0.0, 2.25, 2],
-  [-0.021, -0.0265, 0.0308, 0.0, 0.068, 0.48, 0.36, 0.0, 2.25, 2], // heel: tall, so it runs up into the Achilles tendon
-  [0.0, -0.029, 0.0335, 0.0, 0.068, 0.46, 0.35, 0.05, 2.25, 2],
-  [0.0265, -0.0325, 0.038, 0.004, 0.0655, 0.42, 0.33, 0.2, 2.25, 2],
-  [0.053, -0.0335, 0.042, 0.0065, 0.06, 0.38, 0.32, 0.32, 2.25, 2.05], // top of the arch
-  [0.079, -0.035, 0.0465, 0.0055, 0.0525, 0.36, 0.33, 0.26, 2.4, 2.2],
-  [0.1035, -0.0378, 0.051, 0.002, 0.048, 0.34, 0.37, 0.12, 2.7, 2.45], // little-toe joint
-  [0.116, -0.0403, 0.0495, 0.001, 0.0435, 0.33, 0.4, 0.08, 2.8, 2.55],
-  [0.1265, -0.041, 0.043, 0.0008, 0.0385, 0.33, 0.43, 0.05, 2.8, 2.55], // big-toe joint
-  [0.141, -0.0398, 0.0325, 0.001, 0.0298, 0.35, 0.46, 0.03, 2.6, 2.4], // from here the body ends in a slanted row of knuckles
-  [0.1525, -0.0385, 0.0197, 0.0015, 0.0255, 0.4, 0.48, 0.01, 2.4, 2.2], // its edge is the webs between the toes
-  [0.1615, -0.037, 0.0046, 0.002, 0.0228, 0.46, 0.5, 0.0, 2.25, 2],
-].map((r) => [r[0] * FOOT, r[1] * FOOT, r[2] * FOOT, r[3] * FOOT, r[4] * FOOT, r[5], r[6], r[7], r[8], r[9]]);
-const HEEL_DOME = 0.0285 * FOOT, HEEL_AT = -0.021 * FOOT, FRONT_DOME = 0.0105 * FOOT, FRONT_AT = 0.151 * FOOT;
+  [-0.0495, -0.0265, 0.0308, 0.0, 0.068, 0.48, 0.36, 0.0, 2.25, 2, 2],
+  [-0.021, -0.0265, 0.0308, 0.0, 0.068, 0.48, 0.36, 0.0, 2.25, 2, 2], // heel: tall, so it runs up into the Achilles tendon
+  [0.0, -0.029, 0.0335, 0.0, 0.077, 0.46, 0.312, 0.05, 2.25, 2, 2],
+  [0.012, -0.0306, 0.0355, 0.0015, 0.0795, 0.45, 0.276, 0.11, 2.25, 2, 1.9],
+  [0.0265, -0.0325, 0.038, 0.004, 0.0785, 0.43, 0.248, 0.2, 2.25, 2, 1.8], // (its top is inside the shin)
+  [0.038, -0.033, 0.0398, 0.0055, 0.0752, 0.42, 0.248, 0.265, 2.25, 2, 1.76], // the front of the ankle: the back of the foot runs straight on into the shin
+  [0.0449, -0.0333, 0.0409, 0.006, 0.072, 0.405, 0.262, 0.29, 2.25, 2, 1.74],
+  [0.0502, -0.0335, 0.0417, 0.0063, 0.0696, 0.39, 0.28, 0.31, 2.25, 2, 1.72],
+  [0.0579, -0.0338, 0.0429, 0.0065, 0.066, 0.375, 0.3025, 0.32, 2.25, 2.05, 1.7], // top of the arch
+  [0.066, -0.0342, 0.0443, 0.0062, 0.0623, 0.36, 0.31, 0.3, 2.3, 2.1, 1.65],
+  [0.079, -0.035, 0.0465, 0.0055, 0.0563, 0.34, 0.31, 0.26, 2.4, 2.2, 1.6],
+  [0.092, -0.0363, 0.049, 0.0036, 0.0504, 0.31, 0.32, 0.18, 2.55, 2.4, 1.6],
+  [0.1035, -0.0378, 0.0508, 0.002, 0.0451, 0.29, 0.34, 0.12, 2.7, 2.5, 1.7], // little-toe joint
+  [0.116, -0.04, 0.0498, 0.001, 0.0393, 0.28, 0.37, 0.08, 2.8, 2.6, 1.8],
+  [0.128, -0.041, 0.0472, 0.0006, 0.0338, 0.25, 0.4, 0.05, 2.8, 2.6, 1.9], // big-toe joint
+  [0.141, -0.0398, 0.0325, 0.0012, 0.027, 0.23, 0.44, 0.03, 2.6, 2.5, 1.9], // from here the body ends in a slanted edge: the webs between the toes
+  [0.1505, -0.038, 0.0196, 0.0035, 0.0233, 0.24, 0.46, 0.01, 2.4, 2.4, 2],
+  [0.158, -0.0365, 0.0059, 0.006, 0.019, 0.29, 0.48, 0.0, 2.3, 2.3, 2.5],
+  [0.16, -0.0363, -0.0094, 0.0066, 0.0185, 0.42, 0.49, 0.0, 2.2, 2.2, 2.2], // the web between the big toe and the next
+  [0.163, -0.0362, -0.015, 0.0072, 0.018, 0.5, 0.5, 0.0, 2.2, 2.1, 2],
+  [0.166, -0.036, -0.017, 0.0075, 0.0175, 0.5, 0.5, 0.0, 2.2, 2.1, 2], // (what is left of it ends inside the big toe)
+].map((r) => [r[0] * FOOT, r[1] * FOOT, r[2] * FOOT, r[3] * FOOT, r[4] * FOOT, r[5], r[6], r[7], r[8], r[9], r[10]]);
+const HEEL_DOME = 0.0285 * FOOT, HEEL_AT = -0.021 * FOOT, FRONT_DOME = 0.006 * FOOT, FRONT_AT = 0.16 * FOOT;
 function footSection(z: number): number[] {
   const zr = z - AZK;
-  const [xm, xl, yb, yt, px, hy, tilt, ns, nt] = curve(FOOT_T, zr);
+  const [xm, xl, yb, yt, px, hy, tilt, ns, nt, no] = curve(FOOT_T, zr);
   const g = zr < HEEL_AT ? dome((HEEL_AT - zr) / HEEL_DOME) : zr > FRONT_AT ? dome((zr - FRONT_AT) / FRONT_DOME) : 1;
   const ca = AXK + xm + px * (xl - xm), cb = yb + hy * (yt - yb);
-  return [ca, cb, (AXK + xl - ca) * g, (ca - AXK - xm) * g, (yt - cb) * g, (cb - yb) * g, tilt, ns, nt];
+  return [ca, cb, (AXK + xl - ca) * g, (ca - AXK - xm) * g, (yt - cb) * g, (cb - yb) * g, tilt, ns, nt, no];
 }
 const FOOT0 = raw.length / STRIDE;
-LF('foot', makeLoft(1, AZK + HEEL_AT - HEEL_DOME, AZK + FRONT_AT + FRONT_DOME, footSection), 0.018);
+/**
+ * Reach of the blend between the foot and the shin. At the sides and the back of the ankle the two
+ * lie skin to skin, and a long blend would only fatten the ankle. In front the back of the foot
+ * has to sweep up into the shin, and that takes a long one.
+ */
+const K_ANKLE = 0.016, K_INSTEP = 0.036;
+function footK(x: number, z: number): number {
+  const front = ss01((z - AZK - 0.012 * FOOT) / (0.022 * FOOT));
+  const mid = 1 - ss01((Math.abs(Math.abs(x) - AXK + 0.002 * FOOT) - 0.011 * FOOT) / (0.014 * FOOT));
+  return K_ANKLE + (K_INSTEP - K_ANKLE) * front * mid;
+}
+// (its record keeps the longest reach: that is what tells how far off it can matter)
+LF('foot', makeLoft(1, AZK + HEEL_AT - HEEL_DOME, AZK + FRONT_AT + FRONT_DOME, footSection), K_INSTEP, 0, true);
 
-// Toes, big toe first: base [x, y, z] and radius, tip [x, y, z] and radius, and the z where
-// the toe leaves the foot. x and z are relative to the ankle. Toes are a little flatter than round.
-const TOE_SQUASH = 0.86;
+// Toes, big toe first. A toe is drawn through three places along it: its root, its last joint,
+// and the middle of its pad, each [x, y, z, half the toe's width there]. Then how much flatter
+// than round it is, and the z where it leaves the foot. x and z are relative to the ankle.
+// A toe is not a rod: it comes down from the back of the foot to a pad that rests on the floor,
+// it is narrowest at its last joint, and the pad is fuller than that.
+// The root lies buried in the foot, well behind and below the place where the toe comes out.
+// That is on purpose: the blend swells wherever two surfaces run close together, so a toe whose
+// top met the back of the foot at a shallow angle would raise a long ridge behind itself. Set
+// deep, it comes out steeply and close to the web. The little toe's root is thin as well, or it
+// would show through the thin outer edge of the foot.
 /** reach of the blend between a toe and whatever it touches */
 export const TOE_K = 0.005;
+/** reach of the blend between the two lengths of a toe, at its last joint */
+const TOE_J = 0.004;
 const TOE_DEF: number[][] = [
-  [-0.025, 0.0123, 0.1246, 0.0128, -0.0224, 0.0104, 0.1845, 0.0114, 0.1495],
-  [-0.0045, 0.0102, 0.1288, 0.0088, -0.0026, 0.0073, 0.1818, 0.0079, 0.1516],
-  [0.0105, 0.0098, 0.1246, 0.0084, 0.0126, 0.0069, 0.1731, 0.0075, 0.1453],
-  [0.0245, 0.0094, 0.1161, 0.008, 0.0271, 0.0066, 0.1613, 0.0072, 0.1358],
-  [0.0375, 0.0089, 0.1056, 0.0078, 0.0406, 0.0062, 0.1469, 0.007, 0.1222],
-].map((r) => r.map((v) => v * FOOT));
+  [-0.0285, 0.0223, 0.128, 0.0128, -0.0248, 0.0113, 0.165, 0.0122, -0.023, 0.0099, 0.1826, 0.0133, 0.74, 0.149],
+  [-0.0036, 0.0184, 0.13, 0.0087, -0.0024, 0.0106, 0.171, 0.007, -0.0019, 0.0062, 0.1824, 0.0074, 0.85, 0.149],
+  [0.0116, 0.0175, 0.124, 0.0084, 0.0122, 0.0104, 0.162, 0.0067, 0.0126, 0.0059, 0.173, 0.0071, 0.85, 0.142],
+  [0.0258, 0.0153, 0.116, 0.0081, 0.0262, 0.0099, 0.151, 0.0064, 0.026, 0.0057, 0.161, 0.0068, 0.85, 0.133],
+  [0.0375, 0.0152, 0.112, 0.0045, 0.0403, 0.0088, 0.138, 0.0066, 0.0392, 0.0056, 0.1466, 0.0066, 0.86, 0.131],
+].map((r) => r.map((v, i) => (i === 12 ? v : v * FOOT)));
 export interface Toe {
+  /** its root inside the foot, and half its width there */
   bx: number; by: number; bz: number; rb: number;
+  /** its last joint */
+  mx: number; my: number; mz: number; rm: number;
+  /** the middle of its pad */
   tx: number; ty: number; tz: number; rt: number;
+  /** how tall it is for its width */
+  q: number;
   /** z of the first mesh row that belongs to this toe alone */
   zs: number;
 }
 /** toes of the +X foot in body coordinates */
 export const TOES: Toe[] = TOE_DEF.map((t) => ({
   bx: AXK + t[0], by: t[1], bz: AZK + t[2], rb: t[3],
-  tx: AXK + t[4], ty: t[5], tz: AZK + t[6], rt: t[7],
-  zs: AZK + t[8],
+  mx: AXK + t[4], my: t[5], mz: AZK + t[6], rm: t[7],
+  tx: AXK + t[8], ty: t[9], tz: AZK + t[10], rt: t[11],
+  q: t[12],
+  zs: AZK + t[13],
 }));
+/** the middle of toe k of the +X foot and half its width where the plane z cuts it, and whether it does */
+export function toeAt(k: number, z: number): { x: number; y: number; r: number; alive: boolean } {
+  const t = TOES[k];
+  if (z > t.tz) {
+    const r2 = t.rt * t.rt - (z - t.tz) * (z - t.tz);
+    return { x: t.tx, y: t.ty, r: r2 > 0 ? Math.sqrt(r2) : 0, alive: r2 > 1e-7 };
+  }
+  if (z > t.mz) {
+    const u = (z - t.mz) / (t.tz - t.mz);
+    return { x: t.mx + (t.tx - t.mx) * u, y: t.my + (t.ty - t.my) * u, r: t.rm + (t.rt - t.rm) * u, alive: true };
+  }
+  const u = Math.min(1, Math.max(0, (z - t.bz) / (t.mz - t.bz)));
+  return { x: t.bx + (t.mx - t.bx) * u, y: t.by + (t.my - t.by) * u, r: t.rb + (t.rm - t.rb) * u, alive: true };
+}
 /**
  * The line of the knuckles of the +X foot at rest, where the toes bend: it runs askew, from the
- * knuckle of the big toe back to that of the little one. (The toes are set a little in front.)
+ * knuckle of the big toe back to that of the little one. (The toes come out of the foot a little
+ * in front of it.)
  * It is taken at the height of the sole, not of the joints: the foot rolls over the ball of
  * it, and the pads of the toes stay on the floor as it does.
  */
 export const KNUCKLES = (() => {
-  const a = TOES[0], b = TOES[4];
-  const p = [a.bx - 0.004, 0.001, a.bz - 0.002], q = [b.bx + 0.004, 0.001, b.bz - 0.002];
+  const p = [AXK - 0.025 * FOOT - 0.004, 0.001, AZK + 0.1246 * FOOT - 0.002], q = [AXK + 0.0375 * FOOT + 0.004, 0.001, AZK + 0.1056 * FOOT - 0.002];
   const l = Math.hypot(q[0] - p[0], q[2] - p[2]);
   const dir = [(q[0] - p[0]) / l, 0, (q[2] - p[2]) / l];
   // level, square to the line, toward the toes
@@ -475,30 +537,44 @@ const TOE0 = raw.length / STRIDE;
 for (const t of TOES) {
   for (let side = 0; side < 2; side++) {
     const m = side ? -1 : 1;
-    // the round cone lives in a space stretched along y; scaling the distance back squashes it
-    pushPrim(3, boneOf('foot', side), TOE_K, [m * t.bx, t.by, t.bz], [m * t.tx, t.by + (t.ty - t.by) / TOE_SQUASH, t.tz], t.rb, t.rt, side + 1, TOE_SQUASH);
+    // (its two ends, and a radius that holds all of it: what is looked at to tell whether a point is near it at all)
+    const r = Math.max(t.rb, t.rm, t.rt) + 0.004;
+    pushPrim(3, boneOf('foot', side), TOE_K, [m * t.bx, t.by, t.bz], [m * t.tx, t.ty, t.tz], r, r, side + 1, t.q);
   }
 }
 
 export const PRIMS = new Float64Array(raw);
 export const NPRIM = raw.length / STRIDE;
 const P = PRIMS;
+/** where the two lofts of the feet are kept */
+const FOOT_O = FOOT0 * STRIDE;
 /**
- * Boxes around the round cones [min x, y, z, max x, y, z], and the factor that turns a gap to
- * the box into a lower bound of the cone's distance. Far from its box a cone cannot change the
- * blend, so it need not be measured.
+ * Boxes around the round cones and the toes [min x, y, z, max x, y, z], and the factor that turns
+ * a gap to the box into a lower bound of the shape's distance. Far from its box a shape cannot
+ * change the blend, so it need not be measured.
  */
 const BOX = new Float64Array(NPRIM * 7);
 for (let p = 0, o = 0; p < NPRIM; p++, o += STRIDE) {
-  if (P[o] !== 0 && P[o] !== 3) continue;
-  const q = P[o] === 3 ? P[o + 14] : 1, r1 = P[o + 9], r2 = P[o + 10];
-  for (let c = 0; c < 3; c++) {
-    // a squashed cone is a round one in a space stretched along y, about the y of its first end
-    const s = c === 1 ? q : 1, a = P[o + 3 + c], b = a + (P[o + 6 + c] - a) * s;
-    BOX[p * 7 + c] = Math.min(a - r1 * s, b - r2 * s);
-    BOX[p * 7 + 3 + c] = Math.max(a + r1 * s, b + r2 * s);
+  if (P[o] === 3) {
+    // (a toe is flatter than round: so is the room it takes)
+    const i = p - TOE0, t = TOES[i >> 1], m = i & 1 ? -1 : 1;
+    const at = [[m * t.bx, t.by, t.bz, t.rb], [m * t.mx, t.my, t.mz, t.rm], [m * t.tx, t.ty, t.tz, t.rt]];
+    for (let c = 0; c < 3; c++) {
+      const s = c === 1 ? t.q : 1;
+      BOX[p * 7 + c] = Math.min(...at.map((n) => n[c] - n[3] * s)) - TOE_J * 0.25;
+      BOX[p * 7 + 3 + c] = Math.max(...at.map((n) => n[c] + n[3] * s)) + TOE_J * 0.25;
+    }
+    BOX[p * 7 + 6] = t.q;
+    continue;
   }
-  BOX[p * 7 + 6] = q;
+  if (P[o] !== 0) continue;
+  const r1 = P[o + 9], r2 = P[o + 10];
+  for (let c = 0; c < 3; c++) {
+    const a = P[o + 3 + c], b = P[o + 6 + c];
+    BOX[p * 7 + c] = Math.min(a - r1, b - r2);
+    BOX[p * 7 + 3 + c] = Math.max(a + r1, b + r2);
+  }
+  BOX[p * 7 + 6] = 1;
 }
 
 function sdRoundCone(
@@ -525,6 +601,19 @@ function sdRoundCone(
   return (Math.sqrt(x2 * a2 * il2) + y * rr) * il2 - r1;
 }
 
+/**
+ * A toe: two round cones end to end, joined at the toe's last joint with a little rounding in
+ * the hollow of the bend. It is flatter than round: a round one in a space stretched upward from
+ * the floor, and the distance scaled back.
+ */
+function toeDist(t: Toe, x: number, y: number, z: number): number {
+  const q = t.q, ys = y / q;
+  const d1 = sdRoundCone(x, ys, z, t.bx, t.by / q, t.bz, t.mx, t.my / q, t.mz, t.rb, t.rm);
+  const d2 = sdRoundCone(x, ys, z, t.mx, t.my / q, t.mz, t.tx, t.ty / q, t.tz, t.rm, t.rt);
+  const h = Math.max(TOE_J - Math.abs(d1 - d2), 0) / TOE_J;
+  return q * (Math.min(d1, d2) - h * h * TOE_J * 0.25);
+}
+
 function sdEllipsoid(px: number, py: number, pz: number, rx: number, ry: number, rz: number): number {
   const ax = px / rx, ay = py / ry, az = pz / rz;
   const k0 = Math.sqrt(ax * ax + ay * ay + az * az);
@@ -538,8 +627,8 @@ function sdfPrim(o: number, x: number, y: number, z: number): number {
   if (P[o] === 2) return sdLoft(LOFTS[P[o + 3]], P[o + 4] ? -x : x, y, z);
   if (P[o] === 1) return sdEllipsoid(x - P[o + 3], y - P[o + 4], z - P[o + 5], P[o + 6], P[o + 7], P[o + 8]);
   if (P[o] === 3) {
-    const q = P[o + 14];
-    return q * sdRoundCone(x, P[o + 4] + (y - P[o + 4]) / q, z, P[o + 3], P[o + 4], P[o + 5], P[o + 6], P[o + 7], P[o + 8], P[o + 9], P[o + 10]);
+    const i = o / STRIDE - TOE0;
+    return toeDist(TOES[i >> 1], i & 1 ? -x : x, y, z);
   }
   return sdRoundCone(x, y, z, P[o + 3], P[o + 4], P[o + 5], P[o + 6], P[o + 7], P[o + 8], P[o + 9], P[o + 10]);
 }
@@ -560,7 +649,8 @@ function meet(d: number, di: number, k: number, o: number): number {
  * Reach of a primitive's blend at height y. A loft can fade it out toward a height from which
  * it lies inside the shapes around it: there a blend would only push the surface out.
  */
-function kOf(o: number, y: number): number {
+function kOf(o: number, x: number, y: number, z: number): number {
+  if (o === FOOT_O || o === FOOT_O + STRIDE) return footK(x, z);
   const k = P[o + 2], y1 = P[o + 10];
   if (y1 <= 0 || P[o] !== 2) return k;
   const u = (y1 - y) / (y1 - P[o + 9]);
@@ -590,7 +680,7 @@ export function sdfRest(x: number, y: number, z: number, mask: number, noToes = 
       const gap = Math.max(BOX[b] - x, x - BOX[b + 3], BOX[b + 1] - y, y - BOX[b + 4], BOX[b + 2] - z, z - BOX[b + 5]);
       if ((gap > 0 ? gap * q : gap) >= d + P[o + 2]) continue;
     }
-    d = meet(d, sdfPrim(o, x, y, z), kOf(o, y), o);
+    d = meet(d, sdfPrim(o, x, y, z), kOf(o, x, y, z), o);
   }
   if (NAVEL.ready && y > DIM.NAVEL_Y - 0.04 && y < DIM.NAVEL_Y + 0.04 && z > 0.04 && x > -0.05 && x < 0.05) {
     const dx = x, dy = (y - DIM.NAVEL_Y) * 0.8, dz = z - NAVEL.z;
@@ -873,7 +963,7 @@ export class BodyCollider {
         const bx = LOFTS[P[po + 3]].box, mx = P[po + 4] ? -lx : lx;
         if (mx < bx[0] - reach || mx > bx[3] + reach || lz < bx[2] - reach || lz > bx[5] + reach) continue;
       }
-      d = meet(d, sdfPrim(po, lx, ly, lz), kOf(po, ly), po);
+      d = meet(d, sdfPrim(po, lx, ly, lz), kOf(po, lx, ly, lz), po);
     }
     return d < cap ? d : cap;
   }
@@ -987,7 +1077,7 @@ export class BodyCollider {
           best = di;
           this.lastBone = b;
         }
-        d = meet(d, di, kOf(po, ly), po);
+        d = meet(d, di, kOf(po, lx, ly, lz), po);
       }
       this.nNear = nn;
       return d < FAR ? d : FAR;
@@ -1046,7 +1136,7 @@ export class BodyCollider {
           best = di;
           this.lastBone = b;
         }
-        d = meet(d, di, kOf(po, ly), po);
+        d = meet(d, di, kOf(po, lx, ly, lz), po);
       }
     }
     this.nNear = nn;
@@ -1109,7 +1199,7 @@ export class BodyCollider {
       if (di > d + P[po + 2] + 0.004) continue;
       const b = this.nearB[i], b3 = b * 3, b9 = b * 9, n = this.nearN[i];
       const lx = loc[b3], ly = loc[b3 + 1], lz = loc[b3 + 2];
-      const k = kOf(po, ly);
+      const k = kOf(po, lx, ly, lz);
       const ux = e * R[b9], uy = e * R[b9 + 1], uz = e * R[b9 + 2], vx = e * R[b9 + 3], vy = e * R[b9 + 4], vz = e * R[b9 + 5], wx = e * R[b9 + 6], wy = e * R[b9 + 7], wz = e * R[b9 + 8];
       a0 = meet(a0, this.prim(n, po, lx + ux, ly + uy, lz + uz, 0), k, po); b0 = meet(b0, this.prim(n, po, lx - ux, ly - uy, lz - uz, 0), k, po);
       a1 = meet(a1, this.prim(n, po, lx + vx, ly + vy, lz + vz, 0), k, po); b1 = meet(b1, this.prim(n, po, lx - vx, ly - vy, lz - vz, 0), k, po);

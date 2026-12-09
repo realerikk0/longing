@@ -225,7 +225,11 @@ export const TARGETS: Record<string, Target> = {
   legMinGirth: gT('踝上最细处围', 198),
   footLength: { label: '足长', value: 0.245 * FOOT, tol: 0.02, unit: 'm' },
   footBreadth: { label: '足宽', value: 0.095 * FOOT, tol: TOL_B, unit: 'm' },
-  ballGirth: { label: '跖围', value: 0.238 * FOOT, tol: TOL_G, unit: 'm' },
+  // The girth is taken the way a scanner takes it: the hull of a plumb cut through both balls of
+  // the foot. Scanned feet measure 2.38 to 2.40 girths to the breadth (ZOZOMAT, 527 000 women in
+  // Japan: 226.5 to 95; European size 38: 230.5 to 96.2). A tape reads more, about 2.5 (AIST:
+  // 232 to 93), and a foot shaped to reach that on a cut is some 5 mm too thick through the ball.
+  ballGirth: { label: '跖围', value: 0.227 * FOOT, tol: TOL_G, unit: 'm' },
   heelBreadth: { label: '足跟宽', value: 0.062 * FOOT, tol: TOL_B, unit: 'm' },
 
   kneeRatio: { label: '（裆→髌骨）÷ 髌骨高', value: (H.crotch - H.patella) / H.patella, tol: 0.03, unit: 'ratio' },

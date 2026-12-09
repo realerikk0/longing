@@ -1,15 +1,18 @@
 import * as THREE from 'three';
-import { DIM, TOES } from '../body/sdf';
+import { DIM, TOES, toeAt } from '../body/sdf';
 import { H } from '../body/figure';
 import { DETAIL_TILE } from './skinDetail';
 import { GLSL_NOISE, KNIT_PARS, SHARED, SURROUND_FRAG_PARS, SURROUND_VERT, SURROUND_VERT_PARS, TILT_PARS, lightsBegin, swap } from './shade';
 
 const f = (v: number) => v.toFixed(4);
+// A toenail is a small plate, wider than long and squarer than an ellipse. It ends a little short
+// of the tip of the toe and reaches back about half way to the toe's last joint.
 const NAILS = TOES.map((t) => {
-  const a = 0.66 * t.rt, b = 0.8 * t.rt;
+  const a = 0.62 * t.rt, b = 0.52 * t.rt;
   return `  {
-    vec2 dn = vec2((rp.x - sx * ${f(t.tx)}) / ${f(a)}, (rp.z - ${f(t.tz + 0.14 * t.rt)}) / ${f(b)});
-    float m = (1.0 - smoothstep(0.82, 1.0, length(dn))) * smoothstep(${f(t.ty + 0.3 * t.rt)}, ${f(t.ty + 0.5 * t.rt)}, rp.y);
+    vec2 dn = vec2((rp.x - sx * ${f(t.tx)}) / ${f(a)}, (rp.z - ${f(t.tz + 0.22 * t.rt)}) / ${f(b)});
+    vec2 d3 = dn * dn * abs(dn);
+    float m = (1.0 - smoothstep(0.82, 1.0, pow(d3.x + d3.y, 0.3333))) * smoothstep(${f(t.ty + 0.3 * t.rt)}, ${f(t.ty + 0.5 * t.rt)}, rp.y);
     nail = max(nail, m);
     nailEdge = max(nailEdge, m * smoothstep(0.5, 0.9, dn.y));
   }`;
@@ -17,13 +20,9 @@ const NAILS = TOES.map((t) => {
 // the creases between neighbouring toes, as lines in the rest pose: light does not reach into them
 const CREASES = [0, 1, 2, 3].map((k) => {
   const a = TOES[k], b = TOES[k + 1];
-  const at = (t: typeof a, z: number) => {
-    const u = Math.min(1, Math.max(0, (z - t.bz) / (t.tz - t.bz)));
-    return [t.bx + u * (t.tx - t.bx), t.rb + u * (t.rt - t.rb)];
-  };
   const line = (z: number) => {
-    const [xa, ra] = at(a, z), [xb, rb] = at(b, z);
-    return xa + ((xb - xa) * ra) / (ra + rb);
+    const pa = toeAt(k, Math.min(z, a.tz)), pb = toeAt(k + 1, Math.min(z, b.tz));
+    return pa.x + ((pb.x - pa.x) * pa.r) / (pa.r + pb.r);
   };
   const z0 = Math.max(a.zs, b.zs) + 0.008, z1 = Math.min(a.tz + a.rt, b.tz + b.rt);
   return `  {
