@@ -1,0 +1,220 @@
+import * as THREE from 'three';
+import type { Skeleton } from '../body/skeleton';
+import { DIM } from '../body/sdf';
+import type { Stage } from './renderer';
+
+// The light of a photo studio: softboxes in a dark room, baked into the environment the
+// materials reflect, plus the fit of the key light's shadow to the figure.
+//
+// Seen from the camera's home position the key softbox stands high at the front left, where
+// the key light of the stage shines from. Two strips behind the figure draw the long
+// highlights down the outlines of the legs, a panel overhead lights whatever faces up, and a
+// large dim card at the front right keeps the shadow side from going black.
+
+/** middle of the figure: the environment is what a point here sees around it */
+const CENTRE = new THREE.Vector3(0, 0.6, 0);
+
+interface Panel {
+  /** from the middle of the figure toward the panel */
+  dir: [number, number, number];
+  dist: number;
+  w: number;
+  h: number;
+  /** radiance, in the units of a light's intensity */
+  power: number;
+  tint: [number, number, number];
+}
+
+export const PANELS: Record<string, Panel> = {
+  key: { dir: [-1.5, 2.3, 3.0], dist: 3.2, w: 1.5, h: 2.1, power: 3.0, tint: [1, 0.985, 0.965] },
+  rim: { dir: [2.2, 1.0, -2.6], dist: 3.0, w: 0.6, h: 2.4, power: 7, tint: [0.92, 0.96, 1] },
+  rimLeft: { dir: [-2.6, 0.6, -2.0], dist: 3.0, w: 0.5, h: 2.2, power: 3.5, tint: [1, 0.96, 0.92] },
+  top: { dir: [0, 1, 0.08], dist: 2.8, w: 2.0, h: 2.0, power: 1.4, tint: [1, 1, 1] },
+  fill: { dir: [2.6, 0.4, 2.0], dist: 3.5, w: 2.4, h: 2.4, power: 0.55, tint: [0.94, 0.97, 1] },
+};
+/** what the walls and the floor of the room give back */
+export const ROOM = { walls: 0.06, floor: 0.03 };
+
+function studioScene(): THREE.Scene {
+  const scene = new THREE.Scene();
+  const glow = (r: number, g: number, b: number, power: number, side: THREE.Side = THREE.DoubleSide) =>
+    new THREE.MeshLambertMaterial({ color: 0x000000, emissive: new THREE.Color(r, g, b), emissiveIntensity: power, side });
+
+  // the room: dark walls, a darker floor
+  const room = new THREE.Mesh(new THREE.BoxGeometry(12, 7, 12), glow(0.5, 0.56, 0.62, ROOM.walls, THREE.BackSide));
+  room.position.set(0, 3.5, 0);
+  scene.add(room);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(12, 12), glow(0.55, 0.57, 0.6, ROOM.floor));
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.y = 0.001;
+  scene.add(floor);
+
+  for (const p of Object.values(PANELS)) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(p.w, p.h), glow(p.tint[0], p.tint[1], p.tint[2], p.power));
+    m.position.copy(CENTRE).addScaledVector(new THREE.Vector3(...p.dir).normalize(), p.dist);
+    m.lookAt(CENTRE);
+    scene.add(m);
+  }
+  return scene;
+}
+
+/** metres of depth between the near and far planes of the key light's shadow */
+const SHADOW_DEPTH = 7;
+/** how fast a shadow softens with the distance to what casts it: the angular size of the key softbox */
+const SHADOW_SOFT = 0.17;
+
+/**
+ * Shadows that are crisp where a thing touches what it shades and soft far from it, the way a
+ * softbox draws them. three.js keeps the shadow map behind a comparison sampler, so the
+ * distance to the caster cannot be read; it is bracketed by asking the map whether anything
+ * lies more than 0, 1.2, 4, 12 and 35 cm in front of the surface. The depth compared against
+ * follows the plane of the surface, so a wide filter does not shade the surface with itself.
+ *
+ * The radius of the light's shadow carries the width of the map in metres.
+ */
+function patchShadowFilter() {
+  const src = THREE.ShaderChunk.shadowmap_pars_fragment;
+  const a = src.indexOf('float getShadow( sampler2DShadow shadowMap');
+  const b = src.indexOf('#elif defined( SHADOWMAP_TYPE_VSM )');
+  if (a < 0 || b < a || !src.includes('vogelDiskSample( int sampleIndex')) throw new Error('studio: the shadow filter of three.js changed');
+  const f = (v: number) => v.toFixed(5);
+  THREE.ShaderChunk.shadowmap_pars_fragment = src.slice(0, a) + `float getShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord ) {
+
+			shadowCoord.xyz /= shadowCoord.w;
+			#ifdef USE_REVERSED_DEPTH_BUFFER
+				shadowCoord.z -= shadowBias;
+				const float toward = 1.0;
+			#else
+				shadowCoord.z += shadowBias;
+				const float toward = - 1.0;
+			#endif
+
+			// how the depth of this surface changes across the map
+			vec3 cx = dFdx( shadowCoord.xyz ), cy = dFdy( shadowCoord.xyz );
+			float det = cx.x * cy.y - cy.x * cx.y;
+			vec2 slope = abs( det ) > 1e-12 ? vec2( cx.z * cy.y - cy.z * cx.y, cy.z * cx.x - cx.z * cy.x ) / det : vec2( 0.0 );
+			float perMetre = 1.0 / shadowRadius;
+			float steep = length( slope ) * ${f(SHADOW_DEPTH)} * perMetre;
+			slope *= min( 1.0, 3.0 / max( steep, 1e-6 ) );
+
+			bool inFrustum = shadowCoord.x >= 0.0 && shadowCoord.x <= 1.0 && shadowCoord.y >= 0.0 && shadowCoord.y <= 1.0;
+			if ( ! ( inFrustum && shadowCoord.z <= 1.0 && shadowCoord.z >= 0.0 ) ) return 1.0;
+
+			float phi = interleavedGradientNoise( gl_FragCoord.xy ) * PI2;
+			const float dz = toward / ${f(SHADOW_DEPTH)};
+			float search = 0.045 * perMetre;
+			vec4 hit = vec4( 0.0 );
+			float hit4 = 0.0;
+			// (the last of them is the place itself: a shadow narrower than the gaps of the
+			// search is still found from inside it, where missing it would leave lit specks)
+			for ( int i = 0; i < 9; i ++ ) {
+				vec2 o = i < 8 ? vogelDiskSample( i, 8, phi ) * search : vec2( 0.0 );
+				vec2 uv = shadowCoord.xy + o;
+				float z = shadowCoord.z + dot( slope, o );
+				hit += 1.0 - vec4(
+					texture( shadowMap, vec3( uv, z ) ),
+					texture( shadowMap, vec3( uv, z + 0.012 * dz ) ),
+					texture( shadowMap, vec3( uv, z + 0.04 * dz ) ),
+					texture( shadowMap, vec3( uv, z + 0.12 * dz ) ) );
+				hit4 += 1.0 - texture( shadowMap, vec3( uv, z + 0.35 * dz ) );
+			}
+			if ( hit.x == 0.0 ) return 1.0;
+			// mean distance to what stands in the light, from the share of it beyond each depth
+			float far = ( 0.006 * ( hit.x + hit.y ) + 0.014 * ( hit.y + hit.z ) + 0.04 * ( hit.z + hit.w ) + 0.115 * ( hit.w + hit4 ) + 0.15 * hit4 ) / hit.x;
+			float radius = clamp( ${f(SHADOW_SOFT)} * far, 0.0012, 0.045 ) * perMetre;
+			float lit = 0.0;
+			for ( int i = 0; i < 20; i ++ ) {
+				vec2 o = vogelDiskSample( i, 20, phi ) * radius;
+				lit += texture( shadowMap, vec3( shadowCoord.xy + o, shadowCoord.z + dot( slope, o ) ) );
+			}
+			return mix( 1.0, lit * 0.05, shadowIntensity );
+
+		}
+
+	` + src.slice(b);
+}
+
+const _m = new THREE.Matrix4();
+const _v = new THREE.Vector3();
+
+export class Studio {
+  constructor(private stage: Stage) {
+    patchShadowFilter();
+    const { renderer, scene } = stage;
+    this.light();
+    // Exposed for skin of its measured tone, which is darker than a painted mannequin's.
+    renderer.toneMappingExposure = 1.5;
+    const white = new THREE.Color(1, 1, 1);
+    scene.traverse((o) => {
+      const l = o as THREE.DirectionalLight;
+      if (!l.isDirectionalLight) return;
+      // The camera is balanced for the key light: the lights keep only a hint of their tint,
+      // or the tint of the key ends up as the tone of the skin.
+      l.color.lerp(white, 0.75);
+      // The softboxes now do part of what the plain lights did alone.
+      if (l !== stage.key) l.intensity *= 0.6;
+    });
+    stage.key.shadow.mapSize.set(2048, 2048);
+    stage.key.shadow.bias = -0.00012;
+    stage.key.shadow.normalBias = 0.0015;
+    const sc = stage.key.shadow.camera;
+    if (Math.abs(sc.far - sc.near - SHADOW_DEPTH) > 1e-6) throw new Error('studio: the depth of the key light\'s shadow changed');
+  }
+
+  /** bake the softboxes and the room, as PANELS and ROOM describe them now, into what the materials reflect */
+  light() {
+    const { renderer, scene } = this.stage;
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const env = studioScene();
+    scene.environment?.dispose();
+    scene.environment = pmrem.fromScene(env, 0.015, 0.1, 30, { position: CENTRE }).texture;
+    scene.environmentIntensity = 1;
+    pmrem.dispose();
+    env.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); }
+    });
+  }
+
+  /**
+   * Fit the key light's shadow to the figure as it stands now: the tighter the frame, the
+   * finer the shadow. The frame moves in whole texels, so the shadow does not crawl.
+   */
+  fitShadow(skel: Skeleton) {
+    const key = this.stage.key, cam = key.shadow.camera;
+    key.updateMatrixWorld();
+    key.target.updateMatrixWorld();
+    cam.position.setFromMatrixPosition(key.matrixWorld);
+    _v.setFromMatrixPosition(key.target.matrixWorld);
+    cam.lookAt(_v);
+    cam.updateMatrixWorld();
+    _m.copy(cam.matrixWorld).invert();
+    let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    const add = (x: number, y: number, z: number, r: number) => {
+      _v.set(x, y, z).applyMatrix4(_m);
+      x0 = Math.min(x0, _v.x - r); x1 = Math.max(x1, _v.x + r);
+      y0 = Math.min(y0, _v.y - r); y1 = Math.max(y1, _v.y + r);
+    };
+    // trunk and skirt, then the joints of both legs and the toes
+    add(0, DIM.Y_TOP - 0.1, 0, 0.3);
+    add(0, DIM.HIP[1] - 0.05, 0, 0.36);
+    const o = skel.o, R = skel.R;
+    for (let s = 0; s < 2; s++) {
+      const k = (2 + s * 3) * 3, a = (3 + s * 3) * 3, f = (3 + s * 3) * 9;
+      add(o[k], o[k + 1], o[k + 2], 0.13);
+      add(o[a], o[a + 1], o[a + 2], 0.11);
+      add(o[a] + R[f + 2] * 0.16, o[a + 1] + R[f + 5] * 0.16, o[a + 2] + R[f + 8] * 0.16, 0.07);
+      add((o[k] + o[a]) / 2, (o[k + 1] + o[a + 1]) / 2, (o[k + 2] + o[a + 2]) / 2, 0.12);
+    }
+    // a square frame around all of it, on the grid of its own texels
+    const half = Math.max(x1 - x0, y1 - y0) / 2 + 0.06;
+    const size = key.shadow.mapSize.x;
+    const step = Math.ceil(half / 0.05) * 0.05, texel = (2 * step) / size;
+    const cx = Math.round((x0 + x1) / 2 / texel) * texel, cy = Math.round((y0 + y1) / 2 / texel) * texel;
+    if (cam.left !== cx - step || cam.right !== cx + step || cam.bottom !== cy - step) {
+      cam.left = cx - step; cam.right = cx + step; cam.bottom = cy - step; cam.top = cy + step;
+      cam.updateProjectionMatrix();
+      key.shadow.radius = 2 * step;
+    }
+  }
+}

@@ -1,0 +1,238 @@
+// The figure, as a set of anthropometric landmarks.
+//
+// Everything the body is built from hangs off this file: the joint positions, the heights the
+// shape tables in sdf.ts are keyed to, and the numbers the regression tests hold the finished
+// shape to (tests/figure.test.ts).
+//
+// Baseline: young adult East Asian women. Heights, breadths, depths and girths start from the
+// means of the AIST/HQL body dimension database 2003 (women 18-29, N = 48, stature 1578 mm);
+// the navel height uses the ratio from Size Korea (0.587 of stature) and the mid-thigh and
+// below-knee girths are Size Korea's too. Sources and reasoning: docs/optimization-plan.md, 2.2-2.3.
+//
+// Units: metres. Y up, floor at y = 0, the model faces +Z, the +X leg is side 0.
+
+export interface Knobs {
+  /** stature the proportions above the crotch belong to, before the legs are lengthened */
+  stature: number;
+  /** extra length of everything between the ankle and the crotch */
+  leg: number;
+  /** girths, breadths and depths relative to the default figure */
+  slim: number;
+  /** waist girth over hip girth */
+  whr: number;
+}
+
+export const PRESETS: Record<string, Knobs> = {
+  /** tall-ish and slender, legs a little longer than the mean: the default */
+  default: { stature: 1.66, leg: 1.025, slim: 1, whr: 0.707 },
+  /** the plain mean of the database */
+  mean: { stature: 1.578, leg: 1, slim: 1.01, whr: 0.737 },
+  /** taller, legs at about the 95th percentile, a narrower waist */
+  ideal: { stature: 1.634, leg: 1.091, slim: 0.985, whr: 0.68 },
+};
+
+function pickKnobs(): Knobs {
+  const g = globalThis as { __LONGING_FIGURE__?: string | Partial<Knobs>; location?: { search?: string } };
+  let k: Knobs = { ...PRESETS.default };
+  const apply = (v: string | Partial<Knobs> | undefined | null) => {
+    if (!v) return;
+    if (typeof v === 'string') { if (PRESETS[v]) k = { ...PRESETS[v] }; } else k = { ...k, ...v };
+  };
+  apply(g.__LONGING_FIGURE__);
+  const q = g.location?.search;
+  if (q) {
+    const p = new URLSearchParams(q);
+    apply(p.get('figure'));
+    for (const key of ['stature', 'leg', 'slim', 'whr'] as const) {
+      const v = Number(p.get(key));
+      if (p.has(key) && Number.isFinite(v) && v > 0) k[key] = v;
+    }
+  }
+  return k;
+}
+
+export const KNOBS: Knobs = pickKnobs();
+const D = PRESETS.default;
+
+// ---- heights ----------------------------------------------------------------
+/** AIST 2003 means, millimetres */
+const AIST = {
+  stature: 1578,
+  waist: 987.3,
+  abdomen: 877.9,
+  buttock: 775.4,
+  trochanter: 770.8,
+  crotch: 701.2,
+  furrow: 681.1,
+  thighGirth: 673.5,
+  patella: 412.7,
+  calf: 280.3,
+  malleolusIn: 75.6,
+  malleolusOut: 62.8,
+};
+/** Size Korea, women in their twenties: navel height over stature */
+const NAVEL_RATIO = 0.5866;
+
+function heights(k: Knobs) {
+  const S = k.stature / (AIST.stature / 1000);
+  /** a height that belongs to the foot: it follows stature only */
+  const foot = (mm: number) => (mm / 1000) * S;
+  /** a height on the leg, up to the crotch: stretched by the leg factor as well */
+  const below = (mm: number) => (mm / 1000) * S * k.leg;
+  const crotch = below(AIST.crotch);
+  /** a height above the crotch: carried up by the legs, scaled with stature */
+  const above = (mm: number) => crotch + ((mm - AIST.crotch) / 1000) * S;
+  const patella = below(AIST.patella);
+  const waist = above(AIST.waist);
+  return {
+    /** equivalent stature of the whole figure */
+    stature: k.stature + crotch - foot(AIST.crotch),
+    top: waist + 0.055,
+    waist,
+    navel: above(NAVEL_RATIO * AIST.stature),
+    abdomen: above(AIST.abdomen),
+    buttock: above(AIST.buttock),
+    hipJoint: above(AIST.trochanter),
+    /** widest point of the hips: a little below the trochanter, where the thighs are fullest outward */
+    hipWidest: above(AIST.trochanter - 18),
+    crotch,
+    furrow: below(AIST.furrow),
+    thighGirth: below(AIST.thighGirth),
+    midThigh: (crotch + patella) / 2,
+    patella,
+    kneeJoint: patella - 0.006 * S,
+    belowKnee: patella - 0.05 * S * k.leg,
+    calf: below(AIST.calf),
+    legMin: below(106.7),
+    malleolusIn: foot(AIST.malleolusIn),
+    malleolusOut: foot(AIST.malleolusOut),
+    ankleJoint: foot(68.5),
+    floor: 0,
+  };
+}
+
+/** landmark heights of this figure */
+export const H = heights(KNOBS);
+/** the same landmarks on the default figure: the shape tables are written in these */
+export const H0 = heights(D);
+
+const ANCHORS: (keyof typeof H)[] = ['floor', 'ankleJoint', 'legMin', 'calf', 'belowKnee', 'patella', 'midThigh', 'thighGirth', 'crotch', 'hipWidest', 'buttock', 'abdomen', 'navel', 'waist', 'top'];
+/**
+ * Height on this figure of a height written for the default figure. Between two landmarks it
+ * is linear; the shape tables are splined afterwards, so the outlines stay smooth.
+ */
+export function ry(y0: number): number {
+  const a = ANCHORS;
+  if (y0 <= H0[a[0]]) return y0;
+  for (let i = 1; i < a.length; i++) {
+    const p = H0[a[i - 1]], q = H0[a[i]];
+    if (y0 <= q) return H[a[i - 1]] + ((y0 - p) / (q - p)) * (H[a[i]] - H[a[i - 1]]);
+  }
+  return H.top + (y0 - H0.top);
+}
+
+// ---- widths ------------------------------------------------------------------
+/** factor on girths, breadths and depths of the limbs and hips */
+export const SLIM = KNOBS.slim;
+/** factor on the waist, on top of SLIM */
+export const WAIST = KNOBS.whr / D.whr;
+/**
+ * The waist knob acts around the waist only. Its share at a height of the default figure:
+ * 1 at the waist, next to nothing at the fullest point of the belly.
+ */
+export const waistShare = (y0: number) => Math.exp(-(((y0 - H0.waist) / 0.075) ** 2));
+/** scale of the feet: they follow stature */
+export const FOOT = KNOBS.stature / D.stature;
+
+/** how far each joint sits from the mid-plane: the legs converge toward the feet */
+export const STANCE = { hip: 0.085, knee: 0.0625, ankle: 0.05 };
+/**
+ * Seen from the side a standing leg is not a plumb line. The pelvis rides over the middle of
+ * the foot, so the knee stands behind the hip joint and the ankle further behind (about this
+ * far), and the knee is pressed back a little past the straight line between the two.
+ */
+export const LEAN = { knee: 0.024, ankle: 0.036 };
+const LEAN_Z = (() => {
+  const dy = 0.001, n = Math.ceil(H.hipJoint / dy);
+  const s1 = LEAN.knee / (H.hipJoint - H.kneeJoint), s2 = (LEAN.ankle - LEAN.knee) / (H.kneeJoint - H.ankleJoint);
+  const mix = (a: number, b: number, t: number) => a + (b - a) * Math.min(1, Math.max(0, t));
+  // how fast the leg falls back per unit of height: it eases in below the hip, changes over
+  // the length of the knee and runs out into the ankle, so the outlines keep no kink
+  const slope = (y: number) =>
+    y > H.kneeJoint + 0.06 ? mix(s1, 0, (y - (H.hipJoint - 0.08)) / 0.08)
+      : y > H.kneeJoint - 0.06 ? mix(s2, s1, (y - (H.kneeJoint - 0.06)) / 0.12)
+        : mix(0, s2, (y - (H.ankleJoint - 0.03)) / 0.06);
+  const z = new Float64Array(n + 1);
+  for (let i = n - 1; i >= 0; i--) z[i] = z[i + 1] - 0.5 * dy * (slope(H.hipJoint - (n - i) * dy) + slope(H.hipJoint - (n - i - 1) * dy));
+  return { z, dy, n };
+})();
+/** how far behind the hip joint the leg stands at height y: 0 at the hip, negative below */
+export function leanAt(y: number): number {
+  const u = LEAN_Z.n - (H.hipJoint - y) / LEAN_Z.dy;
+  if (u >= LEAN_Z.n) return 0;
+  if (u <= 0) return LEAN_Z.z[0];
+  const i = Math.floor(u);
+  return LEAN_Z.z[i] + (LEAN_Z.z[i + 1] - LEAN_Z.z[i]) * (u - i);
+}
+
+// ---- targets -----------------------------------------------------------------
+export interface Target {
+  /** what is measured, in the words of the plan */
+  label: string;
+  value: number;
+  /** allowed relative deviation */
+  tol: number;
+  unit: 'm' | 'ratio';
+}
+const TOL_H = 0.015, TOL_G = 0.03, TOL_B = 0.04;
+const hT = (label: string, value: number): Target => ({ label, value, tol: TOL_H, unit: 'm' });
+const gT = (label: string, mm: number, f = SLIM): Target => ({ label, value: (mm / 1000) * f, tol: TOL_G, unit: 'm' });
+const bT = (label: string, mm: number, f = SLIM): Target => ({ label, value: (mm / 1000) * f, tol: TOL_B, unit: 'm' });
+
+/** what the finished shape has to measure, keyed like the report of src/dev/measure.ts */
+export const TARGETS: Record<string, Target> = {
+  waistH: hT('最小腰围处高度', H.waist),
+  abdomenH: hT('腹部最突点高度', H.abdomen),
+  buttockH: hT('臀突点高度', H.buttock),
+  hipWidestH: { ...hT('臀部最宽处高度', H.hipWidest), tol: 0.03 },
+  crotchH: hT('裆高', H.crotch),
+  furrowH: { ...hT('臀沟高度', H.furrow), tol: 0.02 },
+  patellaH: hT('髌骨中点高度', H.patella),
+  calfH: { ...hT('腿肚最粗处高度', H.calf), tol: 0.03 },
+  malleolusInH: { ...hT('内踝高度', H.malleolusIn), tol: 0.04 },
+  malleolusOutH: { ...hT('外踝高度', H.malleolusOut), tol: 0.04 },
+
+  hipBreadth: bT('臀宽', 338),
+  hipDepth: bT('臀厚', 215),
+  hipGirth: gT('臀围', 905),
+  waistBreadth: bT('腰宽', 228, SLIM * WAIST),
+  waistDepth: bT('腰厚', 166, SLIM * WAIST),
+  waistGirth: gT('腰围', 640, SLIM * WAIST),
+  abdomenGirth: gT('腹围', 780, SLIM * (1 + (WAIST - 1) * waistShare(H0.abdomen))),
+  thighBreadth: bT('大腿宽', 164),
+  thighDepth: bT('大腿厚', 172),
+  thighGirth: gT('大腿围', 530),
+  midThighGirth: { ...gT('大腿中部围', 467), tol: 0.05 },
+  kneeBreadth: bT('膝宽', 108),
+  kneeDepth: bT('膝厚', 114),
+  kneeGirth: gT('膝围', 350),
+  belowKneeGirth: { ...gT('膝下围', 318), tol: 0.05 },
+  calfBreadth: bT('腿肚宽', 106),
+  calfDepth: bT('腿肚厚', 110),
+  calfGirth: gT('腿肚围', 342),
+  legMinBreadth: bT('踝上最细处宽', 53),
+  legMinDepth: bT('踝上最细处厚', 70),
+  legMinGirth: gT('踝上最细处围', 198),
+  footLength: { label: '足长', value: 0.245 * FOOT, tol: 0.02, unit: 'm' },
+  footBreadth: { label: '足宽', value: 0.095 * FOOT, tol: TOL_B, unit: 'm' },
+  // The girth is taken the way a scanner takes it: the hull of a plumb cut through both balls of
+  // the foot. Scanned feet measure 2.38 to 2.40 girths to the breadth (ZOZOMAT, 527 000 women in
+  // Japan: 226.5 to 95; European size 38: 230.5 to 96.2). A tape reads more, about 2.5 (AIST:
+  // 232 to 93), and a foot shaped to reach that on a cut is some 5 mm too thick through the ball.
+  ballGirth: { label: '跖围', value: 0.227 * FOOT, tol: TOL_G, unit: 'm' },
+  heelBreadth: { label: '足跟宽', value: 0.062 * FOOT, tol: TOL_B, unit: 'm' },
+
+  kneeRatio: { label: '（裆→髌骨）÷ 髌骨高', value: (H.crotch - H.patella) / H.patella, tol: 0.03, unit: 'ratio' },
+  whr: { label: '腰臀比', value: KNOBS.whr, tol: 0.03, unit: 'ratio' },
+  calfBehindKnee: { label: '腿肚后缘超出膝后缘', value: 0.018, tol: 0.3, unit: 'm' },
+};

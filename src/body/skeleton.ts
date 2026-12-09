@@ -1,4 +1,5 @@
 import { B, DIM, NBONES } from './sdf';
+import { FOOT } from './figure';
 
 export interface LegPose {
   /** hip flexion, + lifts the thigh forward */
@@ -25,18 +26,33 @@ export function zeroPose(): LegPose {
   return { flex: 0, abd: 0, twist: 0, knee: 0, ankle: 0 };
 }
 
+/**
+ * A pose held to what a leg can do. The joints do not have their ranges each to itself:
+ *
+ * - The hamstrings run from the pelvis to the shin. A straight leg comes up to a little short
+ *   of level; only as the knee bends does the thigh come further.
+ * - A leg behind the body goes out to the side less far than one in front of it.
+ * - Far out to the side the thigh has to turn outward for the hip to let it by.
+ */
 export function clampPose(p: LegPose) {
-  p.flex = Math.min(LIMITS.flex[1], Math.max(LIMITS.flex[0], p.flex));
-  p.abd = Math.min(LIMITS.abd[1], Math.max(LIMITS.abd[0], p.abd));
-  p.twist = Math.min(LIMITS.twist[1], Math.max(LIMITS.twist[0], p.twist));
-  p.knee = Math.min(LIMITS.knee[1], Math.max(LIMITS.knee[0], p.knee));
-  p.ankle = Math.min(LIMITS.ankle[1], Math.max(LIMITS.ankle[0], p.ankle));
+  const hold = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+  const ease = (a: number, b: number, x: number) => {
+    const t = hold((x - a) / (b - a), 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+  p.knee = hold(p.knee, LIMITS.knee[0], LIMITS.knee[1]);
+  p.flex = hold(p.flex, LIMITS.flex[0], Math.min(LIMITS.flex[1], STRAIGHT_RAISE + (LIMITS.flex[1] - STRAIGHT_RAISE) * ease(0, 1.1, p.knee)));
+  p.abd = hold(p.abd, LIMITS.abd[0], LIMITS.abd[1] - 0.35 * ease(0, 0.5, -p.flex));
+  p.twist = hold(p.twist, LIMITS.twist[0] + 0.6 * ease(0.45, 0.95, p.abd), LIMITS.twist[1]);
+  p.ankle = hold(p.ankle, LIMITS.ankle[0], LIMITS.ankle[1]);
 }
+/** how far a straight leg comes up */
+export const STRAIGHT_RAISE = 1.5;
 
 // quaternions are [x, y, z, w]
-type Q = [number, number, number, number];
+export type Q = [number, number, number, number];
 
-function qmul(a: Q, b: Q): Q {
+export function qmul(a: Q, b: Q): Q {
   return [
     a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
     a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
@@ -44,11 +60,28 @@ function qmul(a: Q, b: Q): Q {
     a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
   ];
 }
-const qx = (a: number): Q => [Math.sin(a / 2), 0, 0, Math.cos(a / 2)];
-const qy = (a: number): Q => [0, Math.sin(a / 2), 0, Math.cos(a / 2)];
-const qz = (a: number): Q => [0, 0, Math.sin(a / 2), Math.cos(a / 2)];
+export const qx = (a: number): Q => [Math.sin(a / 2), 0, 0, Math.cos(a / 2)];
+export const qy = (a: number): Q => [0, Math.sin(a / 2), 0, Math.cos(a / 2)];
+export const qz = (a: number): Q => [0, 0, Math.sin(a / 2), Math.cos(a / 2)];
+export const qconj = (q: Q): Q => [-q[0], -q[1], -q[2], q[3]];
 
-function qrot(q: Q, v: number[]): [number, number, number] {
+/** from a to b by the short way, t of the way */
+export function qslerp(a: Q, b: Q, t: number): Q {
+  let d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+  const s = d < 0 ? -1 : 1;
+  d = Math.min(1, Math.abs(d));
+  let ka = 1 - t, kb = t;
+  if (d < 0.9995) {
+    const th = Math.acos(d), st = Math.sin(th);
+    ka = Math.sin((1 - t) * th) / st; kb = Math.sin(t * th) / st;
+  }
+  kb *= s;
+  const x = ka * a[0] + kb * b[0], y = ka * a[1] + kb * b[1], z = ka * a[2] + kb * b[2], w = ka * a[3] + kb * b[3];
+  const l = Math.hypot(x, y, z, w) || 1;
+  return [x / l, y / l, z / l, w / l];
+}
+
+export function qrot(q: Q, v: number[]): [number, number, number] {
   const [x, y, z, w] = q;
   const tx = y * v[2] - z * v[1] + w * v[0];
   const ty = z * v[0] - x * v[2] + w * v[1];
@@ -95,9 +128,32 @@ export function legFK(side: number, p: LegPose): LegJoints {
   const knee = [hipR[0] + k[0], hipR[1] + k[1], hipR[2] + k[2]];
   const a = qrot(qShin, [ankR[0] - kneeR[0], ankR[1] - kneeR[1], ankR[2] - kneeR[2]]);
   const ankle = [knee[0] + a[0], knee[1] + a[1], knee[2] + a[2]];
-  const t = qrot(qFoot, [0, -0.06, 0.16]);
+  const t = qrot(qFoot, [0, 0.012 - DIM.ANKLE[1], 0.165 * FOOT]);
   const toe = [ankle[0] + t[0], ankle[1] + t[1], ankle[2] + t[2]];
   return { hip: hipR, knee, ankle, toe, qThigh, qShin, qFoot };
+}
+
+/** where the pelvis stands, counted from where it stands at rest: metres and radians */
+export interface PelvisPose {
+  x: number;
+  y: number;
+  z: number;
+  /** about the way the figure faces: + lifts its left side */
+  roll: number;
+  /** about the upright: + turns the left side back */
+  yaw: number;
+  /** about the line through the hips: + tips the top forward */
+  pitch: number;
+}
+
+export function pelvisQuat(p: PelvisPose): Q {
+  return qmul(qmul(qy(p.yaw), qz(p.roll)), qx(p.pitch));
+}
+
+/** the vector from the hip to the knee and from the knee to the ankle of a leg at rest */
+export function legBones(side: number): [number[], number[]] {
+  const h = REST[1 + side * 3], k = REST[2 + side * 3], a = REST[3 + side * 3];
+  return [[k[0] - h[0], k[1] - h[1], k[2] - h[2]], [a[0] - k[0], a[1] - k[1], a[2] - k[2]]];
 }
 
 export class Skeleton {
@@ -107,7 +163,15 @@ export class Skeleton {
   R = new Float64Array(NBONES * 9);
   prevO = new Float64Array(NBONES * 3);
   prevR = new Float64Array(NBONES * 9);
+  /** the legs as they are posed: angles counted from the pelvis */
   pose: [LegPose, LegPose] = [zeroPose(), zeroPose()];
+  /** the legs as they stand: what balance and the floor make of the pose (see Balance) */
+  leg: [LegPose, LegPose] = [zeroPose(), zeroPose()];
+  pelvis: PelvisPose = { x: 0, y: 0, z: 0, roll: 0, yaw: 0, pitch: 0 };
+  /** which way a foot is turned in the world where the floor holds it; null: it hangs from the shin by its ankle */
+  footQ: [Q | null, Q | null] = [null, null];
+  /** how far the toes of each foot are bent up at their knuckles, radians */
+  toes = [0, 0];
 
   constructor() {
     for (let b = 0; b < NBONES; b++) this.restO.set(REST[b], b * 3);
@@ -126,15 +190,30 @@ export class Skeleton {
     R[o + 6] = 2 * (x * z - y * w); R[o + 7] = 2 * (y * z + x * w); R[o + 8] = 1 - 2 * (x * x + y * y);
   }
 
+  /** where a hip joint is, for a pelvis that stands as p */
+  hipAt(side: number, p: PelvisPose, qp: Q): number[] {
+    const r = REST[B.PELVIS], h = REST[1 + side * 3];
+    const d = qrot(qp, [h[0] - r[0], h[1] - r[1], h[2] - r[2]]);
+    return [r[0] + p.x + d[0], r[1] + p.y + d[1], r[2] + p.z + d[2]];
+  }
+
+  /** the bones, from the pelvis and the legs as they stand */
   update() {
     this.prevO.set(this.o);
     this.prevR.set(this.R);
-    this.setBone(B.PELVIS, REST[B.PELVIS], [0, 0, 0, 1]);
+    const p = this.pelvis, r = REST[B.PELVIS];
+    const qp = pelvisQuat(p);
+    this.setBone(B.PELVIS, [r[0] + p.x, r[1] + p.y, r[2] + p.z], qp);
     for (let s = 0; s < 2; s++) {
-      const j = legFK(s, this.pose[s]);
-      this.setBone(1 + s * 3, j.hip, j.qThigh);
-      this.setBone(2 + s * 3, j.knee, j.qShin);
-      this.setBone(3 + s * 3, j.ankle, j.qFoot);
+      const l = this.leg[s], [a, g] = legBones(s);
+      const hip = this.hipAt(s, p, qp);
+      const qThigh = qmul(qp, hipQuat(s, l));
+      const qShin = qmul(qThigh, qx(l.knee));
+      const k = qrot(qThigh, a), n = qrot(qShin, g);
+      const knee = [hip[0] + k[0], hip[1] + k[1], hip[2] + k[2]];
+      this.setBone(1 + s * 3, hip, qThigh);
+      this.setBone(2 + s * 3, knee, qShin);
+      this.setBone(3 + s * 3, [knee[0] + n[0], knee[1] + n[1], knee[2] + n[2]], this.footQ[s] ?? qmul(qShin, qx(l.ankle)));
     }
   }
 

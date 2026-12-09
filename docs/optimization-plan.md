@@ -89,7 +89,9 @@
 | 膝 宽 / 厚 / 围 | 108 / 116 / 351 | 110 / 114 / 354 | 108 / 114 / 350 |
 | 腿肚 宽 / 厚 / 围 | 102 / **123** / 356 | 107 / 108 / 347 | 106 / 110 / 342 |
 | 踝上最细处 宽 / 厚 / 围 | 56 / 68 / 189 | 54 / 72 / 206 | 53 / 70 / 198 |
-| 足长 / 足宽 / 跖围 / 足跟宽 | 231 / **79** / **201** / 56 | 234 / 93 / 232 / 60 | 245 / 95 / 238 / 62 |
+| 足长 / 足宽 / 跖围 / 足跟宽 | 231 / **79** / **201** / 56 | 234 / 93 / 232 / 60 | 245 / 95 / 227 / 62 |
+
+跖围目标在 2026-12-08 由 238 改为 227。238 是按 AIST 的皮尺读数（围 ÷ 宽 ≈ 2.49）放大来的，而模型量的是过两个跖趾点的竖直截面的凸包，和三维扫描同一口径。扫描数据的围 ÷ 宽是 2.38–2.40：ZOZOMAT 52.7 万名在日女性的均值为足宽 95、足围 226.5；欧码 38 的均值为足宽 96.2、跖围 230.5。按截面口径凑到 238，前掌要厚到约 43 mm（实测"跖围截面最高点"约 37–40 mm）。
 
 侧面轮廓另有两处：腿肚后缘比膝后缘突出 28.5 mm（按厚度数据应约 18 mm）；臀部到大腿后侧是一道平滑斜坡，没有折痕。
 
@@ -194,7 +196,7 @@ Apple M1 Max，每个 1/60 s 物理步：
 
 - `LEG` 表的高度键改成相对地标的写法（例如"髌骨 − 5 mm""腿肚最粗处"），以后改旋钮不用重雕。
 - 骨盆从七个椭球改成一条中央放样（逐高度给半宽、前、后、截面方度），再叠加臀大肌两瓣和裆部。这样腰宽、臀宽、臀厚、腹厚每一项都是直接可调的参数，能逐项对上数据。
-- 按 2.2 修正：膝下移 6 cm；骨盆段压缩约 8.5 cm；臀部最宽处降到裆上约 5 cm；补出臀沟（低于裆 2 cm）；腿肚后缘收 1 cm、左右加宽 4 mm；踝下移 1.3 cm；脚 231×79 → 245×95，跖围 238。
+- 按 2.2 修正：膝下移 6 cm；骨盆段压缩约 8.5 cm；臀部最宽处降到裆上约 5 cm；补出臀沟（低于裆 2 cm）；腿肚后缘收 1 cm、左右加宽 4 mm；踝下移 1.3 cm；脚 231×79 → 245×95，跖围 227（见 2.2 表下的说明）。
 - 精修"弧线"：外侧腰→臀的长 S 线；大腿内收肌群的弧；膝内侧脂肪垫与膝下凹；腓肠肌内侧头低而饱满、外侧头高；胫骨前缘的直线与高光；内踝高且靠前、外踝低且靠后；跟腱两侧的凹；足弓、跖骨头、脚趾的轻微下扣。侧面要有"大腿前凸、小腿后凸"的 S 形节奏。
 - 默认站姿：大腿根几乎相贴（间隙 ≤ 5 mm），膝间约 1.5 cm，踝间约 3 cm。
 
@@ -329,6 +331,7 @@ Apple M1 Max，每个 1/60 s 物理步：
 - GPU 耗时没量到；真实鼠标的手感、前台帧率、声音都没有在这一轮验证。
 - 肤色实测值来自面部和手臂，腿部没有直接的数字，是按"不见光部位"类推的。
 - 旦数与透感的描述来自检索摘要：Enechange 和 All About 两个页面在内置浏览器里打不开，没有看到原图。
+- 足部（2026-12-08）：ZOZOMAT 的均值读自 ZOZO 官方发布的图表；欧码 38 的足宽与跖围、"跖围截面最高点"约 39.9 mm（该研究的拇外翻组，足宽 103，按足宽折算到本模型约 37 mm）以及 AIST 的足部各项都来自检索摘要，没有核对原表。
 
 ## 七、需要你拍板的
 
@@ -350,5 +353,6 @@ Apple M1 Max，每个 1/60 s 物理步：
 - 肤色：[Spectrophotometric measurement of human skin colour（Color Research & Application）](https://eprints.whiterose.ac.uk/116965/3/CRA-WYZ-fullpaper-Luo.pdf)、[Yun 等 2010](https://pubmed.ncbi.nlm.nih.gov/20637000/)、[Wei 等 2007](https://pubmed.ncbi.nlm.nih.gov/17651167/)、[Lee 等 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11084701/)
 - [ANSUR II 数据浏览器](https://ergoassessment.cam/ansur-2-data-explorer/)（只用于早期对照）
 - 照片：[Miss Korea 2012 (361)](https://commons.wikimedia.org/wiki/File:Miss_Korea_2012_(361).jpg)、[黑色薄丝袜正面](https://commons.wikimedia.org/wiki/File:Sheer_Tights_or_Pantyhose_with_low_waist_top_in_the_colour_black_-_front_view.jpg)、[背面](https://commons.wikimedia.org/wiki/File:Sheer_Tights_or_Pantyhose_with_low_waist_top_in_the_colour_black_-_rear_view.jpg)（Wikimedia Commons）
+- 足部扫描数据：[ZOZOMAT 100 万人计测的平均足型（ZOZO，2020）](https://corp.zozo.com/news/20200611-10522/)、[Footwear（欧码 38 女性足部尺寸）](https://www.researchgate.net/publication/383010115_Footwear)、[Foot shape in women with and without hallux valgus（三维足部扫描）](https://pmc.ncbi.nlm.nih.gov/articles/PMC13687573)
 - 丝袜织造：[How pantyhose is made（MadeHow）](https://www.madehow.com/Volume-1/Pantyhose.html)、[二手袜机规格（Wotol）](https://www.wotol.com/cat/pantyhose-knitting-machines/knitting-machinery/textile-and-leather-machinery/297)、[Kitmondo](https://www.kitmondo.com/textile-knitting-machines-for-socks-tights/)
 - 旦数与透感：[Enechange](https://enechange.jp/articles/tights-deniru-comparison)、[All About](https://allabout.co.jp/gm/gc/472185/)、[Wakudoki](https://www.wakudoki.ne.jp/Page/Feature/FeaturePage081.aspx)、[Watts](https://watts-online.jp/blogs/column/difference-between-tights-and-stockings)

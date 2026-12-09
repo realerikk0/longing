@@ -7,7 +7,10 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "check": "tsc --noEmit"
+    "build:kernel": "node scripts/kernel.mjs",
+    "check": "tsc --noEmit",
+    "check:figure": "vitest run tests/figure.test.ts",
+    "test": "vitest run"
   },
   "dependencies": {
     "three": "^0.187.0"
@@ -15,6 +18,7 @@
   "devDependencies": {
     "@types/three": "^0.187.0",
     "typescript": "^7.0.2",
-    "vite": "^8.4.1"
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
   }
 }

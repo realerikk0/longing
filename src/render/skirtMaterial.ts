@@ -1,10 +1,110 @@
 import * as THREE from 'three';
-import { GLSL_NOISE } from './skinMaterial';
+import { GLSL_NOISE, swap } from './shade';
 import { bodyRing } from '../body/bodyMesh';
 import { Y_WAIST } from '../sim/skirt';
 
-/** brushed wool with hem stripes, frayed tear edges and a dithered fade for fallen pieces */
-export function makeSkirtMaterial(): THREE.MeshPhysicalMaterial {
+const PARS = /* glsl */ `
+varying vec2 vAng;
+varying float vTear;
+varying float vFade;
+varying vec2 vSuv;
+varying vec2 vCloth;
+varying vec4 vFold;
+`;
+
+const FRAG_PARS = /* glsl */ `
+${GLSL_NOISE}
+// the ribs of the twill: up to the right, steeper than the diagonal, 0.85 mm apart
+const vec2 RIB = vec2(0.891, 0.454) / 0.00085;
+// which side of the cloth is seen (1: the right side), and from where (1: from outside the skirt)
+float clothRight;
+float seenOut;
+// a normal tilted by the slope of a height (metres) that changes by dh from pixel to pixel
+vec3 tiltBy(vec3 n, vec2 dh) {
+  vec3 px = dFdx(-vViewPosition), py = dFdy(-vViewPosition);
+  vec3 r1 = cross(py, n), r2 = cross(n, px);
+  float det = dot(px, r1);
+  if (abs(det) < 1e-12) return n;
+  return normalize(n - (dh.x * r1 + dh.y * r2) / det);
+}
+`;
+
+const COLOR = /* glsl */ `
+{
+  clothRight = gl_FrontFacing ? 1.0 : 0.0;
+  seenOut = step(0.0, (gl_FrontFacing ? 1.0 : -1.0) * vFold.z);
+  // what lies folded under the pleat before it is not seen from outside while the pleats lie closed
+  // (the layers are a millimetre apart: not drawing it is surer than trusting them to stay in order)
+  if (seenOut > 0.5 && vFold.x < -0.0004 && vFold.w < 0.005) discard;
+  vec3 pc = vec3(vCloth, 0.0);
+  // screen-door fade for pieces that have fallen off
+  if (vFade < 0.999 && hash31(vec3(gl_FragCoord.xy, 1.0)) > vFade) discard;
+  // ragged edge along tears
+  float fr = vnoise(pc * 1000.0) * 0.6 + vnoise(pc * 2700.0) * 0.4;
+  if (vTear > 0.01 && fr < vTear * 0.42 - 0.1) discard;
+  float fray = smoothstep(0.25, 0.9, vTear);
+  // heathered wool, and the ribs of its twill where they are wide enough to see
+  float sp = vnoise(pc * 900.0);
+  float sp2 = vnoise(pc * 2400.0);
+  float ph = dot(vCloth, RIB);
+  float ribs = (1.0 - smoothstep(0.25, 0.7, fwidth(ph))) * seenOut;
+  vec3 c = diffuseColor.rgb * (0.82 + 0.3 * sp + 0.22 * sp2) * (1.0 + 0.1 * ribs * sin(6.2831853 * ph));
+  float v = vSuv.y;
+#ifdef BAND
+  // two rows of stitching
+  float row = min(abs(v - 0.09), abs(v - 0.91)) * 0.034;
+  float dash = step(0.3, fract(vCloth.x / 0.0032));
+  c *= 1.0 - 0.3 * dash * (1.0 - smoothstep(0.0002, 0.0005, row)) * (1.0 - smoothstep(0.0003, 0.0009, fwidth(vCloth.x)));
+#else
+  // hem trim
+  float aa = fwidth(v) * 1.2;
+  float s1 = smoothstep(0.878 - aa, 0.878 + aa, v) - smoothstep(0.894 - aa, 0.894 + aa, v);
+  float s2 = smoothstep(0.91 - aa, 0.91 + aa, v) - smoothstep(0.926 - aa, 0.926 + aa, v);
+  float s3 = smoothstep(0.942 - aa, 0.942 + aa, v) - smoothstep(0.958 - aa, 0.958 + aa, v);
+  float stripe = clamp(s1 + s2 + s3, 0.0, 1.0);
+  c = mix(c, vec3(0.86, 0.85, 0.82) * (0.9 + 0.15 * sp), stripe * clothRight * seenOut);
+  // inside the skirt: the lining, bluer and smoother
+  c = mix(vec3(0.026, 0.029, 0.043) * (0.92 + 0.16 * sp), c, seenOut);
+#endif
+  // loose threads at torn edges read lighter
+  c = mix(c, c * 1.6 + 0.03, fray * step(0.55, fr));
+  diffuseColor.rgb = c;
+}`;
+
+const NORMAL = /* glsl */ `
+{
+  float ph = dot(vCloth, RIB);
+  float ribs = (1.0 - smoothstep(0.25, 0.7, fwidth(ph))) * seenOut;
+  // ribs 0.04 mm high
+  vec2 dh = 0.00004 * ribs * 6.2831853 * cos(6.2831853 * ph) * vec2(dFdx(ph), dFdy(ph));
+#ifndef BAND
+  // the hem is turned up inside: the cloth stands half a millimetre proud of it
+  float up = 0.0005 * smoothstep(0.846, 0.856, vSuv.y);
+  dh += vec2(dFdx(up), dFdy(up));
+#endif
+  normal = tiltBy(normal, dh);
+}`;
+
+const ROUGH = /* glsl */ `
+#ifndef BAND
+roughnessFactor = mix(0.62, roughnessFactor, seenOut);
+#endif`;
+
+/** what the folds of the pleats keep the light from: the cloth just under a fold, and what lies deep between two */
+const SHADE = /* glsl */ `
+{
+  float deep = max(vFold.y, 0.0);
+  float edge = (1.0 - smoothstep(0.0, 0.003, vFold.x)) * smoothstep(0.0002, 0.0012, deep);
+  float lit = (1.0 - 0.5 * edge) * (1.0 - 0.4 * (1.0 - exp(-deep / 0.006)));
+  outgoingLight *= mix(1.0, lit, seenOut);
+}
+#include <opaque_fragment>`;
+
+/**
+ * Wool twill with hem stripes, a turned-up hem, a lining on the wrong side, frayed tear edges
+ * and a dithered fade for fallen pieces. The same cloth makes the waistband (band = true).
+ */
+export function makeSkirtMaterial(band = false): THREE.MeshPhysicalMaterial {
   const m = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color('#1d1f24'),
     roughness: 0.95,
@@ -16,98 +116,85 @@ export function makeSkirtMaterial(): THREE.MeshPhysicalMaterial {
     envMapIntensity: 0.6,
   });
   m.shadowSide = THREE.DoubleSide;
+  if (band) m.defines = { ...m.defines, BAND: '' };
   m.onBeforeCompile = (sh) => {
-    sh.vertexShader = sh.vertexShader
-      .replace(
-        '#include <common>',
-        `#include <common>
+    sh.vertexShader = swap(sh.vertexShader, '#include <common>', `#include <common>
 attribute vec2 aAng;
 attribute float aTear;
 attribute float aFade;
-varying vec2 vAng;
-varying float vTear;
-varying float vFade;
-varying vec2 vSuv;`,
-      )
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAng = aAng; vTear = aTear; vFade = aFade; vSuv = uv;');
-    sh.fragmentShader = sh.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-varying vec2 vAng;
-varying float vTear;
-varying float vFade;
-varying vec2 vSuv;
-${GLSL_NOISE}`,
-      )
-      .replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
-{
-  vec3 pc = vec3(vAng * 0.42, vSuv.y * 0.3);
-  // screen-door fade for pieces that have fallen off
-  if (vFade < 0.999 && hash31(vec3(gl_FragCoord.xy, 1.0)) > vFade) discard;
-  // ragged edge along tears
-  float fr = vnoise(pc * 420.0) * 0.6 + vnoise(pc * 1100.0) * 0.4;
-  if (vTear > 0.01 && fr < vTear * 0.42 - 0.1) discard;
-  float fray = smoothstep(0.25, 0.9, vTear);
-  // heathered wool
-  float sp = vnoise(pc * 900.0);
-  float sp2 = vnoise(pc * 2600.0);
-  vec3 c = diffuseColor.rgb * (0.82 + 0.3 * sp + 0.22 * sp2);
-  // hem trim
-  float v = vSuv.y;
-  float aa = fwidth(v) * 1.2;
-  float s1 = smoothstep(0.878 - aa, 0.878 + aa, v) - smoothstep(0.894 - aa, 0.894 + aa, v);
-  float s2 = smoothstep(0.91 - aa, 0.91 + aa, v) - smoothstep(0.926 - aa, 0.926 + aa, v);
-  float s3 = smoothstep(0.942 - aa, 0.942 + aa, v) - smoothstep(0.958 - aa, 0.958 + aa, v);
-  float stripe = clamp(s1 + s2 + s3, 0.0, 1.0);
-  c = mix(c, vec3(0.86, 0.85, 0.82) * (0.9 + 0.15 * sp), stripe);
-  // loose threads at torn edges read lighter
-  c = mix(c, c * 1.6 + 0.03, fray * step(0.55, fr));
-  if (!gl_FrontFacing) c *= 0.8;
-  diffuseColor.rgb = c;
-}`,
-      );
+attribute vec2 aCloth;
+attribute vec4 aFold;
+${PARS}`);
+    sh.vertexShader = swap(sh.vertexShader, '#include <begin_vertex>',
+      '#include <begin_vertex>\nvAng = aAng; vTear = aTear; vFade = aFade; vSuv = uv; vCloth = aCloth; vFold = aFold;');
+    const frag = (from: string, to: string) => { sh.fragmentShader = swap(sh.fragmentShader, from, to); };
+    frag('#include <common>', '#include <common>\n' + PARS + FRAG_PARS);
+    frag('#include <color_fragment>', '#include <color_fragment>\n' + COLOR);
+    frag('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + ROUGH);
+    frag('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + NORMAL);
+    frag('#include <opaque_fragment>', SHADE);
   };
-  m.customProgramCacheKey = () => 'skirt-v1';
+  m.customProgramCacheKey = () => (band ? 'skirt-band-v5' : 'skirt-v5');
   return m;
 }
 
-/** static elastic waistband hugging the hips */
+/**
+ * The waistband: a flat band of the skirt's cloth that the pleats are sewn into. It lies against
+ * the body at its upper edge and stands off it at the lower one by what the pleats under it take up.
+ */
 export function makeWaistband(): THREE.Mesh {
-  const N = 128, ROWS = 8;
-  const y0 = Y_WAIST - 0.006, y1 = Y_WAIST + 0.042;
-  const pos = new Float32Array(N * ROWS * 3);
-  const uv = new Float32Array(N * ROWS * 2);
+  const N = 168;
+  // up the band, from the lip under its lower edge to the roll of its upper one: height over the waist seam, off the body
+  const FACE = 6, y0 = -0.004, y1 = 0.03, o0 = 0.0098, o1 = 0.005;
+  const prof: number[][] = [[y0 + 0.0004, 0.0068, 0], [y0 - 0.0004, 0.0086, 0]];
+  for (let k = 0; k <= FACE; k++) {
+    const t = k / FACE;
+    prof.push([y0 + (y1 - y0) * t, o0 + (o1 - o0) * t + 0.0003 * Math.sin(Math.PI * t), t]);
+  }
+  prof.push([y1 + 0.0017, 0.0041, 1], [y1 + 0.0024, 0.0026, 1], [y1 + 0.002, 0.0012, 1]);
+  const ROWS = prof.length, W = N + 1;
+  const pos = new Float32Array(W * ROWS * 3);
+  const uv = new Float32Array(W * ROWS * 2);
+  const cloth = new Float32Array(W * ROWS * 2);
+  const ang = new Float32Array(W * ROWS * 2);
   for (let r = 0; r < ROWS; r++) {
-    const t = r / (ROWS - 1);
-    const y = y0 + (y1 - y0) * t;
-    const edge = Math.sin(t * Math.PI);
-    const ring = bodyRing(y, N, 0.0035 + 0.0065 * Math.pow(edge, 0.6));
-    pos.set(ring, r * N * 3);
-    for (let i = 0; i < N; i++) { uv[(r * N + i) * 2] = i / N; uv[(r * N + i) * 2 + 1] = t; }
+    const [dy, off, t] = prof[r];
+    const ring = bodyRing(Y_WAIST + dy, N, off);
+    let run = 0;
+    for (let i = 0; i <= N; i++) {
+      const v = r * W + i, s = (i % N) * 3;
+      if (i > 0) { const q = (i - 1) * 3; run += Math.hypot(ring[s] - ring[q], ring[s + 2] - ring[q + 2]); }
+      pos[v * 3] = ring[s]; pos[v * 3 + 1] = ring[s + 1]; pos[v * 3 + 2] = ring[s + 2];
+      uv[v * 2] = i / N; uv[v * 2 + 1] = t;
+      cloth[v * 2] = run; cloth[v * 2 + 1] = dy;
+      const a = (i / N) * Math.PI * 2;
+      ang[v * 2] = Math.cos(a); ang[v * 2 + 1] = Math.sin(a);
+    }
   }
   const idx: number[] = [];
   for (let r = 0; r < ROWS - 1; r++) for (let i = 0; i < N; i++) {
-    const a = r * N + i, b = r * N + ((i + 1) % N), c = a + N, d = b + N;
+    const a = r * W + i, b = a + 1, c = a + W, d = b + W;
     idx.push(a, b, c, b, d, c);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setAttribute('aCloth', new THREE.BufferAttribute(cloth, 2));
+  g.setAttribute('aAng', new THREE.BufferAttribute(ang, 2));
+  g.setAttribute('aTear', new THREE.BufferAttribute(new Float32Array(W * ROWS), 1));
+  g.setAttribute('aFade', new THREE.BufferAttribute(new Float32Array(W * ROWS).fill(1), 1));
+  // (nothing folded: all of it lies on top, right side out)
+  g.setAttribute('aFold', new THREE.BufferAttribute(new Float32Array(W * ROWS * 4).map((_, k) => [1, 0, 1, 0][k & 3]), 4));
   g.setIndex(idx);
   g.computeVertexNormals();
-  const mat = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color('#131417'),
-    roughness: 0.9,
-    sheen: 1,
-    sheenRoughness: 0.7,
-    sheenColor: new THREE.Color(0.16, 0.17, 0.19),
-    side: THREE.DoubleSide,
-    envMapIntensity: 0.5,
-  });
-  const mesh = new THREE.Mesh(g, mat);
+  // (the seam at the back: the first and the last column are the same place)
+  const nr = g.attributes.normal.array as Float32Array;
+  for (let r = 0; r < ROWS; r++) {
+    const a = r * W * 3, b = (r * W + N) * 3;
+    for (let k = 0; k < 3; k++) { const s = nr[a + k] + nr[b + k]; nr[a + k] = nr[b + k] = s; }
+    for (const o of [a, b]) { const l = Math.hypot(nr[o], nr[o + 1], nr[o + 2]) || 1; nr[o] /= l; nr[o + 1] /= l; nr[o + 2] /= l; }
+  }
+  const mesh = new THREE.Mesh(g, makeSkirtMaterial(true));
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   return mesh;

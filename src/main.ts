@@ -1,15 +1,23 @@
 import * as THREE from 'three';
 import { Stage } from './render/renderer';
-import { OrbitCam } from './interact/camera';
+import { HOME, OrbitCam } from './interact/camera';
 import { BodyMesh, NU } from './body/bodyMesh';
 import { Skeleton } from './body/skeleton';
-import { BodyCollider } from './body/sdf';
+import { Balance } from './body/balance';
+import { Flesh } from './body/flesh';
+import { BodyCollider, DIM } from './body/sdf';
 import { PoseController } from './body/ik';
-import { Skirt, type SkirtSnapshot } from './sim/skirt';
+import { SU, Skirt, type SkirtSnapshot } from './sim/skirt';
 import { Hosiery, type HosSnapshot } from './sim/hosiery';
+import { Studio } from './render/studio';
+import { SHARED, syncShared } from './render/shade';
+import { flatSkinDetail, makeSkinDetail } from './render/skinDetail';
+import { skinOpenness, skinRegions, toRender } from './render/skinRegions';
 import { makeSkinMaterial } from './render/skinMaterial';
 import { makeSkirtMaterial, makeWaistband } from './render/skirtMaterial';
 import { FABRIC_COLORS, makeHosieryMaterial, tauForDenier } from './render/hosieryMaterial';
+import { KnitBuffer } from './render/knitBuffer';
+import { KnitMesh } from './render/knitMesh';
 import { Pointer } from './interact/pointer';
 import { AudioEngine } from './audio/audio';
 import { UI } from './ui/ui';
@@ -17,6 +25,7 @@ import { UI } from './ui/ui';
 const STEP = 1 / 60;
 const canvas = document.getElementById('stage') as HTMLCanvasElement;
 const stage = new Stage(canvas);
+const studio = new Studio(stage);
 const cam = new OrbitCam(stage.camera);
 const audio = new AudioEngine();
 
@@ -26,6 +35,8 @@ const skel = new Skeleton();
 const collider = new BodyCollider();
 collider.bind(skel.o, skel.R, skel.restO);
 const pose = new PoseController(skel);
+const balance = new Balance(skel, body);
+body.flesh = new Flesh(body);
 
 const rPos = new Float32Array(body.nRender * 3);
 const rNrm = new Float32Array(body.nRender * 3);
@@ -34,13 +45,38 @@ for (let r = 0; r < body.nRender; r++) {
   const v = body.rMap[r] * 3;
   rRest[r * 3] = body.rest[v]; rRest[r * 3 + 1] = body.rest[v + 1]; rRest[r * 3 + 2] = body.rest[v + 2];
 }
+// where a vertex of the skin is in the grid, and where it lies at rest
+const aUV = new THREE.BufferAttribute(body.rUV, 2);
+const aRest = new THREE.BufferAttribute(rRest, 3);
+// the tone and polish of the skin from place to place
+const regions = skinRegions(body);
+const rRegion = toRender(body, regions, 4);
+const aRegion = new THREE.BufferAttribute(rRegion, 4);
 const skinGeo = new THREE.BufferGeometry();
 skinGeo.setAttribute('position', new THREE.BufferAttribute(rPos, 3).setUsage(THREE.DynamicDrawUsage));
 skinGeo.setAttribute('normal', new THREE.BufferAttribute(rNrm, 3).setUsage(THREE.DynamicDrawUsage));
-skinGeo.setAttribute('uv', new THREE.BufferAttribute(body.rUV, 2));
-skinGeo.setAttribute('aRest', new THREE.BufferAttribute(rRest, 3));
+skinGeo.setAttribute('uv', aUV);
+skinGeo.setAttribute('aRest', aRest);
+skinGeo.setAttribute('aRestN', new THREE.BufferAttribute(toRender(body, body.restN, 3), 3));
+skinGeo.setAttribute('aRegion', aRegion);
 skinGeo.setIndex(new THREE.BufferAttribute(body.indices, 1));
-const skin = new THREE.Mesh(skinGeo, makeSkinMaterial());
+const skinMat = makeSkinMaterial(flatSkinDetail());
+/**
+ * The parts of the skin's look that take a moment to work out: how open each fold of the body
+ * is to the sky, and the tile of its fine relief. The first frame goes out without them.
+ */
+let refined = false;
+function refineSkin() {
+  if (refined) return;
+  refined = true;
+  skinOpenness(body, regions);
+  toRender(body, regions, 4, rRegion);
+  aRegion.needsUpdate = true;
+  skinMat.uniforms.uDetail.value.dispose();
+  skinMat.uniforms.uDetail.value = makeSkinDetail(stage.renderer.capabilities.getMaxAnisotropy()).texture;
+  wake();
+}
+const skin = new THREE.Mesh(skinGeo, skinMat.material);
 skin.frustumCulled = false;
 skin.castShadow = true;
 skin.receiveShadow = true;
@@ -48,43 +84,49 @@ stage.scene.add(skin);
 
 // --------------------------------------------------------------- hosiery
 const hos = new Hosiery(body);
-const hPos = new Float32Array(body.nRender * 3);
-const hNrm = new Float32Array(body.nRender * 3);
-const hStretch = new Float32Array(body.nRender);
-const hosGeo = new THREE.BufferGeometry();
-hosGeo.setAttribute('position', new THREE.BufferAttribute(hPos, 3).setUsage(THREE.DynamicDrawUsage));
-hosGeo.setAttribute('normal', new THREE.BufferAttribute(hNrm, 3).setUsage(THREE.DynamicDrawUsage));
-hosGeo.setAttribute('uv', new THREE.BufferAttribute(body.rUV, 2));
-hosGeo.setAttribute('aSide', new THREE.BufferAttribute(body.rSide, 1));
-hosGeo.setAttribute('aStretch', new THREE.BufferAttribute(hStretch, 1).setUsage(THREE.DynamicDrawUsage));
-{
-  // only the cells below the waist line of the tights, plus the gusset
-  const src = body.gIndices;
-  const out: number[] = [];
-  for (let c = 0; c < body.nCells; c++) {
-    if (!hos.cellOK[c]) continue;
-    for (let k = 0; k < 6; k++) out.push(src[c * 6 + k]);
-  }
-  for (let k = body.nCells * 6; k < src.length; k++) out.push(src[k]);
-  hosGeo.setIndex(out);
-}
-const hosMat = makeHosieryMaterial(hos.tex[0], hos.tex[1]);
+const knit = new KnitMesh(body, hos, rRest);
+const hosGeo = knit.geometry;
+SHARED.uTex0.value = hos.tex[0];
+SHARED.uTex1.value = hos.tex[1];
+SHARED.uTrack.value = hos.ladderTex;
+SHARED.uTau.value = tauForDenier(hos.denier);
+const hosMat = makeHosieryMaterial();
+hosMat.uniforms.uPinch.value = hos.pinch.at;
+hosMat.uniforms.uPinchN.value = hos.pinch.n;
+hosMat.uniforms.uPinchU.value = hos.pinch.u;
+hosMat.uniforms.uPinchV.value = hos.pinch.v;
+hosMat.uniforms.uPinchDir.value = hos.pinch.dir;
 const hosMesh = new THREE.Mesh(hosGeo, hosMat.material);
 hosMesh.frustumCulled = false;
 hosMesh.receiveShadow = true;
 hosMesh.renderOrder = 2;
 stage.scene.add(hosMesh);
+const knitBuf = new KnitBuffer(hosGeo);
+/** the picture: first what the tights keep from the skin, then everything */
+function draw() {
+  knitBuf.render(stage.renderer, stage.camera);
+  stage.render();
+}
 
 // ----------------------------------------------------------------- skirt
 const skirt = new Skirt();
+skirt.skin = body;
 skirt.settle(collider, skel);
+// where the skirt hangs, for the shading of what is under it
+skirt.updateSpan();
+const hemTex = new THREE.DataTexture(skirt.span, SU, 2, THREE.RGBAFormat, THREE.FloatType);
+hemTex.needsUpdate = true;
+SHARED.uHem.value = hemTex;
 const skirtGeo = new THREE.BufferGeometry();
-skirtGeo.setAttribute('position', new THREE.BufferAttribute(skirt.pos, 3).setUsage(THREE.DynamicDrawUsage));
-skirtGeo.setAttribute('normal', new THREE.BufferAttribute(skirt.nrm, 3).setUsage(THREE.DynamicDrawUsage));
-skirtGeo.setAttribute('uv', new THREE.BufferAttribute(skirt.uv, 2).setUsage(THREE.DynamicDrawUsage));
-skirtGeo.setAttribute('aAng', new THREE.BufferAttribute(skirt.ang, 2).setUsage(THREE.DynamicDrawUsage));
-skirtGeo.setAttribute('aTear', new THREE.BufferAttribute(skirt.tear, 1).setUsage(THREE.DynamicDrawUsage));
-skirtGeo.setAttribute('aFade', new THREE.BufferAttribute(skirt.fade, 1).setUsage(THREE.DynamicDrawUsage));
+// (four corners to every cell of the cloth: the pleats are drawn into the simulated surface, see Skirt.updatePleats)
+skirtGeo.setAttribute('position', new THREE.BufferAttribute(skirt.rPos, 3).setUsage(THREE.DynamicDrawUsage));
+skirtGeo.setAttribute('normal', new THREE.BufferAttribute(skirt.rNrm, 3).setUsage(THREE.DynamicDrawUsage));
+skirtGeo.setAttribute('uv', new THREE.BufferAttribute(skirt.rUV, 2));
+skirtGeo.setAttribute('aCloth', new THREE.BufferAttribute(skirt.rCloth, 2));
+skirtGeo.setAttribute('aAng', new THREE.BufferAttribute(skirt.rAng, 2));
+skirtGeo.setAttribute('aTear', new THREE.BufferAttribute(skirt.rTear, 1).setUsage(THREE.DynamicDrawUsage));
+skirtGeo.setAttribute('aFade', new THREE.BufferAttribute(skirt.rFade, 1).setUsage(THREE.DynamicDrawUsage));
+skirtGeo.setAttribute('aFold', new THREE.BufferAttribute(skirt.rFold, 4).setUsage(THREE.DynamicDrawUsage));
 skirtGeo.setIndex(new THREE.BufferAttribute(skirt.index, 1).setUsage(THREE.DynamicDrawUsage));
 const skirtMesh = new THREE.Mesh(skirtGeo, makeSkirtMaterial());
 skirtMesh.frustumCulled = false;
@@ -93,23 +135,46 @@ skirtMesh.receiveShadow = true;
 stage.scene.add(skirtMesh);
 const waistband = makeWaistband();
 stage.scene.add(waistband);
+// The waistband is worn on the pelvis and goes where it goes. (Its vertices are moved, not the
+// mesh: the shaders take where a vertex is for where it is in the room.)
+const bandPos = waistband.geometry.attributes.position as THREE.BufferAttribute;
+const bandNrm = waistband.geometry.attributes.normal as THREE.BufferAttribute;
+const bandRest = { pos: (bandPos.array as Float32Array).slice(), nrm: (bandNrm.array as Float32Array).slice(), at: new Float64Array(12).fill(NaN) };
+function seatWaistband() {
+  const o = skel.o, R = skel.R, r = skel.restO, at = bandRest.at;
+  let same = true;
+  for (let k = 0; k < 3; k++) if (at[k] !== o[k]) same = false;
+  for (let k = 0; k < 9; k++) if (at[3 + k] !== R[k]) same = false;
+  if (same) return;
+  for (let k = 0; k < 3; k++) at[k] = o[k];
+  for (let k = 0; k < 9; k++) at[3 + k] = R[k];
+  const P = bandPos.array as Float32Array, N = bandNrm.array as Float32Array, P0 = bandRest.pos, N0 = bandRest.nrm;
+  for (let k = 0; k < P.length; k += 3) {
+    const x = P0[k] - r[0], y = P0[k + 1] - r[1], z = P0[k + 2] - r[2];
+    P[k] = o[0] + R[0] * x + R[1] * y + R[2] * z;
+    P[k + 1] = o[1] + R[3] * x + R[4] * y + R[5] * z;
+    P[k + 2] = o[2] + R[6] * x + R[7] * y + R[8] * z;
+    const nx = N0[k], ny = N0[k + 1], nz = N0[k + 2];
+    N[k] = R[0] * nx + R[1] * ny + R[2] * nz;
+    N[k + 1] = R[3] * nx + R[4] * ny + R[5] * nz;
+    N[k + 2] = R[6] * nx + R[7] * ny + R[8] * nz;
+  }
+  bandPos.needsUpdate = true;
+  bandNrm.needsUpdate = true;
+}
 
 function syncBuffers() {
   const map = body.rMap;
-  const bp = body.pos, bn = body.nrm, hp = hos.pos, hn = hos.nrm, hs = hos.stretch;
+  const bp = body.pos, bn = body.nrm;
   for (let r = 0; r < body.nRender; r++) {
-    const u = map[r], v = u * 3, o = r * 3;
+    const v = map[r] * 3, o = r * 3;
     rPos[o] = bp[v]; rPos[o + 1] = bp[v + 1]; rPos[o + 2] = bp[v + 2];
     rNrm[o] = bn[v]; rNrm[o + 1] = bn[v + 1]; rNrm[o + 2] = bn[v + 2];
-    hPos[o] = hp[v]; hPos[o + 1] = hp[v + 1]; hPos[o + 2] = hp[v + 2];
-    hNrm[o] = hn[v]; hNrm[o + 1] = hn[v + 1]; hNrm[o + 2] = hn[v + 2];
-    hStretch[r] = hs[u];
   }
   skinGeo.attributes.position.needsUpdate = true;
   skinGeo.attributes.normal.needsUpdate = true;
-  hosGeo.attributes.position.needsUpdate = true;
-  hosGeo.attributes.normal.needsUpdate = true;
-  hosGeo.attributes.aStretch.needsUpdate = true;
+  knit.sync(hos);
+  seatWaistband();
 
   if (skirt.indexDirty) {
     skirt.rebuildIndex();
@@ -119,7 +184,10 @@ function syncBuffers() {
   if (skirt.attrDirty) {
     skirt.attrDirty = false;
     skirt.updateNormals();
-    for (const k of ['position', 'normal', 'uv', 'aAng', 'aTear', 'aFade']) skirtGeo.attributes[k].needsUpdate = true;
+    skirt.updatePleats();
+    skirt.updateSpan();
+    hemTex.needsUpdate = true;
+    for (const k of ['position', 'normal', 'aTear', 'aFade', 'aFold']) skirtGeo.attributes[k].needsUpdate = true;
   }
 }
 
@@ -156,17 +224,16 @@ const ui = new UI({
   setColor: (id) => {
     const c = FABRIC_COLORS.find((x) => x.id === id)!;
     hosMat.uniforms.uFiber.value.set(c.fiber);
-    hosMat.material.sheenColor.setRGB(c.sheen[0], c.sheen[1], c.sheen[2]);
   },
   setDenier: (d) => {
     hos.denier = d;
-    hosMat.uniforms.uTau.value = tauForDenier(d);
+    SHARED.uTau.value = tauForDenier(d);
   },
   resetPose: () => pose.reset(),
   setMarch: (on) => { pose.marching = on; if (!on) pose.reset(); },
   resetView: () => cam.reset(),
   screenshot: () => {
-    stage.render();
+    draw();
     const a = document.createElement('a');
     a.download = `longing-${Date.now()}.png`;
     a.href = canvas.toDataURL('image/png');
@@ -207,8 +274,108 @@ let acc = 0;
 let last = performance.now();
 let frames = 0;
 
+/**
+ * Nothing is worked out and nothing drawn while nothing moves: the loop below runs only as long
+ * as there is something for it to do, and is set going again by whatever may change the figure
+ * or its picture (wake, stir).
+ *
+ * A figure that stands is never quite still (Balance.alive), which would keep it going for
+ * ever. So it stirs only while someone is at it, and for a while after: then it comes to rest.
+ */
+const life = {
+  /** off: how much the figure stirs is left as it is (for the checks, which set it themselves) */
+  on: true,
+  /** it goes on stirring until then (performance.now()) */
+  until: 0,
+  /** how long it goes on after a hand was at the page, and after the pointer went over it: seconds */
+  hold: 30,
+  glance: 12,
+};
+/** the steps in a row after which nothing was moving any more; after CALM of them none is taken */
+let calm = 0;
+const CALM = 3;
+/** the frame that has been asked for (0: none, and the loop stands) */
+let asked = 0;
+/** what the loop has done so far: frames looked at, steps taken, pictures drawn */
+const done = { frames: 0, steps: 0, draws: 0 };
+function ask() {
+  if (asked === 0) asked = requestAnimationFrame((now) => { asked = 0; frame(now); });
+}
+/** the picture is to be drawn although nothing has moved: something about how it looks may have changed */
+let redraw = true;
+// (the shadows are cast again when something has moved, not with every picture)
+stage.renderer.shadowMap.autoUpdate = false;
+
+/**
+ * How long the graphics card takes over a picture, where the browser lets that be asked
+ * (EXT_disjoint_timer_query_webgl2): one picture is timed at a time, and the answer comes a few
+ * frames later. Only while the performance readout is shown.
+ */
+const gpu = (() => {
+  const gl = stage.renderer.getContext() as WebGL2RenderingContext;
+  const ext = typeof gl.createQuery === 'function' ? gl.getExtension('EXT_disjoint_timer_query_webgl2') : null;
+  let query: WebGLQuery | null = null, open = false;
+  return {
+    /** milliseconds for the last picture that was timed (-1: not known) */
+    ms: -1,
+    begin() {
+      if (!ext || query) return;
+      query = gl.createQuery();
+      if (!query) return;
+      gl.beginQuery(ext.TIME_ELAPSED_EXT, query);
+      open = true;
+    },
+    end() {
+      if (!ext || !open) return;
+      gl.endQuery(ext.TIME_ELAPSED_EXT);
+      open = false;
+    },
+    /** fetch the answer if it has come */
+    poll() {
+      if (!ext || !query || open) return;
+      if (!gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) return;
+      // (an answer taken while the card was interrupted is worth nothing)
+      if (!gl.getParameter(ext.GPU_DISJOINT_EXT)) this.ms += (gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6 - this.ms) * (this.ms < 0 ? 1 : 0.2);
+      gl.deleteQuery(query);
+      query = null;
+    },
+  };
+})();
+
+/** look again, and draw: something about the picture may have changed */
+function wake() {
+  redraw = true;
+  if (asked === 0) last = performance.now();
+  ask();
+}
+/** a hand is at the page: the figure and what it wears may be moved by it */
+function stir() {
+  calm = 0;
+  life.until = Math.max(life.until, performance.now() + life.hold * 1000);
+  audio.rest(false);
+  wake();
+}
+/** the pointer goes over the page: what is under it is looked at (and nothing drawn for that) */
+function glance() {
+  life.until = Math.max(life.until, performance.now() + life.glance * 1000);
+  if (asked === 0) last = performance.now();
+  ask();
+}
+/** something of the figure or of what it wears is moving, or held, or still to be heard */
+function moving(): boolean {
+  return !pose.settled || !balance.still || !(body.flesh?.still ?? true) || !skirt.asleep || hos.busy || pointer.holding || audio.sounding;
+}
+
 function simulate() {
   pose.update(STEP);
+  // (what the hand on the tights pulls at, as the last step left it)
+  const held = hos.pinch.vertex;
+  balance.pull = held < 0 ? null : {
+    bone: body.boneOf(held),
+    at: [body.pos[held * 3], body.pos[held * 3 + 1], body.pos[held * 3 + 2]],
+    by: hos.pinch.pull,
+  };
+  balance.update(STEP);
   skel.update();
   let t = performance.now();
   body.skin(skel);
@@ -223,7 +390,7 @@ function simulate() {
   skirt.step(STEP, collider, skel, maxMove);
   lp('skirt', performance.now() - t);
   t = performance.now();
-  hos.step(STEP);
+  hos.step(STEP, maxMove > 1e-7);
   lp('hos', performance.now() - t);
 
   if (hos.evDamaged || skirt.evSplits > 0) gestureDamaged = true;
@@ -246,32 +413,76 @@ function simulate() {
   skirt.evSplits = 0;
 }
 
+/** the lights and shades that follow the figure */
+function light() {
+  syncShared(skel);
+  studio.fitShadow(skel);
+}
+
 function frame(now: number) {
-  const dt = Math.min(0.1, (now - last) / 1000);
+  done.frames++;
+  const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
   last = now;
   lp('frame', dt * 1000);
-  acc += dt;
-  let steps = 0;
-  while (acc >= STEP && steps < 2) {
-    simulate();
-    acc -= STEP;
-    steps++;
+  let lively = balance.alive > 0;
+  if (life.on) {
+    const want = now < life.until ? 1 : 0;
+    let a = balance.alive + (want - balance.alive) * (1 - Math.exp(-dt / 1.2));
+    if (Math.abs(want - a) < 0.004) a = want;
+    balance.alive = a;
+    lively = a > 0 || want > 0;
   }
-  if (acc > STEP) acc = 0;
+  // (a figure that stirs, or is about to, is moving)
+  if (lively) calm = 0;
+  let steps = 0;
+  if (calm < CALM) {
+    acc += dt;
+    while (acc >= STEP && steps < 2) {
+      simulate();
+      acc -= STEP;
+      steps++;
+    }
+    if (acc > STEP) acc = 0;
+    done.steps += steps;
+  } else acc = 0;
   pointer.update();
-  syncBuffers();
-  cam.update(dt);
-  stage.render();
-  if (debugOn && ++frames % 12 === 0) {
-    timing.fps = 1000 / timing.frame;
+  if (steps > 0) calm = moving() ? 0 : calm + 1;
+  const turned = cam.update(dt);
+  if (steps > 0 || turned || redraw) {
+    if (steps > 0 || redraw) {
+      syncBuffers();
+      stage.renderer.shadowMap.needsUpdate = true;
+    }
+    redraw = false;
+    light();
+    if (debugOn) gpu.begin();
+    draw();
+    gpu.end();
+    done.draws++;
+  }
+  gpu.poll();
+  if (!refined) setTimeout(refineSkin, 0);
+  const more = calm < CALM || turned || pointer.busy;
+  if (debugOn && (++frames % 12 === 0 || !more)) {
+    timing.fps = 1000 / Math.max(1, timing.frame);
     ui.setDebug(
-      `${timing.fps.toFixed(0)} fps  skin ${timing.skin.toFixed(1)}  skirt ${timing.skirt.toFixed(1)}  tights ${timing.hos.toFixed(1)} ms  awake ${hos.nAwake}  skirt pts ${skirt.n}`,
+      more
+        ? `${timing.fps.toFixed(0)} fps  skin ${timing.skin.toFixed(1)}  skirt ${timing.skirt.toFixed(1)}  tights ${timing.hos.toFixed(1)}${gpu.ms >= 0 ? `  gpu ${gpu.ms.toFixed(1)}` : ''} ms  awake ${hos.nAwake}  skirt pts ${skirt.n}`
+        : `at rest  skirt pts ${skirt.n}`,
     );
   }
-  requestAnimationFrame(frame);
+  if (more) ask();
+  else audio.rest(true);
 }
-requestAnimationFrame(frame);
-window.addEventListener('resize', () => stage.resize());
+stir();
+window.addEventListener('resize', () => { stage.resize(); wake(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
+// Whatever a hand does on the page may move the figure or change its picture: the loop is set
+// going before the one it was meant for hears of it.
+for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'keydown', 'click', 'input', 'change', 'wheel', 'touchstart'] as const) {
+  window.addEventListener(type, stir, { capture: true, passive: true });
+}
+window.addEventListener('pointermove', glance, { capture: true, passive: true });
 window.addEventListener('keydown', (e) => {
   if (e.key === '1') { ui.setTool('pose'); pointer.tool = 'pose'; }
   if (e.key === '2') { ui.setTool('tear'); pointer.tool = 'tear'; }
@@ -281,9 +492,24 @@ if (debugOn) ui.setDebug('');
 
 // deterministic hooks for verification and scripting
 (window as any).__lab = {
-  stage, cam, body, skel, pose, skirt, hos, audio, pointer, timing, ui,
+  stage, studio, cam, body, skel, pose, balance, collider, skirt, hos, knit, knitBuf, audio, pointer, timing, ui, skinMat, hosMat, shared: SHARED,
+  life, wake, stir, gpu,
+  /** whether the loop is going, and how many steps in a row have found nothing moving */
+  get loop() { return { running: asked !== 0, calm, moving: moving(), alive: balance.alive, ...done }; },
+  /** the loop as the display would drive it, `n` frames `ms` apart, at once: for checking when it works and when it rests */
+  run(n: number, ms = 1000 / 60) {
+    let t = performance.now();
+    const shift = t - last;
+    for (let i = 0; i < n; i++) frame((t += ms));
+    // (the time made up is taken out again)
+    life.until -= t - performance.now();
+    last = performance.now() - shift;
+    return this.loop;
+  },
   setPose(side: number, p: Partial<{ flex: number; abd: number; knee: number; twist: number }>) {
     Object.assign(pose.target[side], p);
+    calm = 0;
+    wake();
   },
   /** punch a hole in the tights: side 0/1, u in 0..1 around the leg, y height in metres */
   tearAt(side: number, u: number, y: number, radius = 1) {
@@ -291,24 +517,46 @@ if (debugOn) ui.setDebug('');
     while (j < 190 && body.rest[body.vid(side, 0, j) * 3 + 1] > y) j++;
     hos.punch(side, Math.round(u * NU) % NU, j, radius);
     refreshButtons();
+    calm = 0;
+    wake();
   },
   /** show only the bare body (hides the skirt, waistband and tights) */
   bare(on: boolean) {
     hosMesh.visible = skirtMesh.visible = waistband.visible = !on;
+    SHARED.uHosOn.value = SHARED.uSkirtOn.value = on ? 0 : 1;
     this.tick(1);
   },
-  /** jump the camera: azimuth, polar angle, distance, target height */
-  view(az: number, pol: number, dist: number, y: number) {
+  /** jump the camera: azimuth, polar angle, distance, height of the point it looks at (and its x, z) */
+  view(az: number, pol: number, dist: number, y: number, x = 0, z = 0) {
     const c = cam as any;
     c.az = c.tAz = az; c.pol = c.tPol = pol; c.dist = c.tDist = dist; c.target.y = c.tY = y;
+    c.target.x = x; c.target.z = z;
     this.tick(1);
+  },
+  /** move the body alone, without the cloth: for the checks of the motion, which take many steps */
+  bodyStep(n = 1) {
+    for (let i = 0; i < n; i++) {
+      pose.update(STEP);
+      balance.pull = null;
+      balance.update(STEP);
+      skel.update();
+      body.skin(skel);
+    }
   },
   /** advance the simulation synchronously (works even when the page is not animating) */
   tick(n = 1) {
+    refineSkin();
     for (let i = 0; i < n; i++) { simulate(); pointer.update(); }
     syncBuffers();
     cam.update(STEP * n);
-    stage.render();
+    light();
+    stage.renderer.shadowMap.needsUpdate = true;
+    draw();
+    // (and the loop goes on from there, if anything is left moving)
+    calm = 0;
+    redraw = false;
+    if (asked === 0) last = performance.now();
+    ask();
   },
   /** grab the cloth under a screen point and drag it to another over `frames` simulated frames */
   grabDrag(x0: number, y0: number, x1: number, y1: number, frames = 40, hold = 10, release = true) {
@@ -322,5 +570,87 @@ if (debugOn) ui.setDebug('');
     this.tick(hold);
     if (release) ev('pointerup', x1, y1);
     return { holes: hos.holeCount, skirtPts: skirt.n, undo: undoStack.length, awake: hos.nAwake };
+  },
+  /** anthropometry of the body against the targets of body/figure.ts */
+  async measure() {
+    const m = await import('./dev/measure');
+    const r = m.measureFigure();
+    console.log(m.formatReport(r));
+    return r;
+  },
+  /** cuts through the rest-pose body, drawn over the page; null removes them (see dev/sections.ts) */
+  async sections(cut: import('./dev/sections').Cut | null) {
+    (await import('./dev/sections')).show(cut);
+  },
+  /** the toes cut open: the body in black, its skin mesh in green, the mesh a garment rests on in blue */
+  async toeCut(axis: 'x' | 'y' | 'z', at: number[], win?: [number, number, number, number]) {
+    const expand = (src: Float32Array) => {
+      const out = new Float32Array(body.nRender * 3);
+      for (let r = 0; r < body.nRender; r++) out.set(src.subarray(body.rMap[r] * 3, body.rMap[r] * 3 + 3), r * 3);
+      return out;
+    };
+    (await import('./dev/sections')).show({
+      axis, at, parts: false, step: 0.0005, cols: 1,
+      win: win ?? (axis === 'z' ? [0.02, 0.14, -0.004, 0.036] : axis === 'x' ? [0.1, 0.26, -0.004, 0.05] : [0.02, 0.14, 0.14, 0.26]),
+      meshes: [
+        { pos: expand(body.rest), idx: body.indices, colour: '#2a2' },
+        { pos: expand(body.gRest), idx: body.gIndices, colour: '#22d', width: 1.6 },
+      ],
+    });
+  },
+  /** a picture of the figure as it stands and is seen now, saved as docs/shots/<name>.png */
+  async snap(name: string, width = 900, height = 1200) {
+    const pr = stage.renderer.getPixelRatio();
+    stage.renderer.setPixelRatio(1);
+    stage.resize(width, height);
+    try {
+      this.tick(0);
+      const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/png'));
+      const r = await fetch(`/__shot?name=${encodeURIComponent(name + '.png')}`, { method: 'POST', headers: { 'x-longing': 'shot' }, body: blob });
+      if (!r.ok) throw new Error(`could not save ${name}: the dev server answered ${r.status}`);
+    } finally {
+      stage.renderer.setPixelRatio(pr);
+      stage.resize();
+    }
+    return name + '.png';
+  },
+  /**
+   * Pictures of the standing figure from six fixed views, for comparing one state of the work
+   * with another. The dev server saves them as docs/shots/<tag>-<view>.png.
+   */
+  async shots(tag = 'shot', opts: { bare?: boolean; width?: number; height?: number } = {}) {
+    const w = opts.width ?? 900, h = opts.height ?? 1200;
+    const whole = [HOME.pol, HOME.dist, HOME.y] as const;
+    const views: [string, number, number, number, number, number?, number?][] = [
+      ['1-front', 0, ...whole],
+      ['2-front-quarter', 0.75, ...whole],
+      ['3-side', Math.PI / 2, ...whole],
+      ['4-back-quarter', Math.PI - 0.75, ...whole],
+      ['5-back', Math.PI, ...whole],
+      ['6-feet', 0.6, 1.15, 0.8, 0.07, 0, DIM.ANKLE[2] + 0.065],
+    ];
+    const was = { az: cam.az, pol: cam.pol, dist: cam.dist, y: cam.target.y, pr: stage.renderer.getPixelRatio(), bare: !skirtMesh.visible };
+    pose.reset();
+    this.tick(90);
+    this.bare(!!opts.bare);
+    stage.renderer.setPixelRatio(1);
+    stage.resize(w, h);
+    const saved: string[] = [];
+    try {
+      for (const [name, az, pol, dist, y, x, z] of views) {
+        this.view(az, pol, dist, y, x, z);
+        const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/png'));
+        const file = `${tag}-${name}.png`;
+        const r = await fetch(`/__shot?name=${encodeURIComponent(file)}`, { method: 'POST', headers: { 'x-longing': 'shot' }, body: blob });
+        if (!r.ok) throw new Error(`could not save ${file}: the dev server answered ${r.status}`);
+        saved.push(file);
+      }
+    } finally {
+      stage.renderer.setPixelRatio(was.pr);
+      stage.resize();
+      this.bare(was.bare);
+      this.view(was.az, was.pol, was.dist, was.y);
+    }
+    return saved;
   },
 };

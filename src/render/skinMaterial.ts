@@ -1,30 +1,18 @@
 import * as THREE from 'three';
-import { DIM, TOES } from '../body/sdf';
-
-export const GLSL_NOISE = /* glsl */ `
-float hash31(vec3 p) {
-  p = fract(p * vec3(0.1031, 0.1030, 0.0973));
-  p += dot(p, p.yzx + 33.33);
-  return fract((p.x + p.y) * p.z);
-}
-float vnoise(vec3 p) {
-  vec3 i = floor(p), f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  float a = mix(mix(hash31(i), hash31(i + vec3(1,0,0)), f.x), mix(hash31(i + vec3(0,1,0)), hash31(i + vec3(1,1,0)), f.x), f.y);
-  float b = mix(mix(hash31(i + vec3(0,0,1)), hash31(i + vec3(1,0,1)), f.x), mix(hash31(i + vec3(0,1,1)), hash31(i + vec3(1,1,1)), f.x), f.y);
-  return mix(a, b, f.z);
-}
-float fbm3(vec3 p) {
-  return vnoise(p) * 0.55 + vnoise(p * 2.13 + 7.1) * 0.3 + vnoise(p * 4.7 + 3.3) * 0.15;
-}
-`;
+import { DIM, TOES, toeAt } from '../body/sdf';
+import { H } from '../body/figure';
+import { DETAIL_TILE } from './skinDetail';
+import { GLSL_NOISE, KNIT_PARS, SHARED, SURROUND_FRAG_PARS, SURROUND_VERT, SURROUND_VERT_PARS, TILT_PARS, lightsBegin, swap } from './shade';
 
 const f = (v: number) => v.toFixed(4);
+// A toenail is a small plate, wider than long and squarer than an ellipse. It ends a little short
+// of the tip of the toe and reaches back about half way to the toe's last joint.
 const NAILS = TOES.map((t) => {
-  const a = 0.66 * t.rt, b = 0.8 * t.rt;
+  const a = 0.62 * t.rt, b = 0.52 * t.rt;
   return `  {
-    vec2 dn = vec2((rp.x - sx * ${f(t.tx)}) / ${f(a)}, (rp.z - ${f(t.tz + 0.14 * t.rt)}) / ${f(b)});
-    float m = (1.0 - smoothstep(0.82, 1.0, length(dn))) * smoothstep(${f(t.ty + 0.3 * t.rt)}, ${f(t.ty + 0.5 * t.rt)}, rp.y);
+    vec2 dn = vec2((rp.x - sx * ${f(t.tx)}) / ${f(a)}, (rp.z - ${f(t.tz + 0.22 * t.rt)}) / ${f(b)});
+    vec2 d3 = dn * dn * abs(dn);
+    float m = (1.0 - smoothstep(0.82, 1.0, pow(d3.x + d3.y, 0.3333))) * smoothstep(${f(t.ty + 0.3 * t.rt)}, ${f(t.ty + 0.5 * t.rt)}, rp.y);
     nail = max(nail, m);
     nailEdge = max(nailEdge, m * smoothstep(0.5, 0.9, dn.y));
   }`;
@@ -32,13 +20,9 @@ const NAILS = TOES.map((t) => {
 // the creases between neighbouring toes, as lines in the rest pose: light does not reach into them
 const CREASES = [0, 1, 2, 3].map((k) => {
   const a = TOES[k], b = TOES[k + 1];
-  const at = (t: typeof a, z: number) => {
-    const u = Math.min(1, Math.max(0, (z - t.bz) / (t.tz - t.bz)));
-    return [t.bx + u * (t.tx - t.bx), t.rb + u * (t.rt - t.rb)];
-  };
   const line = (z: number) => {
-    const [xa, ra] = at(a, z), [xb, rb] = at(b, z);
-    return xa + ((xb - xa) * ra) / (ra + rb);
+    const pa = toeAt(k, Math.min(z, a.tz)), pb = toeAt(k + 1, Math.min(z, b.tz));
+    return pa.x + ((pb.x - pa.x) * pa.r) / (pa.r + pb.r);
   };
   const z0 = Math.max(a.zs, b.zs) + 0.008, z1 = Math.min(a.tz + a.rt, b.tz + b.rt);
   return `  {
@@ -47,87 +31,272 @@ const CREASES = [0, 1, 2, 3].map((k) => {
     crease = max(crease, (1.0 - smoothstep(0.0001, 0.002, dc)) * run);
   }`;
 }).join('\n');
+
+// The belly, finer than the mesh can carry it: heights in metres over (x, height above the navel)
+// of the front of the rest pose. The navel is a bowl taller than wide whose upper rim hangs over
+// it, in a shallow dimple; a furrow runs down the middle of the belly, plain above the navel and
+// fading below it; the front points of the hip bones stand out a little, and a groove runs from
+// each down toward the middle.
+const SPINE = [0.112, 0.925 - DIM.NAVEL_Y], PUBIS = [0.03, H.crotch + 0.05 - DIM.NAVEL_Y];
+const BELLY = /* glsl */ `
+float navelR2(vec2 p) {
+  float v = p.y > 0.0 ? p.y * 1.3 : p.y * 0.92;
+  return (p.x * p.x) / (0.0052 * 0.0052) + (v * v) / (0.0088 * 0.0088);
+}
+float bellyH(vec2 p) {
+  float r2 = navelR2(p);
+  float bowl = r2 < 1.0 ? -0.0055 * (1.0 - r2) * (1.0 - r2) : 0.0;
+  float pad = 0.0008 * exp(-((p.y - 0.0105) * (p.y - 0.0105)) / (0.0035 * 0.0035) - (p.x * p.x) / (0.009 * 0.009));
+  float dimple = -0.0012 * exp(-dot(p, p) / (0.016 * 0.016));
+  float run = p.y > 0.0 ? 1.0 : 0.6 * exp(-(p.y * p.y) / (0.04 * 0.04));
+  float furrow = -0.00045 * exp(-(p.x * p.x) / (0.006 * 0.006)) * run;
+  vec2 m = vec2(abs(p.x), p.y), a = vec2(${f(SPINE[0])}, ${f(SPINE[1])}), ab = vec2(${f(PUBIS[0])}, ${f(PUBIS[1])}) - a;
+  float spine = 0.0011 * exp(-dot(m - a, m - a) / (0.015 * 0.015));
+  float t = clamp(dot(m - a, ab) / dot(ab, ab), 0.0, 1.0);
+  vec2 off = m - a - ab * t;
+  float groove = -0.0006 * exp(-dot(off, off) / (0.009 * 0.009)) * smoothstep(0.0, 0.25, t) * (1.0 - smoothstep(0.75, 1.0, t));
+  return bowl + pad + dimple + furrow + spine + groove;
+}
+// The small of the back, over (x, height): the furrow over the spine of the loin, which ends where
+// the sacrum begins, at the height of the navel, and a dimple on either side of the sacrum below it.
+float backH(vec2 p) {
+  float furrow = -0.003 * exp(-(p.x * p.x) / (0.015 * 0.015)) * smoothstep(${f(H.navel - 0.06)}, ${f(H.navel + 0.01)}, p.y);
+  vec2 d = vec2(abs(p.x) - 0.048, p.y - ${f(H.navel - 0.037)});
+  return furrow - 0.0016 * exp(-dot(d, d) / (0.011 * 0.011));
+}
+`;
+
+/** the fine relief is laid on twice: as it is, and coarser and turned, so the tile does not show */
+const COARSE = 0.37, COARSE_SHARE = 0.3;
+
 const SKIN_COLOR = /* glsl */ `
 {
   vec3 rp = vRest;
-  float sx = sign(rp.x);
-  // flush on knees, ankles, heels and toes
-  vec3 dk = (rp - vec3(sx * ${f(DIM.KNEE[0] + 0.004)}, ${f(DIM.KNEE[1] - 0.003)}, 0.048)) * vec3(17.0, 13.0, 20.0);
-  float blush = 0.55 * exp(-dot(dk, dk));
-  vec3 dh = (rp - vec3(sx * ${f(DIM.ANKLE[0] + 0.002)}, 0.028, ${f(DIM.ANKLE[2] - 0.036)})) * vec3(20.0, 20.0, 20.0);
-  blush += 0.5 * exp(-dot(dh, dh));
-  blush += 0.45 * smoothstep(${f(DIM.ANKLE[2] + 0.125)}, ${f(DIM.ANKLE[2] + 0.18)}, rp.z) * step(rp.y, 0.05);
-  vec3 de = (rp - vec3(sx * ${f(DIM.ANKLE[0])}, 0.085, ${f(DIM.ANKLE[2])})) * vec3(24.0, 22.0, 24.0);
-  blush += 0.22 * exp(-dot(de, de));
+  float sx = rp.x < 0.0 ? -1.0 : 1.0;
   float crease = 0.0;
 ${CREASES}
-  skinOcc = 1.0 - 0.5 * crease * step(rp.y, 0.034);
   // toenails: a smoother, paler plate on top of every toe tip
   float nail = 0.0, nailEdge = 0.0;
 ${NAILS}
+
+  // fine relief, projected along the three axes of the rest pose
+  vec3 tw = pow(abs(normalize(vRestN)), vec3(4.0));
+  tw /= tw.x + tw.y + tw.z;
+  vec3 q = rp * ${f(1 / DETAIL_TILE)}, q2 = q * ${f(COARSE)};
+  mat2 turn = mat2(0.8660254, 0.5, -0.5, 0.8660254);
+  vec4 ax = texture2D(uDetail, q.zy), ay = texture2D(uDetail, q.xz), az = texture2D(uDetail, q.xy);
+  vec4 bx = texture2D(uDetail, turn * q2.zy), by = texture2D(uDetail, turn * q2.xz), bz = texture2D(uDetail, turn * q2.xy);
+  vec2 gx = ax.xy + ${f(COARSE_SHARE)} * (bx.xy * turn), gy = ay.xy + ${f(COARSE_SHARE)} * (by.xy * turn), gz = az.xy + ${f(COARSE_SHARE)} * (bz.xy * turn);
+  float smooth_ = 1.0 - nail;
+  skGrad = (tw.x * vec3(0.0, gx.y, gx.x) + tw.y * vec3(gy.x, 0.0, gy.y) + tw.z * vec3(gz.x, gz.y, 0.0)) * smooth_;
+  float all = tw.x * ax.z + tw.y * ay.z + tw.z * az.z + ${f(COARSE_SHARE * COARSE_SHARE)} * (tw.x * bx.z + tw.y * by.z + tw.z * bz.z);
+  skLost = max(all - (tw.x * dot(gx, gx) + tw.y * dot(gy, gy) + tw.z * dot(gz, gz)), 0.0) * smooth_;
+  float relief = (tw.x * ax.w + tw.y * ay.w + tw.z * az.w) * smooth_;
+
   float mott = fbm3(rp * 46.0);
   float mott2 = fbm3(rp * 13.0 + 4.0);
   vec3 c = diffuseColor.rgb;
-  c *= mix(vec3(1.0), vec3(1.0, 0.8, 0.775), clamp(blush, 0.0, 1.0));
-  c *= 1.0 + (mott - 0.5) * 0.07;
-  c *= mix(vec3(1.0), vec3(1.02, 0.955, 0.94), mott2 * 0.6);
+  // regions of the body: flushed, pale or tanned
+  c *= mix(vec3(1.0), vec3(1.0, 0.8, 0.775), clamp(vRegion.x * (0.8 + 0.4 * mott2), 0.0, 1.0));
+  c *= mix(vec3(1.0), vec3(1.07, 1.085, 1.12), max(vRegion.y, 0.0));
+  c *= mix(vec3(1.0), vec3(0.92, 0.885, 0.82), max(-vRegion.y, 0.0));
+  // blood and pigment are never even
+  c *= 1.0 + (mott - 0.5) * 0.06;
+  c *= mix(vec3(1.0), vec3(1.02, 0.955, 0.94), mott2 * 0.5);
+  // furrows and pits hold less light and show more of the blood under them
+  c *= 1.0 + clamp(relief, -0.6, 0.3) * vec3(0.1, 0.16, 0.18);
   c = mix(c, c * vec3(1.03, 0.9, 0.89) + 0.025, nail * 0.8);
   c = mix(c, vec3(0.93, 0.86, 0.82), nail * nailEdge * 0.55);
   diffuseColor.rgb = c;
-  roughnessMod = (mott - 0.5) * 0.12 - 0.24 * nail;
+  roughnessMod = (mott - 0.5) * 0.08 - 0.13 * vRegion.z - 0.24 * nail;
+  skinOcc = vRegion.w * (1.0 - 0.5 * crease * step(rp.y, 0.034));
+  // the belly (bellyH)
+  if (rp.z > 0.02 && rp.y > ${f(H.crotch)} && abs(rp.x) < 0.17) {
+    vec2 bp = vec2(rp.x, rp.y - ${f(DIM.NAVEL_Y)});
+    float w = smoothstep(0.02, 0.05, rp.z) / 0.0006;
+    skGrad += w * vec3(bellyH(bp + vec2(0.0003, 0.0)) - bellyH(bp - vec2(0.0003, 0.0)), bellyH(bp + vec2(0.0, 0.0003)) - bellyH(bp - vec2(0.0, 0.0003)), 0.0);
+    // little light gets into the navel, least under its upper rim, and what does is red
+    float pit = max(1.0 - navelR2(bp), 0.0);
+    pit = pit * (0.7 + 0.3 * smoothstep(-0.004, 0.004, bp.y));
+    skinOcc *= 1.0 - 0.8 * pow(pit, 0.8);
+    diffuseColor.rgb *= mix(vec3(1.0), vec3(0.8, 0.6, 0.56), pit);
+  }
+  // the small of the back (backH)
+  if (rp.z < -0.03 && rp.y > ${f(H.navel - 0.09)}) {
+    float w = 1.0 - smoothstep(-0.055, -0.03, rp.z);
+    skGrad += (w / 0.0006) * vec3(backH(rp.xy + vec2(0.0003, 0.0)) - backH(rp.xy - vec2(0.0003, 0.0)), backH(rp.xy + vec2(0.0, 0.0003)) - backH(rp.xy - vec2(0.0, 0.0003)), 0.0);
+    skinOcc *= 1.0 + 30.0 * w * backH(rp.xy);
+  }
+  if (uHosOn > 0.5) {
+    // What the tights keep from this pixel of skin is what lies over it in the picture
+    // (render/knitBuffer.ts), not what was knitted over it. Knit behind the skin keeps nothing.
+    vec4 kb = texelFetch(uKnitBuf, ivec2(gl_FragCoord.xy), 0);
+    if (kb.g < vViewPosition.z - uKnitMid + 0.0015) {
+      skKnit = kb.r;
+      // The yarn that has gathered along the edge of a hole stands on the skin: it keeps the
+      // light from a narrow ring just inside the hole, half a stitch wide.
+      if (kb.a < 0.5) skinOcc *= 1.0 - 0.3 * smoothstep(0.0, 0.5, kb.a);
+      // The knit holds the leg in a little: in a hole the skin stands out of it, by four tenths
+      // of a millimetre, and rises to that over three millimetres across the edge. (The slope is
+      // taken off the soft copy of the knit, between two places that far apart.)
+      if (kb.b > 0.0) {
+        float d = max(0.0015 / (vViewPosition.z * uKnitScale.z), 4.0), lod = log2(d) - 2.0;
+        vec2 q = gl_FragCoord.xy * uKnitScale.xy, dx = vec2(d * uKnitScale.x, 0.0), dy = vec2(0.0, d * uKnitScale.y);
+        skBulge = (-0.0004 / (2.0 * d)) * vec2(
+          textureLod(uKnitSoft, q + dx, lod).r - textureLod(uKnitSoft, q - dx, lod).r,
+          textureLod(uKnitSoft, q + dy, lod).r - textureLod(uKnitSoft, q - dy, lod).r);
+      }
+    }
+  }
 }
 `;
 
-// the floor hides the room from whatever faces it: no sky light or reflections under the foot
-const FLOOR_SHADE = /* glsl */ `
+// The relief bends the normal; what a pixel is too coarse to show of it widens the highlight.
+//
+// The slope of the relief is known in the rest pose. It is carried to the posed surface by the
+// turn between the two alone: were the squeeze of the pose carried along too, a fold of the hip,
+// where a centimetre of skin ends up in a millimetre, would make the furrows ten times as steep
+// and the fold a row of black specks. Skin that the pose pulls taut does lose some of its relief.
+const SKIN_NORMAL = /* glsl */ `
 {
-  vec3 wn = inverseTransformDirection(normal, viewMatrix);
-  float nearFloor = 1.0 - smoothstep(0.0, 0.04, vFloorY);
-  float occ = 1.0 - 0.9 * nearFloor * clamp(0.45 - 0.9 * wn.y, 0.0, 1.0);
-  reflectedLight.indirectSpecular *= occ * occ * skinOcc * skinOcc;
-  reflectedLight.directSpecular *= occ * skinOcc * skinOcc;
-  reflectedLight.indirectDiffuse *= mix(1.0, occ, 0.75) * skinOcc;
-  reflectedLight.directDiffuse *= mix(1.0, occ, 0.4) * skinOcc;
+  skN = nonPerturbedNormal;
+  vec3 rX = dFdx(vRest), rY = dFdy(vRest);
+  vec3 sX = dFdx(-vViewPosition), sY = dFdy(-vViewPosition);
+  vec3 e1 = rX * inversesqrt(max(dot(rX, rX), 1e-24)), E1 = sX * inversesqrt(max(dot(sX, sX), 1e-24));
+  vec3 e2 = rY - dot(rY, e1) * e1, E2 = sY - dot(sY, E1) * E1;
+  float taut = sqrt(dot(E2, E2) * dot(sX, sX) / max(dot(e2, e2) * dot(rX, rX), 1e-30));
+  float keep = uRelief * clamp(inversesqrt(max(taut, 1e-6)), 0.6, 1.0);
+  e2 *= inversesqrt(max(dot(e2, e2), 1e-24));
+  E2 *= inversesqrt(max(dot(E2, E2), 1e-24));
+  normal = normalize(normal - keep * (dot(skGrad, e1) * E1 + dot(skGrad, e2) * E2));
+  normal = tiltBy(normal, skBulge);
+  skLost *= keep * keep;
+  float a2 = roughnessFactor * roughnessFactor;
+  roughnessFactor = min(1.0, sqrt(sqrt(a2 * a2 + skLost)));
 }
 `;
 
-/** skin: per-channel wrapped diffuse as a cheap subsurface term, procedural tone variation */
-export function makeSkinMaterial(): THREE.MeshPhysicalMaterial {
+// What stands around a point takes light away from it: the floor under a foot, a fold of the
+// body, the other leg, the skirt. And what little passes the knit of the tights is all the
+// skin under them gets.
+const SKIN_SHADE = /* glsl */ `
+{
+  vec3 wn = inverseTransformDirection(skN, viewMatrix);
+  float nearFloor = 1.0 - smoothstep(0.0, 0.04, vWorld.y);
+  float floorOcc = 1.0 - 0.9 * nearFloor * clamp(0.45 - 0.9 * wn.y, 0.0, 1.0);
+  float sky = floorOcc * skinOcc * legSky(vWorld, wn, vRest) * mix(0.1, 1.0, vSkirtVis);
+  float knitSky = 1.0, knitView = 1.0;
+  if (skKnit > 0.0) {
+    knitSky = exp(-1.4 * skKnit);
+    knitView = knitPass(skKnit, abs(dot(skN, normalize(vViewPosition))));
+  }
+  reflectedLight.indirectDiffuse *= sky * knitSky;
+  reflectedLight.indirectSpecular *= sky * sky * knitView;
+  clearcoatSpecularIndirect *= sky * sky * knitView;
+  sheenSpecularIndirect *= sky * knitSky;
+  float fold = mix(1.0, skinOcc, 0.6);
+  reflectedLight.directDiffuse *= mix(1.0, floorOcc, 0.4) * fold;
+  reflectedLight.directSpecular *= floorOcc * fold * fold;
+  clearcoatSpecularDirect *= floorOcc * fold * fold;
+}
+`;
+
+export interface SkinUniforms {
+  uDetail: { value: THREE.Texture };
+  /** height of the fine relief, 1 = as measured */
+  uRelief: { value: number };
+  /** how far past the terminator light reaches, for red, green and blue */
+  uWrap: { value: THREE.Vector3 };
+}
+
+/**
+ * Skin: a base tone with the regional differences of a real body, a fine relief that breaks up
+ * the highlight, an oily film over a rougher surface (two highlights of different width), and
+ * light that wraps a little way past the terminator, red furthest, in place of real scattering
+ * under the surface.
+ */
+export function makeSkinMaterial(detail: THREE.Texture) {
+  const uniforms: SkinUniforms = { uDetail: { value: detail }, uRelief: { value: 1 }, uWrap: { value: new THREE.Vector3(0.3, 0.2, 0.15) } };
   const m = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color('#eac4ae'),
+    color: new THREE.Color('#b99e87'),
     roughness: 0.5,
     metalness: 0,
-    sheen: 0.4,
+    clearcoat: 0.14,
+    clearcoatRoughness: 0.32,
+    sheen: 0.25,
     sheenRoughness: 0.5,
-    sheenColor: new THREE.Color(0.5, 0.2, 0.14),
-    specularIntensity: 0.5,
-    envMapIntensity: 0.9,
+    sheenColor: new THREE.Color(0.36, 0.2, 0.16),
+    specularIntensity: 0.55,
+    envMapIntensity: 1,
   });
   m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, SHARED, uniforms);
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec3 aRest;\nvarying vec3 vRest;\nvarying float vFloorY;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = aRest;\nvFloorY = (modelMatrix * vec4(transformed, 1.0)).y;');
+      .replace('#include <common>', `#include <common>
+attribute vec3 aRest;
+attribute vec3 aRestN;
+attribute vec4 aRegion;
+varying vec3 vRest;
+varying vec3 vRestN;
+varying vec4 vRegion;
+${SURROUND_VERT_PARS}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+vRest = aRest; vRestN = aRestN; vRegion = aRegion;
+${SURROUND_VERT}`);
     // Light wraps a little way past the terminator, red furthest. Only the diffuse term gets it:
     // highlights and sheen keep the plain cosine, or they flare up along edges turned from the light.
-    const swap = (src: string, from: string, to: string) => {
-      if (!src.includes(from)) throw new Error('skin shader: three.js chunk changed: ' + from);
-      return src.replace(from, to);
-    };
     let lights = THREE.ShaderChunk.lights_physical_pars_fragment;
     lights = swap(lights, 'vec3 irradiance = dotNL * directLight.color;',
       `vec3 irradiance = dotNL * directLight.color;
-	vec3 wrapW = vec3(0.42, 0.17, 0.09);
-	vec3 skinWrap = directLight.color * clamp((dot(geometryNormal, directLight.direction) + wrapW) / (1.0 + wrapW), 0.0, 1.0);`);
+	vec3 skinWrap = directLight.color * clamp((dot(geometryNormal, directLight.direction) + uWrap) / (1.0 + uWrap), 0.0, 1.0);`);
     lights = swap(lights, 'irradiance *= sheenEnergyComp;', 'irradiance *= sheenEnergyComp;\n\t\tskinWrap *= sheenEnergyComp;');
     lights = swap(lights, 'reflectedLight.directDiffuse += irradiance * diffuseBRDF * ( 1.0 - F );',
       'reflectedLight.directDiffuse += skinWrap * diffuseBRDF * ( 1.0 - F );');
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vRest;\nvarying float vFloorY;\nfloat roughnessMod = 0.0;\nfloat skinOcc = 1.0;\n' + GLSL_NOISE)
-      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + FLOOR_SHADE)
-      .replace('#include <color_fragment>', '#include <color_fragment>\n' + SKIN_COLOR)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor + roughnessMod, 0.2, 1.0);')
-      .replace('#include <lights_physical_pars_fragment>', lights);
+    const frag = (from: string, to: string) => { sh.fragmentShader = swap(sh.fragmentShader, from, to); };
+    frag('#include <common>', `#include <common>
+uniform sampler2D uDetail;
+uniform float uRelief;
+uniform vec3 uWrap;
+uniform sampler2D uKnitBuf;
+uniform float uKnitMid;
+uniform sampler2D uKnitSoft;
+uniform vec3 uKnitScale;
+varying vec3 vRest;
+varying vec3 vRestN;
+varying vec4 vRegion;
+float roughnessMod = 0.0;
+float skinOcc = 1.0;
+float skLost = 0.0;
+// how much higher the skin stands from one pixel to the next, where it rises out of a hole in
+// the tights: metres, across the picture and up it
+vec2 skBulge = vec2(0.0);
+vec3 skGrad = vec3(0.0);
+vec3 skN = vec3(0.0, 0.0, 1.0);
+// optical depth of the tights over this pixel, seen head-on (0: none)
+float skKnit = 0.0;
+${GLSL_NOISE}
+${SURROUND_FRAG_PARS}
+${KNIT_PARS}
+${TILT_PARS}
+${BELLY}
+float skinLit(vec3 l) { return legLight(vWorld, inverseTransformDirection(l, viewMatrix), vRest); }
+float skinUnderKnit(vec3 l) { return skKnit > 0.0 ? knitPass(skKnit, dot(skN, l)) : 1.0; }`);
+    frag('#include <color_fragment>', '#include <color_fragment>\n' + SKIN_COLOR);
+    frag('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor + roughnessMod, 0.2, 1.0);');
+    frag('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + SKIN_NORMAL);
+    frag('#include <clearcoat_normal_fragment_maps>', `#include <clearcoat_normal_fragment_maps>
+#ifdef USE_CLEARCOAT
+	clearcoatNormal = normalize(mix(nonPerturbedNormal, normal, 0.7));
+#endif`);
+    // the oily film lies over the same relief, a little evened out
+    frag('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+#ifdef USE_CLEARCOAT
+	material.clearcoatRoughness = min(1.0, sqrt(sqrt(pow4(material.clearcoatRoughness) + 0.6 * skLost)));
+#endif`);
+    frag('#include <lights_physical_pars_fragment>', lights);
+    frag('#include <lights_fragment_begin>', lightsBegin({ unshadowed: 'skinLit( directLight.direction )', every: 'skinUnderKnit( directLight.direction )' }));
+    frag('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + SKIN_SHADE);
   };
-  m.customProgramCacheKey = () => 'skin-v7';
-  return m;
+  m.customProgramCacheKey = () => 'skin-v19';
+  return { material: m, uniforms };
 }

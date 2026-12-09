@@ -1,5 +1,5 @@
 import { DIM } from './sdf';
-import { LIMITS, clampPose, legFK, restJoint, zeroPose, type LegPose, type Skeleton } from './skeleton';
+import { LIMITS, clampPose, legFK, qconj, qrot, restJoint, zeroPose, type LegPose, type Q, type Skeleton } from './skeleton';
 
 const wrapPi = (a: number) => {
   while (a > Math.PI) a -= Math.PI * 2;
@@ -52,8 +52,12 @@ interface Drag {
 export class PoseController {
   target: [LegPose, LegPose] = [zeroPose(), zeroPose()];
   marching = false;
+  /** the legs are where they were asked to be, and nothing is moving them (as of the last update) */
+  settled = false;
   private marchPhase = 0;
   private drag: Drag | null = null;
+  /** where the hand last asked the grabbed point to be */
+  private want: { world: number[]; toCam?: number[] } | null = null;
 
   constructor(private skel: Skeleton) {}
 
@@ -71,19 +75,10 @@ export class PoseController {
     } else if (kind === 1) {
       this.drag = { side, kind: 'shin', g: local };
     } else {
-      const kneeR = restJoint(2 + side * 3), ankR = restJoint(3 + side * 3);
-      const a = this.skel.pose[side].ankle;
-      const c = Math.cos(a), s = Math.sin(a);
-      this.drag = {
-        side,
-        kind: 'shin',
-        g: [
-          ankR[0] - kneeR[0] + local[0],
-          ankR[1] - kneeR[1] + local[1] * c - local[2] * s,
-          ankR[2] - kneeR[2] + local[1] * s + local[2] * c,
-        ],
-      };
+      // a foot is led by its shin (the floor may have turned the foot on its ankle)
+      this.drag = { side, kind: 'shin', g: this.skel.toLocal(bone - 1, world) };
     }
+    this.want = null;
     this.marching = false;
     this.target[0] = { ...this.skel.pose[0] };
     this.target[1] = { ...this.skel.pose[1] };
@@ -100,12 +95,18 @@ export class PoseController {
   dragTo(world: number[], toCam?: number[]) {
     const d = this.drag;
     if (!d) return;
+    this.want = { world, toCam };
     const side = d.side;
     const sgn = side === 0 ? 1 : -1;
     const hip = restJoint(1 + side * 3), kneeR = restJoint(2 + side * 3);
     const pose = this.target[side];
     const a = [kneeR[0] - hip[0], kneeR[1] - hip[1], kneeR[2] - hip[2]];
-    const t = [world[0] - hip[0], world[1] - hip[1], world[2] - hip[2]];
+    // The angles are counted from the pelvis, and the pelvis moves (see Balance): the place asked
+    // for is taken from the hip where it is now, in the frame of the pelvis as it stands now.
+    const sk = this.skel, hb = (1 + side * 3) * 3;
+    const back = qconj([sk.q[0], sk.q[1], sk.q[2], sk.q[3]] as Q);
+    const t = qrot(back, [world[0] - sk.o[hb], world[1] - sk.o[hb + 1], world[2] - sk.o[hb + 2]]) as number[];
+    if (toCam) toCam = qrot(back, toCam);
     let dist = Math.hypot(t[0], t[1], t[2]) || 1e-6;
     let q: number[];
     if (d.kind === 'thigh') {
@@ -225,6 +226,7 @@ export class PoseController {
 
   endDrag() {
     this.drag = null;
+    this.want = null;
   }
 
   reset() {
@@ -233,6 +235,8 @@ export class PoseController {
   }
 
   update(dt: number) {
+    // (the pelvis has moved since the hand last did: the grabbed point is brought back under it)
+    if (this.drag && this.want) this.dragTo(this.want.world, this.want.toCam);
     if (this.marching && !this.drag) {
       this.marchPhase += dt * Math.PI * 2 * 0.62;
       for (let s = 0; s < 2; s++) {
@@ -245,6 +249,7 @@ export class PoseController {
       }
     }
     const k = 1 - Math.exp(-dt * (this.drag ? 22 : 11));
+    let off = 0;
     for (let s = 0; s < 2; s++) {
       const p = this.skel.pose[s], t = this.target[s];
       // point the toes when the foot leaves the floor
@@ -256,6 +261,15 @@ export class PoseController {
       p.twist += (t.twist - p.twist) * k;
       p.knee += (t.knee - p.knee) * k;
       p.ankle += (t.ankle - p.ankle) * k;
+      off = Math.max(off, Math.abs(t.flex - p.flex), Math.abs(t.abd - p.abd), Math.abs(t.twist - p.twist), Math.abs(t.knee - p.knee), Math.abs(t.ankle - p.ankle));
+    }
+    // (nearer than can be seen, the legs are where they were asked to be: they stop there, and do not creep on for ever)
+    this.settled = off < 2e-5 && !this.marching && !this.drag;
+    if (this.settled && off > 0) {
+      for (let s = 0; s < 2; s++) {
+        const p = this.skel.pose[s], t = this.target[s];
+        p.flex = t.flex; p.abd = t.abd; p.twist = t.twist; p.knee = t.knee; p.ankle = t.ankle;
+      }
     }
   }
 }
