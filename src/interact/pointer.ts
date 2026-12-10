@@ -21,6 +21,12 @@ export interface PointerHooks {
   beforeGrab(): void;
   afterGrab(): void;
   cursor(c: string): void;
+  /** a finger comes down on the body at this vertex and takes hold of it there (the pose tool) */
+  touch(v: number, point: number[]): void;
+  /** and is taken off again; `tap`: it has not moved meanwhile, and was not long about it */
+  letGo(tap: boolean): void;
+  /** what of the body the pointer rests on: the vertex under it (-1: none of it) */
+  over(v: number): void;
 }
 
 type Mode = 'none' | 'orbit' | 'pan' | 'pose' | 'hos' | 'skirt';
@@ -42,6 +48,8 @@ export class Pointer {
   private hoverX = -1;
   private hoverY = -1;
   private hoverDirty = false;
+  /** where and when the finger came down that has the body now, and how far it has gone since (px) */
+  private down = { x: 0, y: 0, at: 0, went: 0 };
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -57,6 +65,7 @@ export class Pointer {
     canvas.addEventListener('pointermove', this.onMove);
     canvas.addEventListener('pointerup', this.onUp);
     canvas.addEventListener('pointercancel', this.onUp);
+    canvas.addEventListener('pointerleave', () => { if (this.mode === 'none') this.hooks.over(-1); });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('wheel', this.onWheel, { passive: false });
   }
@@ -196,7 +205,9 @@ export class Pointer {
       if (this.pose.beginDrag(this.body.boneOf(hb.v), hb.point)) {
         this.beginPlane(hb.point);
         this.mode = 'pose';
+        this.down.x = e.clientX; this.down.y = e.clientY; this.down.at = performance.now(); this.down.went = 0;
         this.hooks.cursor('grabbing');
+        this.hooks.touch(hb.v, hb.point);
         return;
       }
     }
@@ -231,6 +242,7 @@ export class Pointer {
         this.cam.pan(dy);
         break;
       case 'pose': {
+        this.down.went = Math.max(this.down.went, Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y));
         this.setRay(e.clientX, e.clientY);
         const t = this.planeTarget();
         if (t) {
@@ -257,7 +269,10 @@ export class Pointer {
   };
 
   private endGesture() {
-    if (this.mode === 'pose') this.pose.endDrag();
+    if (this.mode === 'pose') {
+      this.pose.endDrag();
+      this.hooks.letGo(this.down.went < 5 && performance.now() - this.down.at < 400);
+    }
     if (this.mode === 'hos') { this.hos.release(); this.hooks.afterGrab(); }
     if (this.mode === 'skirt') { this.skirt.release(); this.hooks.afterGrab(); }
     this.mode = 'none';
@@ -297,6 +312,7 @@ export class Pointer {
     this.hoverDirty = false;
     this.setRay(this.hoverX, this.hoverY);
     const hb = this.rayBody();
+    this.hooks.over(hb ? hb.v : -1);
     if (this.tool === 'pose') {
       this.hooks.cursor(hb && this.body.boneOf(hb.v) !== 0 ? 'grab' : 'default');
     } else {

@@ -1293,7 +1293,7 @@ export class BodyMesh {
       nrm[o3 + 1] = py + 2 * (r2 * ax - r0 * az);
       nrm[o3 + 2] = pz + 2 * (r0 * ay - r1 * ax);
     }
-    for (let s = 0; s < 2; s++) if (skel.toes[s] > 1e-5) this.bendToes(skel, s, skel.toes[s], this.toeSkin[s], pos, nrm);
+    for (let s = 0; s < 2; s++) if (Math.abs(skel.toes[s]) > 1e-5) this.bendToes(skel, s, skel.toes[s], this.toeSkin[s], pos, nrm);
     if (this.flesh) this.flesh.shape(skel, pos, nrm, this.dt);
     // the garment surface: the toe rows are carried rigidly by the foot
     const { gRest, gRestN, gPos, gNrm } = this;
@@ -1313,7 +1313,7 @@ export class BodyMesh {
         gNrm[o + 1] = R[o9 + 3] * nx + R[o9 + 4] * ny + R[o9 + 5] * nz;
         gNrm[o + 2] = R[o9 + 6] * nx + R[o9 + 7] * ny + R[o9 + 8] * nz;
       }
-      if (skel.toes[s] > 1e-5) this.bendToes(skel, s, skel.toes[s], this.toeWeb[s], gPos, gNrm);
+      if (Math.abs(skel.toes[s]) > 1e-5) this.bendToes(skel, s, skel.toes[s], this.toeWeb[s], gPos, gNrm);
     }
   }
 

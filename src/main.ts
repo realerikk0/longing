@@ -38,7 +38,16 @@ const collider = new BodyCollider();
 collider.bind(skel.o, skel.R, skel.restO);
 const pose = new PoseController(skel);
 const balance = new Balance(skel, body);
-body.flesh = new Flesh(body);
+balance.aim = pose.target;
+const flesh = body.flesh = new Flesh(body);
+/** the leg a bone belongs to (-1: the pelvis, which is neither's) */
+const legOf = (bone: number) => (bone === 0 ? -1 : bone >= 4 ? 1 : 0);
+/** what of the body the pointer rests on: the vertex under it (-1: none) */
+let under = -1;
+/** and the foot it is on, if it is on one (-1: none): a foot that is come near stirs its toes, once */
+let onFoot = -1;
+/** the vertex a finger came down on to take a leg, while it holds it (-1: none) */
+let pressed = -1;
 
 const rPos = new Float32Array(body.nRender * 3);
 const rNrm = new Float32Array(body.nRender * 3);
@@ -287,6 +296,25 @@ const pointer = new Pointer(canvas, stage.camera, cam, body, hos, skirt, pose, {
     refreshButtons();
   },
   cursor: (c) => { canvas.style.cursor = c; },
+  touch: (v) => { pressed = v; flesh.press(v); },
+  letGo: (tap) => {
+    flesh.release();
+    // a finger that only tapped: the figure starts at it, away from the finger
+    // (where it came down, not where the pointer was last seen to rest: a finger on glass comes
+    // down without having rested anywhere)
+    if (tap && pressed >= 0) {
+      const o = pressed * 3, n = body.nrm;
+      balance.startle(legOf(body.boneOf(pressed)), 0.4, [-n[o], 0, -n[o + 2]]);
+      flesh.kick([body.pos[o], body.pos[o + 1], body.pos[o + 2]], [-n[o] * 0.03, -n[o + 1] * 0.03, -n[o + 2] * 0.03]);
+    }
+    pressed = -1;
+  },
+  over: (v) => {
+    under = v;
+    const bone = v < 0 ? 0 : body.boneOf(v), foot = bone > 0 && bone % 3 === 0 ? legOf(bone) : -1;
+    if (foot >= 0 && foot !== onFoot && !pointer.holding) balance.wiggle(foot, 0.5);
+    onFoot = foot;
+  },
 });
 
 // ------------------------------------------------------------- main loop
@@ -311,8 +339,8 @@ const life = {
   /** it goes on stirring until then (performance.now()) */
   until: 0,
   /** how long it goes on after a hand was at the page, and after the pointer went over it: seconds */
-  hold: 30,
-  glance: 12,
+  hold: 75,
+  glance: 40,
 };
 /** the steps in a row after which nothing was moving any more; after CALM of them none is taken */
 let calm = 0;
@@ -389,16 +417,44 @@ function moving(): boolean {
   return !pose.settled || !balance.still || !(body.flesh?.still ?? true) || !skirt.asleep || hos.busy || pointer.holding || audio.sounding;
 }
 
+/** the tights tear, or are let go and snap back; the skirt rips: the figure starts at it, and its flesh is thrown */
+function startle(held: number, by: number[]) {
+  const len = Math.hypot(by[0], by[1], by[2]), side = held < 0 ? -1 : legOf(body.boneOf(held));
+  // (away from the hand: against the way it pulled)
+  const away = len > 1e-4 ? [-by[0] / len, 0, -by[2] / len] : [0, 0, 0];
+  let k = 0;
+  if (hos.evTears > 0) k = Math.max(k, Math.min(1, 0.35 + 0.12 * hos.evTears));
+  if (hos.evLadder > 0) k = Math.max(k, 0.25);
+  if (skirt.evSplits > 0) k = Math.max(k, 0.25);
+  // the knit let go snaps back onto the skin, the harder the further it was pulled out
+  const snap = hos.evSnap > 0 && held >= 0 ? Math.min(1, len / 0.12) : 0;
+  if (snap > 0.05) {
+    k = Math.max(k, 0.15 + 0.5 * snap);
+    flesh.tap(held, snap);
+  }
+  if (k <= 0) return;
+  balance.startle(side, k, away);
+  if (held >= 0) {
+    const o = held * 3, v = 0.07 * k;
+    flesh.kick([body.pos[o], body.pos[o + 1], body.pos[o + 2]], [away[0] * v, 0, away[2] * v]);
+  }
+}
+
 function simulate() {
   pose.update(STEP);
   // (what the hand on the tights pulls at, as the last step left it)
-  const held = hos.pinch.vertex;
-  balance.pull = held < 0 ? null : {
+  const held = hos.pinch.vertex, by = [hos.pinch.pull[0], hos.pinch.pull[1], hos.pinch.pull[2]];
+  balance.pull = held < 0 || !hos.grabbing ? null : {
     bone: body.boneOf(held),
     at: [body.pos[held * 3], body.pos[held * 3 + 1], body.pos[held * 3 + 2]],
     by: hos.pinch.pull,
   };
+  balance.tension = hos.grabbing ? Math.min(1, hos.evStrain) : 0;
+  balance.gripped = pose.held?.side ?? -1;
+  // a leg the pointer rests on is one the hand may be about to take
+  balance.attend = pointer.tool === 'pose' && !pointer.busy && under >= 0 ? legOf(body.boneOf(under)) : -1;
   balance.update(STEP);
+  flesh.breath = balance.breath;
   skel.update();
   let t = performance.now();
   body.skin(skel);
@@ -417,6 +473,7 @@ function simulate() {
   lp('hos', performance.now() - t);
 
   if (hos.evDamaged || skirt.evSplits > 0) gestureDamaged = true;
+  startle(held, by);
   // sound
   const tearing = hos.evTears + hos.evLadder > 0;
   const px = tearing ? hos.evPanX : skirt.evPanX;
@@ -516,7 +573,7 @@ if (debugOn) ui.setDebug('');
 
 // deterministic hooks for verification and scripting
 (window as any).__lab = {
-  stage, studio, cam, body, skel, pose, balance, collider, skirt, hos, knit, knitBuf, rays, audio, pointer, timing, ui, skinMat, hosMat, shared: SHARED,
+  stage, studio, cam, body, skel, pose, balance, flesh, collider, skirt, hos, knit, knitBuf, rays, audio, pointer, timing, ui, skinMat, hosMat, shared: SHARED,
   life, wake, stir, gpu,
   /** whether the loop is going, and how many steps in a row have found nothing moving */
   get loop() { return { running: asked !== 0, calm, moving: moving(), alive: balance.alive, ...done }; },
@@ -562,7 +619,10 @@ if (debugOn) ui.setDebug('');
     for (let i = 0; i < n; i++) {
       pose.update(STEP);
       balance.pull = null;
+      balance.tension = 0;
+      balance.attend = -1;
       balance.update(STEP);
+      flesh.breath = balance.breath;
       skel.update();
       body.skin(skel);
     }
@@ -660,8 +720,12 @@ if (debugOn) ui.setDebug('');
       ['5-back', Math.PI, ...whole],
       ['6-feet', 0.6, 1.15, 0.8, 0.07, 0, DIM.ANKLE[2] + 0.065],
     ];
-    const was = { az: cam.az, pol: cam.pol, dist: cam.dist, y: cam.target.y, pr: stage.renderer.getPixelRatio(), bare: !skirtMesh.visible };
+    const was = { az: cam.az, pol: cam.pol, dist: cam.dist, y: cam.target.y, pr: stage.renderer.getPixelRatio(), bare: !skirtMesh.visible, on: life.on, alive: balance.alive };
+    // (the figure as it stands when nothing stirs it: square on both feet, between two breaths)
+    life.on = false;
+    balance.alive = 0;
     pose.reset();
+    for (let i = 0; i < 40 && !(balance.still && pose.settled); i++) this.bodyStep(30);
     this.tick(90);
     this.bare(!!opts.bare);
     stage.renderer.setPixelRatio(1);
@@ -682,6 +746,8 @@ if (debugOn) ui.setDebug('');
       stage.resize();
       this.bare(was.bare);
       this.view(was.az, was.pol, was.dist, was.y);
+      life.on = was.on;
+      balance.alive = was.alive;
     }
     return saved;
   },
