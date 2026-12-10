@@ -60,7 +60,7 @@ export class UI {
     this.root = document.getElementById('ui')!;
 
     // ---- brand
-    const brand = el('div', 'brand', `<span class="logo">${ICON.logo}</span><span class="name">Sheer</span><span class="sep"></span><span class="sub">蝉翼</span>`);
+    const brand = el('div', 'brand', `<span class="logo">${ICON.logo}</span><span class="words"><span class="zh">蝉翼</span><span class="en">Sheer</span></span>`);
     this.root.append(brand);
 
     // ---- top-right menu
