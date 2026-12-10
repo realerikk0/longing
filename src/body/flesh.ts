@@ -2,6 +2,7 @@ import { NR, NU, type BodyMesh } from './bodyMesh';
 import { H } from './figure';
 import { B, DIM } from './sdf';
 import type { Skeleton } from './skeleton';
+import { Lag } from './spring';
 
 const ss = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -20,6 +21,22 @@ const DIM_AT = [DIM.PELVIS, DIM.HIP, DIM.KNEE];
 
 /** how much of the change in the way a lump's weight hangs its stiffness lets through */
 const SAG = 0.15;
+/** the belly breathes from here up (just over the waistband), and so far out at its front (m) */
+const BELLY_FROM = H.abdomen + 0.004, BREATH = 0.0034;
+/** a dent under a finger: how wide (m, to where it turns into its rim), how far it reaches in those, how deep in the softest flesh (m) */
+const DENT = 0.017, DENT_REACH = 2.6, PRESS = 0.005;
+/** what the flesh gives over bone, as a share of what it gives where it is softest */
+const SOFT_LEAST = 0.22;
+
+/** a dent in the flesh round a vertex: the vertices it reaches, how deep it is and where that is going (m) */
+interface Dent {
+  v: number;
+  ids: Int32Array;
+  lag: Lag;
+  to: number;
+  w: number;
+  zeta: number;
+}
 
 /**
  * A lump of soft tissue. It hangs on its bone; thrown by the bone speeding up or stopping it
@@ -43,6 +60,16 @@ class Lump {
    * @param most as far as it goes (m)
    */
   constructor(readonly bone: number, private at: number[], private w: number, private zeta: number, private most: number, readonly part: Part) {}
+
+  /** where its place was at the last step (in the room) */
+  get place(): readonly number[] {
+    return this.p;
+  }
+
+  /** thrown from outside: that much faster (m/s) */
+  throw(x: number, y: number, z: number) {
+    this.u[0] += x; this.u[1] += y; this.u[2] += z;
+  }
 
   /** a step on: is it still on the move? */
   step(skel: Skeleton, dt: number): boolean {
@@ -96,18 +123,32 @@ class Lump {
  *   fold it has over the thigh runs out, where the skin by itself would hang like a pouch.
  * - A foot pointed down bunches the calf up under the knee, most when it carries weight.
  * - Thigh, buttock and calf are soft: they lag behind what moves them, and swing.
+ * - The belly goes out and in with the breath.
+ * - Under a finger the flesh gives: it dents, with a low rim round the dent, and let go it
+ *   comes back and rings. Flicked, it rings without having been held.
  */
 export class Flesh {
   /** nothing of it is on the move */
   still = true;
+  /** where the breath is: 0 out .. 1 in (Balance.breath) */
+  breath = 0;
   private seat: Part[] = [];
   /** the skin under the buttock: per vertex itself, the one above it and the one below, and its share */
   private under: { ids: Int32Array; w: Float32Array }[] = [];
   private calf: Part[] = [];
   private lumps: Lump[] = [];
+  /** the front of the belly over the waistband: how far out each vertex goes with a full breath (m) */
+  private belly: Part;
+  /** how much the flesh gives under a finger, per vertex: 1 the softest of it .. little over bone */
+  private soft: Float32Array;
+  /** the dents in it: the first is the finger's while it is on the skin, the others ring out by themselves */
+  private dents: Dent[] = [];
+  private finger: Dent | null = null;
 
-  constructor(body: BodyMesh) {
+  constructor(private body: BodyMesh) {
     const R = body.rest, N = body.restN;
+    const give = this.soft = new Float32Array(body.n).fill(SOFT_LEAST);
+    const be: number[] = [], bew: number[] = [];
     const yK = DIM.KNEE[1], yA = DIM.ANKLE[1], zH = DIM.HIP[2];
     const yC = R[body.vid(0, 0, body.jCrotch) * 3 + 1];
     for (let s = 0; s < 2; s++) {
@@ -125,6 +166,12 @@ export class Flesh {
         for (let k = 0; k < 4; k++) {
           const b = body.wIdx[v * 4 + k], val = body.wVal[v * 4 + k];
           if (b === B.PELVIS) wp += val; else if (b === 1 + s * 3) wt += val; else if (b === 2 + s * 3) wsn += val;
+        }
+        // the belly over the waistband: its front most, its sides a little, its back not
+        if (wp > 0.5 && y > BELLY_FROM) {
+          const k = ss(BELLY_FROM, BELLY_FROM + 0.06, y) * (Math.pow(Math.max(0, nz), 1.2) + 0.22 * (1 - Math.abs(nz)) * ss(-0.3, 0.3, nz));
+          if (k > 0.01) { be.push(v); bew.push(BREATH * k); }
+          give[v] = Math.max(give[v], 0.75 * ss(-0.2, 0.5, nz));
         }
         // the seat: behind the hip, where the skin goes over from the pelvis to the thigh
         if (wp > 0 && wp < 1 && z < zH + 0.03) {
@@ -152,13 +199,16 @@ export class Flesh {
         const soft = 0.35 + 0.65 * Math.max(0, -nz, -nx);
         let k = wt * ss(yK + 0.04, yK + 0.15, y) * (1 - ss(yC - 0.03, yC + 0.05, y)) * soft;
         if (k > 0.01) { th.push(v); thw.push(k); }
+        give[v] = Math.max(give[v], k);
         // the buttock,
         const gd = Math.hypot(x - gc[0], y - gc[1], z - gc[2]) / 0.11;
         k = gd < 1 ? (1 - gd * gd) ** 2 * ss(0, 0.5, -nz) : 0;
         if (k > 0.01) { gl.push(v); glw.push(k); }
+        give[v] = Math.max(give[v], k);
         // and the back of the calf
         k = wsn * ss(0.25, 0.5, t) * (1 - ss(0.8, 1.0, t)) * Math.pow(Math.max(0, -nz), 0.8);
         if (k > 0.01) { cl.push(v); clw.push(k); }
+        give[v] = Math.max(give[v], 0.8 * k);
       }
       this.seat.push(part(se, sew));
       this.under.push(part(un, unw));
@@ -170,6 +220,67 @@ export class Flesh {
         new Lump(2 + s * 3, from(2, [0.055, yA + 0.68 * (yK - yA), -0.06]), 2 * Math.PI * 5.5, 0.4, 0.0025, part(cl, clw)),
       );
     }
+    // (the middle line of the belly, which the loop above leaves out as it belongs to neither leg)
+    for (let v = 0; v < body.n; v++) {
+      if (Math.abs(R[v * 3]) >= 1e-6 || R[v * 3 + 1] <= BELLY_FROM) continue;
+      const nz = N[v * 3 + 2], k = ss(BELLY_FROM, BELLY_FROM + 0.06, R[v * 3 + 1]) * Math.pow(Math.max(0, nz), 1.2);
+      if (k > 0.01) { be.push(v); bew.push(BREATH * k); }
+      give[v] = Math.max(give[v], 0.75 * ss(-0.2, 0.5, nz));
+    }
+    this.belly = part(be, bew);
+  }
+
+  // ---------------------------------------------------------------- touch
+  /** the skin round vertex v, as far as a dent there reaches: on the same side of the body as v */
+  private round(v: number): Int32Array {
+    const R = this.body.rest, N = this.body.restN, o = v * 3, reach = (DENT_REACH * DENT) ** 2;
+    const ids: number[] = [];
+    for (let u = 0; u < this.body.n; u++) {
+      const i = u * 3, dx = R[i] - R[o], dy = R[i + 1] - R[o + 1], dz = R[i + 2] - R[o + 2];
+      if (dx * dx + dy * dy + dz * dz > reach) continue;
+      // (not the other thigh, which may lie as near)
+      if (N[i] * N[o] + N[i + 1] * N[o + 1] + N[i + 2] * N[o + 2] > 0.2) ids.push(u);
+    }
+    return Int32Array.from(ids);
+  }
+
+  /** a finger comes down on the skin at vertex v and stays (`firm` 0..1: how hard it presses) */
+  press(v: number, firm = 1) {
+    this.release();
+    const d: Dent = { v, ids: this.round(v), lag: new Lag(), to: PRESS * Math.min(1, firm), w: 30, zeta: 0.6 };
+    this.finger = d;
+    this.dents.push(d);
+    this.still = false;
+  }
+
+  /** the finger is taken off: the dent comes back by itself */
+  release() {
+    const d = this.finger;
+    if (!d) return;
+    this.finger = null;
+    d.to = 0; d.w = 26; d.zeta = 0.36;
+    this.still = false;
+  }
+
+  /** the skin at v is flicked (`hard` 0..1): it goes in and rings, and nothing stays on it */
+  tap(v: number, hard = 1) {
+    // (no more of them at once than a hand has fingers)
+    if (this.dents.length >= 5) return;
+    const d: Dent = { v, ids: this.round(v), lag: new Lag(), to: 0, w: 26, zeta: 0.36 };
+    // (thrown in so that it goes about as deep as a finger presses)
+    d.lag.v = 1.6 * PRESS * d.w * Math.min(1, hard);
+    this.dents.push(d);
+    this.still = false;
+  }
+
+  /** what is soft near a place in the room is thrown: `by` m/s where it is nearest, less further off */
+  kick(at: number[], by: number[]) {
+    for (const l of this.lumps) {
+      const p = l.place, d = Math.hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2]);
+      const k = Math.max(0, 1 - d / 0.32);
+      if (k > 0) l.throw(by[0] * k, by[1] * k, by[2] * k);
+    }
+    this.still = false;
   }
 
   /** the skin as the skeleton leaves it (positions and normals), put right */
@@ -232,6 +343,55 @@ export class Flesh {
       for (let k = 0; k < ids.length; k++) {
         const i = ids[k] * 3, c = w[k];
         pos[i] += dx * c; pos[i + 1] += dy * c; pos[i + 2] += dz * c;
+      }
+    }
+
+    // ---- the belly goes out with the breath
+    if (this.breath > 1e-4) {
+      const { ids, w } = this.belly, b = this.breath;
+      for (let k = 0; k < ids.length; k++) {
+        const i = ids[k] * 3, c = b * w[k];
+        pos[i] += nrm[i] * c; pos[i + 1] += nrm[i + 1] * c; pos[i + 2] += nrm[i + 2] * c;
+      }
+    }
+
+    // ---- and under a finger it dents
+    const soft = this.soft;
+    for (let q = this.dents.length - 1; q >= 0; q--) {
+      const d = this.dents[q];
+      d.lag.step(d.to, d.w, d.zeta, dt);
+      if (d === this.finger) {
+        if (!d.lag.settle(d.to, 2e-6, 5e-5)) moving = true;
+      } else if (d.lag.settle(0, 2e-6, 5e-5)) {
+        // (it has rung out)
+        this.dents.splice(q, 1);
+        continue;
+      } else moving = true;
+      const D = d.lag.x;
+      if (D === 0) continue;
+      // in along the way the skin faces under the finger, measured across that
+      const c = d.v * 3, cx = pos[c], cy = pos[c + 1], cz = pos[c + 2], nx = nrm[c], ny = nrm[c + 1], nz = nrm[c + 2];
+      const is2 = 1 / (DENT * DENT), ids = d.ids;
+      for (let k = 0; k < ids.length; k++) {
+        const u = ids[k], i = u * 3;
+        let dx = pos[i] - cx, dy = pos[i + 1] - cy, dz = pos[i + 2] - cz;
+        const al = dx * nx + dy * ny + dz * nz;
+        dx -= al * nx; dy -= al * ny; dz -= al * nz;
+        const r2 = dx * dx + dy * dy + dz * dz, x = r2 * is2;
+        if (x >= DENT_REACH * DENT_REACH) continue;
+        // (a hollow with a low rim round it, which runs out to nothing)
+        const fade = 1 - x / (DENT_REACH * DENT_REACH), e = Math.exp(-x) * fade * fade * D * soft[u];
+        const h = -(1 - x) * e;
+        pos[i] += nx * h; pos[i + 1] += ny * h; pos[i + 2] += nz * h;
+        // the skin faces the way the hollow slopes: tipped by how steep it is there
+        const r = Math.sqrt(r2);
+        if (r > 1e-6) {
+          const g = (-(x - 2) * e * 2 * r * is2) / r;
+          let mx = nrm[i] - g * dx, my = nrm[i + 1] - g * dy, mz = nrm[i + 2] - g * dz;
+          const ml = 1 / Math.hypot(mx, my, mz);
+          mx *= ml; my *= ml; mz *= ml;
+          nrm[i] = mx; nrm[i + 1] = my; nrm[i + 2] = mz;
+        }
       }
     }
     this.still = !moving;

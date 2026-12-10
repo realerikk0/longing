@@ -4,6 +4,7 @@ import {
   hipQuat, legBones, legFK, pelvisQuat, qconj, qmul, qrot, qslerp, qx, qy, restJoint,
   type LegPose, type Q, type Skeleton,
 } from './skeleton';
+import { Lag, dice, wander } from './spring';
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 const smooth = (a: number, b: number, x: number) => {
@@ -16,32 +17,14 @@ const wrapPi = (a: number) => {
   return a;
 };
 
-/** follows where it is sent like a weight on a damped spring */
-class Lag {
-  x = 0;
-  v = 0;
-  step(to: number, w: number, zeta: number, dt: number) {
-    // (two half steps: the stiffest of them turns a third of a radian in a whole one)
-    const h = dt / 2;
-    for (let i = 0; i < 2; i++) {
-      this.v += (w * w * (to - this.x) - 2 * zeta * w * this.v) * h;
-      this.x += this.v * h;
-    }
-  }
-  /** at rest where it was sent */
-  settle(to: number): boolean {
-    if (Math.abs(to - this.x) > 2e-6 || Math.abs(this.v) > 2e-5) return false;
-    this.x = to; this.v = 0;
-    return true;
-  }
-}
-
 /** as far as the toes bend up */
 const TOE_MAX = 1.1;
 /** no part of a foot is further from its ankle than this */
 const FOOT_REACH = 0.215;
 /** what counts as on the floor and not in it (m) */
 const TOUCH = 1e-7;
+/** how far forward the knee of a leg comes that the weight has been taken off altogether (m) */
+const EASE = 0.05;
 
 /**
  * Of a cloud of points, those that can be the lowest of it, however it is turned: the lowest in
@@ -129,7 +112,12 @@ export interface Pull {
  *   or heel first, and the toes bend at their knuckles while the heel is still up.
  * - Pulled by its tights the figure gives: it sways after the pull, the knee of a standing leg
  *   comes forward, a lifted leg swings.
- * - Standing, it is never quite still.
+ * - The weight goes ahead of the legs: it is over the other foot by the time a foot is asked
+ *   off the floor, and a leg that takes it gives at the knee and straightens again.
+ * - Standing, it is never quite still: it breathes and sways, stands now more on one leg and
+ *   now on the other, the knee of the leg that carries less let go, and now and then its toes stir.
+ * - It minds what is done to it: it takes its weight off a leg a hand is about to take, starts
+ *   at a touch and when its tights tear, and quivers when they are pulled to near tearing.
  */
 export class Balance {
   pull: Pull | null = null;
@@ -139,6 +127,16 @@ export class Balance {
   still = false;
   /** how much of the weight each leg carries: 0 lifted .. 1 standing */
   readonly support = [1, 1];
+  /** what the legs are asked for (PoseController.target; null: nothing but what they do now) */
+  aim: [LegPose, LegPose] | null = null;
+  /** the leg a hand rests on and may be about to take (-1: none): the weight is taken off it */
+  attend = -1;
+  /** the leg a hand has and moves (-1: none): that one does nothing by itself meanwhile */
+  gripped = -1;
+  /** how near to tearing what the hand pulls at is: 0 slack .. 1 about to go */
+  tension = 0;
+  /** where the breath is: 0 out .. 1 in (the flesh shows it at the belly) */
+  breath = 0;
   /** height of the floor: where the soles are at rest */
   readonly floor: number;
   /** the +X foot behind the fold of its toes, from the ankle: what of it can come to the floor */
@@ -160,6 +158,30 @@ export class Balance {
   private held = { side: -1, kind: 0, local: [0, 0, 0], up: 1, along: 1 };
   private clock = 0;
   private last = new Float64Array(6 + 2 * 5 + 2 * 4 + 2);
+
+  // ---- what it does by itself
+  /** which leg the weight is on: -1 the -X leg .. 1 the +X leg */
+  private bias = new Lag();
+  /** how far forward the knee of each leg has let go, because it carries less (m) */
+  private ease = [new Lag(), new Lag()];
+  /** and how far it gives as the leg takes weight, or starts (m) */
+  private absorb = [new Lag(), new Lag()];
+  private twitch = [new Lag(), new Lag()];
+  /** the toes of each foot by themselves: + up, - curled under (rad) */
+  private toeOwn = [new Lag(), new Lag()];
+  private was = { w: [1, 1], free: [0, 0], lift: [0, 0] };
+  private rnd = dice(20261210);
+  /** standing: where the weight is to go next and when (by the clock), and when the toes next stir */
+  private idle = { to: 0, at: 2.5, toesAt: 6, again: -1, foot: 0 };
+  private breathAt = 0;
+  /** the leg the hand rests on, and since when */
+  private minded = { side: -1, since: 0 };
+  /** starts that are still on their way through the nerves */
+  private due: { at: number; side: number; k: number; away: number[] }[] = [];
+  /** how used to being startled it has got for now: 0 fresh .. 1 */
+  private nerve = 0;
+  /** when it last started, and at how much */
+  private started = { at: -1, k: 0 };
 
   constructor(private skel: Skeleton, body: BodyMesh) {
     const R = body.rest, ar = restJoint(B.FOOT_L);
@@ -231,47 +253,162 @@ export class Balance {
     return rx * k[0] + ry * k[1] + rz * k[2] + lo;
   }
 
+  /**
+   * Something has startled it: a touch, its tights tearing or snapping back. `side` is the leg
+   * it was at (-1: neither), `strength` 0..1, `away` the way from it (the figure starts that
+   * way; none: it starts on the spot). It takes a moment to get through, and the oftener it
+   * comes the less is made of it.
+   */
+  startle(side: number, strength: number, away?: number[]) {
+    const st = Math.min(1, strength), k = st * (1 - 0.7 * Math.min(1, this.nerve));
+    // (one start at a time: while it is still at one, only what is much harder than that gets through)
+    const fresh = this.clock - this.started.at > 0.4 || st > 1.6 * this.started.k;
+    this.nerve = Math.min(1.5, this.nerve + 0.5 * st * (fresh ? 1 : 0.15));
+    if (!fresh || k < 0.02) return;
+    this.started.at = this.clock; this.started.k = st;
+    this.due.push({ at: this.clock + 0.07, side, k, away: away ?? [0, 0, 0] });
+  }
+
+  /** the toes of a foot stir (strength 0..1: how far up they come) */
+  wiggle(side: number, strength = 0.6) {
+    this.toeOwn[side].v += 5.8 * strength;
+  }
+
   update(dt: number) {
-    const sk = this.skel, pose = sk.pose, w = this.support;
-    // the legs as posed, under a pelvis at rest
+    const sk = this.skel, pose = sk.pose, w = this.support, was = this.was;
+    // the legs as posed, under a pelvis at rest; and as they are asked to be
     const nom = [legFK(0, pose[0]), legFK(1, pose[1])];
-    for (let s = 0; s < 2; s++) w[s] = 1 - smooth(0.004, 0.022, nom[s].ankle[1] - DIM.ANKLE[1]);
+    const lift = [nom[0].ankle[1] - DIM.ANKLE[1], nom[1].ankle[1] - DIM.ANKLE[1]];
+    const wAsk = [1, 1];
+    for (let s = 0; s < 2; s++) {
+      w[s] = 1 - smooth(0.004, 0.022, lift[s]);
+      wAsk[s] = this.aim ? 1 - smooth(0.004, 0.022, legFK(s, this.aim[s]).ankle[1] - DIM.ANKLE[1]) : w[s];
+    }
+    this.clock += dt;
+    const t = this.clock, L = this.lag;
+    this.nerve *= Math.exp(-dt / 1.2);
 
     // ---- where the weight wants the pelvis
     let tx = 0, ty = 0, tz = 0, roll = 0, yaw = 0, pitch = 0;
+    /** how much each leg is off the floor while the other stands: as it is, or as it is about to be */
+    const free = [0, 0];
     for (let s = 0; s < 2; s++) {
-      // (off the floor, while the other leg stands)
-      const free = (1 - w[s]) * w[1 - s];
-      if (free <= 0) continue;
-      const sg = s === 0 ? 1 : -1;
+      // (the weight goes over before the foot comes off, and back only as it comes down)
+      free[s] = Math.max((1 - w[s]) * w[1 - s], (1 - wAsk[s]) * wAsk[1 - s]);
+      if (free[s] <= 0) continue;
+      const sg = s === 0 ? 1 : -1, f = free[s];
       const kr = restJoint(2 + s * 3), ar = restJoint(3 + s * 3), k = nom[s].knee, a = nom[s].ankle;
       // over the foot that stands; and further from a leg held out, by where its own weight hangs
-      tx -= sg * 0.03 * free + 0.14 * free * (0.5 * (k[0] - kr[0]) + 0.5 * (a[0] - ar[0]));
-      tz -= 0.14 * free * (0.5 * (k[2] - kr[2]) + 0.5 * (a[2] - ar[2]));
+      tx -= sg * 0.03 * f + 0.14 * f * (0.5 * (k[0] - kr[0]) + 0.5 * (a[0] - ar[0]));
+      tz -= 0.14 * f * (0.5 * (k[2] - kr[2]) + 0.5 * (a[2] - ar[2]));
       // the hip of the lifted leg rides up, the more the higher its knee
-      roll += sg * free * (0.012 + 0.04 * smooth(0, 0.25, k[1] - kr[1]));
+      roll += sg * f * (0.012 + 0.04 * smooth(0, 0.25, k[1] - kr[1]));
       // a thigh brought far up tips the pelvis back under it, and a leg swung forward takes its side along
-      pitch -= free * 0.06 * smooth(0.3, 1.6, pose[s].flex);
-      yaw -= sg * free * 0.2 * clamp(k[2] - kr[2], -0.3, 0.3);
+      pitch -= f * 0.06 * smooth(0.3, 1.6, pose[s].flex);
+      yaw -= sg * f * 0.2 * clamp(k[2] - kr[2], -0.3, 0.3);
     }
     tx = clamp(tx, -0.048, 0.048);
     tz = clamp(tz, -0.03, 0.03);
-    // standing, it is never quite still: it sways a little and breathes
-    this.clock += dt;
-    const al = this.alive * Math.min(1, w[0] + w[1]), t = this.clock;
+
+    // ---- standing, it is never quite still
+    /** on both feet, and meant to stay on them */
+    const both = Math.min(w[0], w[1]) * (1 - Math.max(free[0], free[1]));
+    const al = this.alive * Math.min(1, w[0] + w[1]);
+    // It breathes: in a little faster than out, and not every breath as long as the last.
+    this.breathAt += dt * 0.235 * (1 + 0.12 * wander(t * 0.21, 2));
+    const ph = this.breathAt % 1;
+    const br = ph < 0.42 ? 0.5 - 0.5 * Math.cos((Math.PI * ph) / 0.42) : 0.5 + 0.5 * Math.cos((Math.PI * (ph - 0.42)) / 0.58);
+    this.breath = this.alive * br;
     if (al > 0) {
-      tx += al * 0.0015 * Math.sin(t * 1.57);
-      tz += al * 0.0008 * Math.sin(t * 1.19 + 1.3);
+      // it sways over its feet, never the same way twice, and more on one foot than on two,
+      const one = Math.max(free[0], free[1]);
+      tx += al * (0.0022 * wander(t * 0.9, 0) + 0.002 * one * wander(t * 2.3, 3));
+      tz += al * (0.0016 * wander(t * 0.7, 1) + 0.0016 * one * wander(t * 2.1, 5));
       // (a breath is the trunk tipping a little over the hips: up and down would pump the knees)
-      pitch += al * 0.0022 * Math.sin(t * 1.73);
+      pitch += al * 0.0022 * (2 * br - 1);
     }
-    const L = this.lag;
-    L.x.step(tx, 9, 1, dt); L.y.step(ty, 9, 1, dt); L.z.step(tz, 9, 1, dt);
-    L.roll.step(roll, 9, 1, dt); L.yaw.step(yaw, 9, 1, dt); L.pitch.step(pitch, 9, 1, dt);
-    let settled = L.x.settle(tx) && L.y.settle(ty) && L.z.settle(tz) && L.roll.settle(roll) && L.yaw.settle(yaw) && L.pitch.settle(pitch);
+    // and stands now more on one leg, now on the other. A leg the hand rests on is one it may
+    // be about to take: the weight goes off that one, and stays off it for a while.
+    const md = this.minded, id = this.idle;
+    if (this.attend !== md.side) { md.side = this.attend; md.since = t; }
+    const minding = md.side >= 0 && t - md.since > 0.22 && this.alive > 0;
+    const busy = this.pull !== null || both < 1;
+    if (minding) {
+      id.to = md.side === 0 ? -1 : 1;
+      id.at = t + 5 + 6 * this.rnd();
+    } else if (busy) id.at = Math.max(id.at, t + 2);
+    else if (this.alive > 0.5 && t >= id.at) {
+      id.to = (id.to > 0 ? -1 : 1) * (this.rnd() < 0.25 ? 0.55 : 1);
+      id.at = t + 7 + 9 * this.rnd();
+    }
+    const B = this.bias;
+    B.step(id.to * this.alive, minding ? 5.5 : 2.4, 0.86, dt);
+    const lean = B.x * both;
+    tx += 0.024 * lean;
+    // (the side that carries less comes a little forward with its knee)
+    yaw += 0.03 * lean;
+    // The knee of the leg that carries less lets go, a moment after the weight has gone.
+    const ease = this.ease, slack = [0, 0];
+    const [la, lg] = legBones(0);
+    /** how much shorter a leg stands for a knee that far forward (m) */
+    const shorter = (f: number) => (f * f * (1 / Math.hypot(la[0], la[1], la[2]) + 1 / Math.hypot(lg[0], lg[1], lg[2]))) / 2;
+    let settled = B.settle(id.to * this.alive, 1e-5, 1e-4);
+    for (let s = 0; s < 2; s++) {
+      const to = EASE * Math.max(0, s === 0 ? -lean : lean);
+      ease[s].step(to, 3.2, 0.65, dt);
+      if (!ease[s].settle(to)) settled = false;
+    }
+
+    // ---- what startles it
+    const ab = this.absorb, tw = this.twitch, toe = this.toeOwn;
+    for (let i = this.due.length - 1; i >= 0; i--) {
+      const d = this.due[i];
+      if (t < d.at) continue;
+      this.due.splice(i, 1);
+      // the leg it was at jerks, most of all its knee, and the toes of that foot come up;
+      for (let s = 0; s < 2; s++) {
+        const k = d.k * (d.side < 0 ? 0.6 : s === d.side ? 1 : 0.3);
+        tw[s].v += 26.5 * k;
+        toe[s].v += 5.8 * k * (0.7 + 0.6 * this.rnd());
+      }
+      // and the whole of it starts away
+      L.x.v += 0.078 * d.k * d.away[0];
+      L.z.v += 0.078 * d.k * d.away[2];
+      // (turning the side it was at back a little)
+      if (d.side >= 0) L.yaw.v += 0.12 * d.k * (d.side === 0 ? 1 : -1);
+    }
+    if (this.due.length > 0) settled = false;
+    for (let s = 0; s < 2; s++) {
+      // A leg that takes weight gives at the knee: as its foot comes down, the harder the
+      // faster it came, and as the other foot leaves it alone.
+      const land = Math.max(0, w[s] - was.w[s]), down = Math.max(0, (was.lift[s] - lift[s]) / dt);
+      ab[s].v += 0.2 * land * (0.3 + Math.min(1.6, down / 0.25)) + 0.1 * Math.max(0, free[1 - s] - was.free[1 - s]);
+      ab[s].step(0, 13, 0.5, dt);
+      tw[s].step(0, 16, 0.4, dt);
+      // Standing still, the toes stir now and then; in the air they hang a little curled.
+      toe[s].step(-0.1 * (1 - w[s]), 11, 0.45, dt);
+      toe[s].hold(-0.5, 0.6);
+      if (!(ab[s].settle(0) && tw[s].settle(0) && toe[s].settle(-0.1 * (1 - w[s])))) settled = false;
+    }
+    if (this.alive > 0.5 && !busy) {
+      if (id.again >= 0 && t >= id.again) { this.wiggle(id.foot, 0.3 + 0.3 * this.rnd()); id.again = -1; }
+      if (t >= id.toesAt) {
+        id.foot = this.rnd() < 0.5 ? 0 : 1;
+        this.wiggle(id.foot, 0.45 + 0.4 * this.rnd());
+        // (often twice)
+        id.again = this.rnd() < 0.6 ? t + 0.3 + 0.15 * this.rnd() : -1;
+        id.toesAt = t + 6 + 14 * this.rnd();
+      }
+    } else id.toesAt = Math.max(id.toesAt, t + 3);
+    for (let s = 0; s < 2; s++) { was.w[s] = w[s]; was.free[s] = free[s]; was.lift[s] = lift[s]; }
+
+    // The pelvis goes where the weight wants it, each way in its own time, and a little past.
+    L.x.step(tx, 10, 0.82, dt); L.y.step(ty, 9, 1, dt); L.z.step(tz, 8, 0.82, dt);
+    L.roll.step(roll, 10, 0.75, dt); L.yaw.step(yaw, 7, 0.72, dt); L.pitch.step(pitch, 8, 0.8, dt);
+    if (!(L.x.settle(tx) && L.y.settle(ty) && L.z.settle(tz) && L.roll.settle(roll) && L.yaw.settle(yaw) && L.pitch.settle(pitch))) settled = false;
     if (al > 0) settled = false;
 
-    // ---- the pull of a hand on the tights: the figure gives, quickly, and comes back slowly
+    // ---- the pull of a hand on the tights: the figure gives, quickly, and springs back
     const gv = this.give, hd = this.held;
     let gx = 0, gy = 0, gz = 0;
     if (this.pull) {
@@ -290,15 +427,18 @@ export class Balance {
       hd.up = clamp((p.at[1] - ankY) / (hipY - ankY), 0.3, 1);
       hd.along = hd.kind === 0 ? clamp((hipY - p.at[1]) / (hipY - kneeY), 0.3, 1) : clamp((p.at[1] - ankY) / (kneeY - ankY), 0.3, 1);
     }
-    const wg = gx * gx + gy * gy + gz * gz > gv[0].x * gv[0].x + gv[1].x * gv[1].x + gv[2].x * gv[2].x ? 18 : 9;
-    gv[0].step(gx, wg, 0.9, dt); gv[1].step(gy, wg, 0.9, dt); gv[2].step(gz, wg, 0.9, dt);
+    const out = gx * gx + gy * gy + gz * gz > gv[0].x * gv[0].x + gv[1].x * gv[1].x + gv[2].x * gv[2].x;
+    const wg = out ? 18 : 10, zg = out ? 0.9 : 0.68;
+    gv[0].step(gx, wg, zg, dt); gv[1].step(gy, wg, zg, dt); gv[2].step(gz, wg, zg, dt);
     if (!(gv[0].settle(gx) && gv[1].settle(gy) && gv[2].settle(gz))) settled = false;
     const P = sk.pelvis;
     P.x = L.x.x; P.z = L.z.x; P.roll = L.roll.x; P.yaw = L.yaw.x; P.pitch = L.pitch.x;
     // how much shorter than straight each leg is to stand: a straight leg is a locked one, and the
     // least slack lets its knee come well forward (a millimetre of it, two centimetres)
-    const slack = [0, 0];
-    if (al > 0) for (let s = 0; s < 2; s++) slack[s] = al * 2.5e-5 * (0.5 - 0.5 * Math.cos(t * 1.73 + s * 2.1));
+    for (let s = 0; s < 2; s++) {
+      if (al > 0) slack[s] = al * 2.5e-5 * (0.5 - 0.5 * Math.cos(t * 1.73 + s * 2.1));
+      slack[s] += shorter(Math.max(0, ease[s].x) + Math.min(0.03, Math.max(0, ab[s].x)) + 0.016 * Math.max(0, tw[s].x));
+    }
     const swing = [0, 0, 0];
     const gl = Math.hypot(gv[0].x, gv[1].x, gv[2].x);
     if (gl > 1e-6) {
@@ -310,10 +450,14 @@ export class Balance {
         P.x += clamp(gv[0].x * k, -0.04, 0.04);
         P.z += clamp(gv[2].x * k, -0.04, 0.04);
         // and a knee pulled forward gives that way: for which the leg must stand that much shorter
-        if (hd.side >= 0) {
-          const [a, g] = legBones(hd.side);
-          const f = Math.min(0.045, (0.25 * Math.max(0, gv[2].x)) / hd.along) * ws;
-          slack[hd.side] += (f * f * (1 / Math.hypot(a[0], a[1], a[2]) + 1 / Math.hypot(g[0], g[1], g[2]))) / 2;
+        if (hd.side >= 0) slack[hd.side] += shorter(Math.min(0.045, (0.25 * Math.max(0, gv[2].x)) / hd.along) * ws);
+        // Pulled to near tearing, what holds against the pull begins to quiver.
+        const q = this.pull ? smooth(0.55, 1, this.tension) : 0;
+        if (q > 0) {
+          const a = 0.0005 * q * q * ws;
+          P.x += a * (Math.sin(t * 58.4) + 0.6 * Math.sin(t * 82.3 + 1));
+          P.z += a * (Math.sin(t * 61.7 + 2) + 0.6 * Math.sin(t * 77.9));
+          if (hd.side >= 0) slack[hd.side] += 1.2e-5 * q * q * ws * (1 + Math.sin(t * 66));
         }
       }
       if (hd.side >= 0 && ws < 1) this.swing(hd, [gv[0].x * (1 - ws), gv[1].x * (1 - ws), gv[2].x * (1 - ws)], swing);
@@ -334,10 +478,10 @@ export class Balance {
       const hip = sk.hipAt(s, P, pelvisQuat(P)), na = nom[s].ankle;
       return Math.hypot(hip[0] - na[0], hip[1] - ankY, hip[2] - na[2]) - far[s];
     };
-    const both = Math.min(w[0], w[1]);
+    const two = Math.min(w[0], w[1]);
     const py = L.y.x;
     let tip = 0;
-    if (both > 0) {
+    if (two > 0) {
       let y = py;
       for (let it = 0; it < 3; it++) {
         const e = 1e-5, r0 = long(0, y, tip), r1 = long(1, y, tip);
@@ -348,7 +492,7 @@ export class Balance {
         y -= (r0 * b1 - r1 * b0) / det;
         tip -= (a0 * r1 - a1 * r0) / det;
       }
-      tip = clamp(tip, -0.08, 0.08) * both;
+      tip = clamp(tip, -0.08, 0.08) * two;
     }
     P.roll = roll0 + tip;
     // It rides on the legs that stand, as high as the shorter of them lets it: a leg that
@@ -371,19 +515,40 @@ export class Balance {
       const hip = sk.hipAt(s, P, qp);
       const ang: LegPose = { flex: p.flex, abd: p.abd, twist: p.twist, knee: p.knee, ankle: p.ankle };
       if (s === hd.side) { ang.flex += swing[0]; ang.abd += swing[1]; ang.knee = Math.max(0, ang.knee + swing[2]); }
+      // (a leg in the air that starts is drawn up)
+      if (w[s] < 1) {
+        const k = tw[s].x * (1 - w[s]);
+        ang.flex += 0.09 * k;
+        ang.knee = Math.max(0, ang.knee + 0.14 * k);
+        // and held up by itself it is not held still
+        if (s !== this.gripped) {
+          const k = al * (1 - w[s]);
+          ang.flex += 0.012 * k * wander(t * 1.3, 7 + s);
+          ang.abd += 0.008 * k * wander(t * 1.1, 9 + s);
+        }
+      }
+      // (the knee that has let go falls in a little toward the other leg)
+      ang.twist -= 0.12 * Math.min(1, Math.max(0, ease[s].x) / EASE) * w[s];
       // as posed, hung from the pelvis where it is now
       const qT = qmul(qp, hipQuat(s, ang)), qS = qmul(qT, qx(ang.knee));
       const k = qrot(qT, a), n = qrot(qS, g);
       const A = [hip[0] + k[0] + n[0], hip[1] + k[1] + n[1], hip[2] + k[2] + n[2]];
       let qF = qmul(qS, qx(ang.ankle));
       let solve = false;
+      // While its toes can still be on the floor a foot stays over the place the pose has it
+      // in, whatever the pelvis does meanwhile: it comes off the floor where it stood.
+      const stay = 1 - smooth(0.03, 0.1, lift[s]);
+      if (stay > 0) {
+        const na = nom[s].ankle;
+        A[0] += (na[0] - A[0]) * stay; A[2] += (na[2] - A[2]) * stay;
+        solve = true;
+      }
       if (w[s] > 0) {
         // on the floor: flat, where the pose puts the foot, turned as the pose turns it
         const f = qrot(nom[s].qFoot, [0, 0, 1]);
-        const ws = w[s], na = nom[s].ankle;
-        A[0] += (na[0] - A[0]) * ws; A[1] += (ankY - A[1]) * ws; A[2] += (na[2] - A[2]) * ws;
+        const ws = w[s];
+        A[1] += (ankY - A[1]) * ws;
         qF = qslerp(qF, qy(Math.atan2(f[0], f[2])), ws);
-        solve = true;
       }
       // The floor. A foot that comes down on its toes bends them up, until they lie on it; one
       // that would still go into it turns toward lying flat, no further than it must.
@@ -412,7 +577,9 @@ export class Balance {
           if (t0 < -TOUCH && most > 0) bend = crossing(toes, t0, most, toes(most), 2e-5);
         }
       }
-      sk.toes[s] = bend;
+      // (the toes by themselves: up off the floor they lie on; under, only where there is no floor to go into)
+      const own = toe[s].x;
+      sk.toes[s] = own >= 0 ? Math.max(bend, Math.min(TOE_MAX, own)) : bend + own * smooth(0.2, 0.26, h);
       sk.footQ[s] = qF;
       const out = sk.leg[s];
       out.twist = ang.twist; out.ankle = ang.ankle;
