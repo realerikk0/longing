@@ -257,7 +257,7 @@ const ui = new UI({
   screenshot: () => {
     draw();
     const a = document.createElement('a');
-    a.download = `longing-${Date.now()}.png`;
+    a.download = `sheer-${Date.now()}.png`;
     a.href = canvas.toDataURL('image/png');
     a.click();
   },
