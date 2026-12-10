@@ -24,7 +24,8 @@ export interface UIHooks {
 }
 
 const ICON = {
-  logo: `<svg viewBox="0 0 44 40" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M3 30c5-16 9-24 13-24s4 26 9 26 6-18 10-18 5 8 6 12"/><path d="M3 21c4-9 7-13 10-13s5 22 11 22 7-14 11-14" opacity=".5"/></svg>`,
+  // a cicada's wing: sheer, veined, light
+  logo: `<svg viewBox="0 0 22 38" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path stroke-width="1.5" d="M11 1.5C17.5 7 19.5 20 14.5 34.5c-1.2 2-5 2-6 0C3.5 20 4.5 7 11 1.5Z"/><path stroke-width="0.9" opacity=".7" d="M11 3.5v30M11 10l4.6 3.4M11 16.5l6 4M11 23.5l5 4.8M11 13l-4.8 3M11 20l-5.4 4.6"/><path class="run" stroke-width="1.1" d="M11 3.5C9.6 14 10 25 11.2 33.5"/></svg>`,
   more: `<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/></svg>`,
   undo: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7 5 11l4 4"/><path d="M5 11h8a5 5 0 0 1 5 5v1"/></svg>`,
   needle: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20 15.5 8.5"/><path d="M15.5 8.5c1.2-2.6 3-4.2 4.6-4.6-.4 1.6-2 3.4-4.6 4.6Z"/><path d="M4 20c2.5-.3 4.2-1.3 5.2-2.800s3.2-1 3.800.6"/></svg>`,
@@ -59,7 +60,7 @@ export class UI {
     this.root = document.getElementById('ui')!;
 
     // ---- brand
-    const brand = el('div', 'brand', `<span class="logo">${ICON.logo}</span><span class="name">Longing</span><span class="sep"></span><span class="sub">织物实验室</span>`);
+    const brand = el('div', 'brand', `<span class="logo">${ICON.logo}</span><span class="words"><span class="zh">蝉翼</span><span class="en">Sheer</span></span>`);
     this.root.append(brand);
 
     // ---- top-right menu
