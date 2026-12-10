@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -1 26 40" width="52" height="80" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <title>Sheer · 蝉翼</title>
+  <path stroke="#8f8a82" stroke-width="1.5" d="M11 1.5C17.5 7 19.5 20 14.5 34.5c-1.2 2-5 2-6 0C3.5 20 4.5 7 11 1.5Z"/>
+  <path stroke="#8f8a82" stroke-width="0.9" opacity=".75" d="M11 3.5v30M11 10l4.6 3.4M11 16.5l6 4M11 23.5l5 4.8M11 13l-4.8 3M11 20l-5.4 4.6"/>
+  <path stroke="#c9ab7f" stroke-width="1.2" d="M11 3.5C9.6 14 10 25 11.2 33.5"/>
+</svg>
