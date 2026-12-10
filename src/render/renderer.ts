@@ -30,6 +30,8 @@ export class Stage {
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(30, 1, 0.05, 30);
   key: THREE.DirectionalLight;
+  /** the floor: it shows nothing of itself, only the shadows on it */
+  floor: THREE.Mesh<THREE.PlaneGeometry, THREE.ShadowMaterial>;
   private bg: THREE.ShaderMaterial;
 
   constructor(public canvas: HTMLCanvasElement) {
@@ -86,6 +88,7 @@ export class Stage {
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(8, 8), new THREE.ShadowMaterial({ opacity: 0.28 }));
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
+    this.floor = floor;
     this.scene.add(floor);
 
     this.resize();

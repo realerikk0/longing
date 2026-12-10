@@ -14,7 +14,7 @@ import type { Stage } from './renderer';
 /** middle of the figure: the environment is what a point here sees around it */
 const CENTRE = new THREE.Vector3(0, 0.6, 0);
 
-interface Panel {
+export interface Panel {
   /** from the middle of the figure toward the panel */
   dir: [number, number, number];
   dist: number;
@@ -51,11 +51,21 @@ function studioScene(): THREE.Scene {
 
   for (const p of Object.values(PANELS)) {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(p.w, p.h), glow(p.tint[0], p.tint[1], p.tint[2], p.power));
-    m.position.copy(CENTRE).addScaledVector(new THREE.Vector3(...p.dir).normalize(), p.dist);
-    m.lookAt(CENTRE);
+    const at = panelFrame(p);
+    m.position.copy(at.position);
+    m.quaternion.copy(at.quaternion);
     scene.add(m);
   }
   return scene;
+}
+
+/** where a panel hangs, turned to face the middle of the figure (its width along x, its height along y) */
+export function panelFrame(p: Panel): THREE.Object3D {
+  const o = new THREE.Object3D();
+  o.position.copy(CENTRE).addScaledVector(new THREE.Vector3(...p.dir).normalize(), p.dist);
+  o.lookAt(CENTRE);
+  o.updateMatrixWorld();
+  return o;
 }
 
 /** metres of depth between the near and far planes of the key light's shadow */
