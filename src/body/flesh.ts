@@ -167,8 +167,9 @@ export class Flesh {
    * of the vertices that holds them all.
    */
   private knee: { ids: Int32Array; nb: Int32Array; turn: Float32Array; from: number; to: number }[] = [];
-  /** the skin of that stretch as it was before the knee reshaped it */
+  /** the skin of that stretch as it was before the knee reshaped it; and which of it the knee has moved */
   private was: Float32Array;
+  private stirred: Uint8Array;
   private lumps: Lump[] = [];
   /** the front of the belly over the waistband: how far out each vertex goes with a full breath (m) */
   private belly: Part;
@@ -185,6 +186,7 @@ export class Flesh {
     const yK = DIM.KNEE[1], yA = DIM.ANKLE[1], zH = DIM.HIP[2];
     const yC = R[body.vid(0, 0, body.jCrotch) * 3 + 1];
     this.was = new Float32Array(body.n * 3);
+    this.stirred = new Uint8Array(body.n);
     // (the kneecap as body/sdf.ts has it: its middle a little over the landmark)
     const yP = H.patella + 0.005;
     for (let s = 0; s < 2; s++) {
@@ -364,8 +366,9 @@ export class Flesh {
   private bendKnee(skel: Skeleton, s: number, pos: Float32Array, nrm: Float32Array) {
     const R = skel.R, o = skel.o, rO = skel.restO, bend = skel.leg[s].knee;
     const bT = 1 + s * 3, bS = 2 + s * 3, bF = 3 + s * 3, sg = s === 0 ? 1 : -1;
-    const patch = this.knee[s], was = this.was;
+    const patch = this.knee[s], was = this.was, stirred = this.stirred;
     was.set(pos.subarray(patch.from * 3, patch.to * 3), patch.from * 3);
+    stirred.fill(0, patch.from, patch.to);
 
     // ---- the kneecap goes with the shin
     {
@@ -384,7 +387,9 @@ export class Flesh {
           R[q + 2] * nx + R[q + 5] * ny + R[q + 8] * nz,
         );
         const c = w * (over - h0);
+        if (c === 0) continue;
         pos[i] += nx * c; pos[i + 1] += ny * c; pos[i + 2] += nz * c;
+        stirred[ids[k]] = 1;
       }
     }
 
@@ -406,8 +411,12 @@ export class Flesh {
       for (let k = 0; k < ids.length; k++) {
         const i = ids[k] * 3, side = at[k] >= 0 ? 1 : -1;
         if (out > 0 && w[k] > 0) {
-          const u = (Math.abs(at[k]) - fold) / FOLD_WIDE, c = out * w[k] * Math.exp(-u * u);
-          pos[i] += nrm[i] * c; pos[i + 1] += nrm[i + 1] * c; pos[i + 2] += nrm[i + 2] * c;
+          const u = (Math.abs(at[k]) - fold) / FOLD_WIDE;
+          if (u > -3 && u < 3) {
+            const c = out * w[k] * Math.exp(-u * u);
+            pos[i] += nrm[i] * c; pos[i + 1] += nrm[i + 1] * c; pos[i + 2] += nrm[i + 2] * c;
+            stirred[ids[k]] = 1;
+          }
         }
         if (near <= 0) continue;
         const dx = pos[i] - kx, dy = pos[i + 1] - ky, dz = pos[i + 2] - kz;
@@ -418,26 +427,29 @@ export class Flesh {
         // what would lie beyond the plane comes to lie on it, and eases into that from `reach` off
         const gap = MEET_GAP * (reach / MEET_NEAR), c = side * (gap + (reach - gap) * Math.exp((d - reach) / (reach - gap)) - d);
         pos[i] += mx * c; pos[i + 1] += my * c; pos[i + 2] += mz * c;
+        stirred[ids[k]] = 1;
       }
     }
 
-    // ---- and the skin faces the way its new shape does
+    // ---- and the skin faces the way its new shape does (where it, or the skin next to it, has moved)
     const { ids, nb, turn } = patch;
     for (let k = 0; k < ids.length; k++) {
-      const i = ids[k] * 3, a = nb[k * 4] * 3, b = nb[k * 4 + 1] * 3, c = nb[k * 4 + 2] * 3, d = nb[k * 4 + 3] * 3;
+      const k4 = k * 4;
+      if (!(stirred[ids[k]] | stirred[nb[k4]] | stirred[nb[k4 + 1]] | stirred[nb[k4 + 2]] | stirred[nb[k4 + 3]])) continue;
+      const i = ids[k] * 3, a = nb[k4] * 3, b = nb[k4 + 1] * 3, c = nb[k4 + 2] * 3, d = nb[k4 + 3] * 3;
       let ux = was[b] - was[a], uy = was[b + 1] - was[a + 1], uz = was[b + 2] - was[a + 2];
       let vx = was[d] - was[c], vy = was[d + 1] - was[c + 1], vz = was[d + 2] - was[c + 2];
       let gx = uy * vz - uz * vy, gy = uz * vx - ux * vz, gz = ux * vy - uy * vx;
-      const g0 = Math.hypot(gx, gy, gz);
+      const g0 = Math.sqrt(gx * gx + gy * gy + gz * gz);
       ux = pos[b] - pos[a]; uy = pos[b + 1] - pos[a + 1]; uz = pos[b + 2] - pos[a + 2];
       vx = pos[d] - pos[c]; vy = pos[d + 1] - pos[c + 1]; vz = pos[d + 2] - pos[c + 2];
       const hx = uy * vz - uz * vy, hy = uz * vx - ux * vz, hz = ux * vy - uy * vx;
-      const g1 = Math.hypot(hx, hy, hz);
+      const g1 = Math.sqrt(hx * hx + hy * hy + hz * hz);
       // (skin folded flat on itself faces no way that could be told)
       if (g0 < 1e-9 || g1 < 1e-9) continue;
       const t = turn[k];
       const nx = nrm[i] + t * (hx / g1 - gx / g0), ny = nrm[i + 1] + t * (hy / g1 - gy / g0), nz = nrm[i + 2] + t * (hz / g1 - gz / g0);
-      const nl = Math.hypot(nx, ny, nz);
+      const nl = Math.sqrt(nx * nx + ny * ny + nz * nz);
       if (nl < 0.2) continue;
       nrm[i] = nx / nl; nrm[i + 1] = ny / nl; nrm[i + 2] = nz / nl;
     }

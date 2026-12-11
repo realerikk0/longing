@@ -723,8 +723,8 @@ export function overKneecap(px: number, py: number, pz: number, nx: number, ny: 
   const cx = px - P[o + 3], cy = py - P[o + 4], cz = pz - P[o + 5], rx = P[o + 6], ry = P[o + 7], rz = P[o + 8];
   if (sdEllipsoid(cx, cy, cz, rx, ry, rz) >= k) return 0;
   // the skin is at height t over the flat where the two distances, joined, come to nothing
-  let lo = 0, hi = 0.03;
-  for (let i = 0; i < 14; i++) {
+  let lo = 0, hi = 0.012;
+  for (let i = 0; i < 9; i++) {
     const t = (lo + hi) / 2;
     if (meet(t, sdEllipsoid(cx + nx * t, cy + ny * t, cz + nz * t, rx, ry, rz), k, o) < 0) lo = t;
     else hi = t;
