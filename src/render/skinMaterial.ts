@@ -503,6 +503,7 @@ ${TILT_PARS}
 ${BELLY}
 ${CREASE_PARS}
 float skinLit(vec3 l) { return legLight(vWorld, inverseTransformDirection(l, viewMatrix), vRest); }
+float skinBend(vec3 l) { return bendPass(vWorld, inverseTransformDirection(l, viewMatrix), vRest); }
 float skinUnderKnit(vec3 l) { return skKnit > 0.0 ? knitPass(skKnit, dot(skN, l)) : 1.0; }
 // how much of light i reaches here: the rays' answer, or until they are in, the guess g
 // (the lights in the order three.js takes them: the key, the fill card, the rim, the left rim)
@@ -525,7 +526,7 @@ float skinRay(int i, float g) { return mix(g, i == 0 ? vRt0.g : i == 1 ? vRt1.r 
     frag('#include <lights_physical_pars_fragment>', lights);
     frag('#include <lights_fragment_maps>', maps);
     frag('#include <lights_fragment_begin>', lightsBegin({
-      shadowed: (shadow) => `skinRay( UNROLLED_LOOP_INDEX, ${shadow} )`,
+      shadowed: (shadow) => `skinRay( UNROLLED_LOOP_INDEX, ( ${shadow} ) * skinBend( directLight.direction ) )`,
       unshadowed: 'skinRay( UNROLLED_LOOP_INDEX, skinLit( directLight.direction ) )',
       every: 'skinUnderKnit( directLight.direction )',
     }));
@@ -533,6 +534,6 @@ float skinRay(int i, float g) { return mix(g, i == 0 ? vRt0.g : i == 1 ? vRt1.r 
     frag('#include <dithering_fragment>', `#include <dithering_fragment>
 if (uRtShow > 0) gl_FragColor = vec4(vec3(uRtShow == 1 ? vRt0.r : uRtShow == 2 ? vRt0.g : uRtShow == 3 ? vRt0.b : uRtShow == 4 ? vRt0.a : vRt1.r), 1.0);`);
   };
-  m.customProgramCacheKey = () => 'skin-v25';
+  m.customProgramCacheKey = () => 'skin-v26';
   return { material: m, uniforms };
 }

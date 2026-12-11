@@ -61,6 +61,7 @@ ${SURROUND_FRAG_PARS}
 ${KNIT_PARS}
 ${WALE_PARS}
 float hosLit(vec3 l) { return legLight(vWorld, inverseTransformDirection(l, viewMatrix), vRest); }
+float hosBend(vec3 l) { return bendPass(vWorld, inverseTransformDirection(l, viewMatrix), vRest); }
 // Yarn mirrors a lamp wherever the half vector between the lamp and the eye stands square to
 // it, whatever the surface does: that is what draws one long highlight down a shin lit from
 // above. The yarn of a knit runs two ways, around the leg in the heads of its loops and along
@@ -258,7 +259,7 @@ ${SURROUND_VERT}`);
     frag('#include <lights_physical_pars_fragment>', '#include <lights_physical_pars_fragment>\n' + HOS_PARS);
     frag('#include <color_fragment>', '#include <color_fragment>\n' + HOS_COLOR);
     frag('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + HOS_NORMAL);
-    frag('#include <lights_fragment_begin>', lightsBegin({ unshadowed: 'hosLit( directLight.direction )', every: 'yarnLight( directLight.direction, directLight.color )' }));
+    frag('#include <lights_fragment_begin>', lightsBegin({ shadowed: (shadow) => `( ${shadow} ) * hosBend( directLight.direction )`, unshadowed: 'hosLit( directLight.direction )', every: 'yarnLight( directLight.direction, directLight.color )' }));
     frag('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + HOS_SHADE);
     frag('#include <opaque_fragment>', `{
   float cosT = abs(dot(hN, hV));
@@ -271,7 +272,7 @@ ${SURROUND_VERT}`);
 }
 #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'hosiery-v15';
+  m.customProgramCacheKey = () => 'hosiery-v16';
   return { material: m, uniforms };
 }
 

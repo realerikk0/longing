@@ -148,21 +148,57 @@ vec2 legOwn(vec3 rest) {
     smoothstep(${f(KNEE_Y + 0.04)}, ${f(KNEE_Y + 0.12)}, rest.y));
 }
 const float R_HIP = 0.088, R_KNEE = 0.056, R_SHIN = 0.058, R_ANKLE = 0.034;
+// Share of the half-space over a point that the bend of its own knee hides. The backs of thigh
+// and shin stand over each other there like two walls that meet in the fold: the nearer a point
+// lies to the plane between the two, and the more it faces across it, the less it sees. (The
+// capsules cannot say this: next to the knee a point lies on both.)
+float bendHide(vec3 p, vec3 n, vec3 rest, int s) {
+  vec3 k = uLeg[s + 1], t = normalize(uLeg[s] - k), a = normalize(uLeg[s + 2] - k);
+  float bent = smoothstep(-0.9, -0.2, dot(t, a));
+  // (a straight leg has no bend to stand in)
+  if (bent <= 0.0) return 0.0;
+  vec3 m = normalize(t - a), i = normalize(t + a);
+  float side = rest.y > ${f(KNEE_Y)} ? 1.0 : -1.0, d = side * dot(p - k, m);
+  // the other wall is as far beyond the plane as this one is short of it
+  float w = min(R_KNEE / max(2.0 * d, 1e-4), 1.0);
+  return bent * smoothstep(0.0, 0.03, dot(p - k, i)) * max(-side * dot(n, m), 0.0) * w * sqrt(w);
+}
 // what is left of the sky over a point between the legs
 float legSky(vec3 p, vec3 n, vec3 rest) {
   int s = rest.x < 0.0 ? 3 : 0, o = 3 - s;
   vec2 own = legOwn(rest);
+  float bend = bendHide(p, n, rest, s), below = step(rest.y, ${f(KNEE_Y)});
   float v = 1.0 - capHide(p, n, uLeg[o], uLeg[o + 1], R_HIP, R_KNEE, 0.25, 1.0);
   v *= 1.0 - capHide(p, n, uLeg[o + 1], uLeg[o + 2], R_SHIN, R_ANKLE, 0.0, 1.0);
-  v *= 1.0 - own.x * capHide(p, n, uLeg[s], uLeg[s + 1], R_HIP, R_KNEE, 0.25, 0.85);
-  v *= 1.0 - own.y * capHide(p, n, uLeg[s + 1], uLeg[s + 2], R_SHIN, R_ANKLE, 0.15, 1.0);
+  v *= 1.0 - max(own.x * capHide(p, n, uLeg[s], uLeg[s + 1], R_HIP, R_KNEE, 0.25, 0.85), below * bend);
+  v *= 1.0 - max(own.y * capHide(p, n, uLeg[s + 1], uLeg[s + 2], R_SHIN, R_ANKLE, 0.15, 1.0), (1.0 - below) * bend);
   return v;
+}
+// Share of a light from direction l that the bend of the point's own knee lets by: the wall the
+// other half of the leg makes stands in it, as far along and as wide as the leg is. (A shadow
+// map needs this too: where calf lies on thigh it lets the light in under the edge.)
+float bendPass(vec3 p, vec3 l, vec3 rest) {
+  int s = rest.x < 0.0 ? 3 : 0;
+  vec3 k = uLeg[s + 1], t = normalize(uLeg[s] - k), a = normalize(uLeg[s + 2] - k);
+  float bent = smoothstep(-0.9, -0.2, dot(t, a));
+  if (bent <= 0.0) return 1.0;
+  vec3 m = t - a, i = t + a;
+  // (sine and cosine of half the angle the two walls stand at)
+  float sn = 0.5 * length(m), cs = 0.5 * length(i);
+  m /= 2.0 * sn; i /= 2.0 * cs;
+  float side = rest.y > ${f(KNEE_Y)} ? 1.0 : -1.0, d = max(side * dot(p - k, m), 0.0), r = dot(p - k, i);
+  float q = -side * dot(l, m), li = dot(l, i), den = cs * q - li * sn;
+  // (a light on this side of the plane, or one that looks out of the bend, does not come by the other wall)
+  if (q <= 1e-4 || den <= 1e-5) return 1.0;
+  // where it comes through that wall: so far out from the fold, so far to the side of this point
+  float u = (r * q + li * d) / den, aside = (d + max(u, 0.0) * sn) / q * sqrt(max(1.0 - q * q - li * li, 0.0));
+  return 1.0 - bent * smoothstep(0.0, 0.03, r) * (1.0 - smoothstep(0.6 * R_KNEE, 1.4 * R_KNEE, aside)) * (1.0 - smoothstep(0.25, 0.4, u));
 }
 // what is left of a light without a shadow map of its own: the legs and the skirt stand in it
 float legLight(vec3 p, vec3 l, vec3 rest) {
   int s = rest.x < 0.0 ? 3 : 0, o = 3 - s;
   vec2 own = legOwn(rest);
-  float v = capPass(p, l, uLeg[o], uLeg[o + 1], R_HIP, R_KNEE, 0.25, 1.0);
+  float v = bendPass(p, l, rest) * capPass(p, l, uLeg[o], uLeg[o + 1], R_HIP, R_KNEE, 0.25, 1.0);
   v *= capPass(p, l, uLeg[o + 1], uLeg[o + 2], R_SHIN, R_ANKLE, 0.0, 1.0);
   v *= mix(1.0, capPass(p, l, uLeg[s], uLeg[s + 1], R_HIP, R_KNEE, 0.25, 0.85), own.x);
   v *= mix(1.0, capPass(p, l, uLeg[s + 1], uLeg[s + 2], R_SHIN, R_ANKLE, 0.15, 1.0), own.y);
