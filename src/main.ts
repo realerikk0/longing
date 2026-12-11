@@ -184,15 +184,46 @@ const rays = new Rays(stage.renderer, rPos, rNrm, () => {
 Object.assign(skinMat.uniforms, rays.uniforms);
 rays.lamps = stage.scene.children.filter((o): o is THREE.DirectionalLight => (o as THREE.DirectionalLight).isDirectionalLight);
 rayFloor(stage.floor.material, rays);
+/**
+ * The figure is worked out in steps of a sixtieth of a second, and a display shows its pictures
+ * at a pace of its own. Where the two do not go together (a display at 120 Hz, or 90, or 50),
+ * every picture shows the figure as it was between the last two steps, as far on from the one to
+ * the other as the time has come: without that, some pictures would show a step twice and others
+ * skip one. That is one step behind the hand. On a display that keeps the pace of the steps a
+ * picture is taken with every step and shows the last one, with nothing behind.
+ *
+ * Kept for that: the skirt and its waistband as the last step left them and as the one before
+ * did (the skin and the knit keep that themselves: BodyMesh.prevPos, Hosiery.was).
+ */
+const shown = {
+  skirt: new Float32Array(skirt.rPos), skirtWas: new Float32Array(skirt.rPos),
+  band: bandRest.pos.slice(), bandWas: bandRest.pos.slice(),
+  /** the last step moved it */
+  skirtMoved: false, bandMoved: false,
+  /** it is not yet with the graphics card as the last step left it */
+  skirtNew: true, bandNew: true,
+  /** how far from the step before (0) to the last one (1) each stands in what the card has; and the picture as a whole */
+  skirtAt: 1, bandAt: 1, at: 1,
+};
+/** no step has been taken yet: there is nothing before the figure as it stands */
+let unstepped = true;
+
+/** the waistband as the pelvis carries it now */
 function seatWaistband() {
   const o = skel.o, R = skel.R, r = skel.restO, at = bandRest.at;
   let same = true;
   for (let k = 0; k < 3; k++) if (at[k] !== o[k]) same = false;
   for (let k = 0; k < 9; k++) if (at[3 + k] !== R[k]) same = false;
-  if (same) return;
+  if (same) {
+    if (shown.bandMoved) { shown.bandWas.set(shown.band); shown.bandMoved = false; }
+    return;
+  }
   for (let k = 0; k < 3; k++) at[k] = o[k];
   for (let k = 0; k < 9; k++) at[3 + k] = R[k];
-  const P = bandPos.array as Float32Array, N = bandNrm.array as Float32Array, P0 = bandRest.pos, N0 = bandRest.nrm;
+  const t = shown.bandWas;
+  shown.bandWas = shown.band;
+  shown.band = t;
+  const P = shown.band, N = bandNrm.array as Float32Array, P0 = bandRest.pos, N0 = bandRest.nrm;
   for (let k = 0; k < P.length; k += 3) {
     const x = P0[k] - r[0], y = P0[k + 1] - r[1], z = P0[k + 2] - r[2];
     P[k] = o[0] + R[0] * x + R[1] * y + R[2] * z;
@@ -203,23 +234,72 @@ function seatWaistband() {
     N[k + 1] = R[3] * nx + R[4] * ny + R[5] * nz;
     N[k + 2] = R[6] * nx + R[7] * ny + R[8] * nz;
   }
-  bandPos.needsUpdate = true;
+  shown.bandMoved = shown.bandNew = true;
   bandNrm.needsUpdate = true;
 }
 
-function syncBuffers() {
-  const map = body.rMap;
-  const bp = body.pos, bn = body.nrm;
+/** a step has been taken: the skirt and the waistband as it left them */
+function taken() {
+  seatWaistband();
+  if (skirt.attrDirty) {
+    skirt.attrDirty = false;
+    skirt.updateNormals();
+    skirt.updatePleats();
+    skirt.updateSpan();
+    hemTex.needsUpdate = true;
+    const t = shown.skirtWas;
+    shown.skirtWas = shown.skirt;
+    shown.skirt = t;
+    shown.skirt.set(skirt.rPos);
+    shown.skirtMoved = shown.skirtNew = true;
+  } else if (shown.skirtMoved) {
+    shown.skirtWas.set(shown.skirt);
+    shown.skirtMoved = false;
+  }
+}
+
+/** a + (b - a) t for whole arrays */
+function between(out: Float32Array, a: Float32Array, b: Float32Array, t: number) {
+  for (let k = 0; k < out.length; k++) out[k] = a[k] + (b[k] - a[k]) * t;
+}
+
+/**
+ * Hand the figure to the graphics card as it stood `at` of the way from the step before the last
+ * (0) to the last (1). Only what differs from what the card has is sent: of the skin the stretch
+ * of vertices that changed, of the knit, the hair, the skirt and the waistband all or nothing.
+ */
+function present(at = 1) {
+  if (unstepped) at = 1;
+  shown.at = at;
+  const map = body.rMap, bp = body.pos, bw = body.prevPos, bn = body.nrm, f = Math.fround;
+  const whole = at >= 1;
+  let lo = body.nRender, hi = -1;
   for (let r = 0; r < body.nRender; r++) {
     const v = map[r] * 3, o = r * 3;
-    rPos[o] = bp[v]; rPos[o + 1] = bp[v + 1]; rPos[o + 2] = bp[v + 2];
+    const x = whole ? bp[v] : f(bw[v] + (bp[v] - bw[v]) * at), y = whole ? bp[v + 1] : f(bw[v + 1] + (bp[v + 1] - bw[v + 1]) * at), z = whole ? bp[v + 2] : f(bw[v + 2] + (bp[v + 2] - bw[v + 2]) * at);
+    if (rPos[o] === x && rPos[o + 1] === y && rPos[o + 2] === z && rNrm[o] === bn[v] && rNrm[o + 1] === bn[v + 1] && rNrm[o + 2] === bn[v + 2]) continue;
+    rPos[o] = x; rPos[o + 1] = y; rPos[o + 2] = z;
     rNrm[o] = bn[v]; rNrm[o + 1] = bn[v + 1]; rNrm[o + 2] = bn[v + 2];
+    if (hi < 0) lo = r;
+    hi = r;
   }
-  skinGeo.attributes.position.needsUpdate = true;
-  skinGeo.attributes.normal.needsUpdate = true;
-  hair?.sync(rPos, rNrm);
-  knit.sync(hos);
-  seatWaistband();
+  if (hi >= 0) {
+    for (const a of [skinGeo.attributes.position, skinGeo.attributes.normal] as THREE.BufferAttribute[]) {
+      a.addUpdateRange(lo * 3, (hi - lo + 1) * 3);
+      a.needsUpdate = true;
+    }
+    hair?.sync(rPos, rNrm);
+  }
+  knit.sync(hos, hos.was, at);
+
+  const bandAt = shown.bandMoved ? at : 1;
+  if (shown.bandNew || bandAt !== shown.bandAt) {
+    if (bandAt >= 1) (bandPos.array as Float32Array).set(shown.band);
+    else between(bandPos.array as Float32Array, shown.bandWas, shown.band, bandAt);
+    bandPos.needsUpdate = true;
+    shown.bandNew = false;
+    shown.bandAt = bandAt;
+  }
 
   if (skirt.indexDirty) {
     skirt.rebuildIndex();
@@ -227,14 +307,22 @@ function syncBuffers() {
     rays.reshape();
   }
   skirtGeo.setDrawRange(0, skirt.indexCount);
-  if (skirt.attrDirty) {
-    skirt.attrDirty = false;
-    skirt.updateNormals();
-    skirt.updatePleats();
-    skirt.updateSpan();
-    hemTex.needsUpdate = true;
-    for (const k of ['position', 'normal', 'aTear', 'aFade', 'aFold']) skirtGeo.attributes[k].needsUpdate = true;
+  const skirtAt = shown.skirtMoved ? at : 1;
+  if (shown.skirtNew || skirtAt !== shown.skirtAt) {
+    if (skirtAt >= 1) skirt.rPos.set(shown.skirt);
+    else between(skirt.rPos, shown.skirtWas, shown.skirt, skirtAt);
+    skirtGeo.attributes.position.needsUpdate = true;
+    // (how it faces, where it is torn and how its pleats lie are as the last step left them)
+    if (shown.skirtNew) for (const k of ['normal', 'aTear', 'aFade', 'aFold']) skirtGeo.attributes[k].needsUpdate = true;
+    shown.skirtNew = false;
+    shown.skirtAt = skirtAt;
   }
+}
+
+/** the figure as it stands now, to the graphics card */
+function syncBuffers() {
+  taken();
+  present(1);
 }
 
 // ------------------------------------------------------------ undo stack
@@ -351,6 +439,8 @@ const timing = { skin: 0, skirt: 0, hos: 0, frame: 0, fps: 60 };
 const lp = (key: keyof typeof timing, v: number) => { timing[key] += (v - timing[key]) * 0.06; };
 const proj = new THREE.Vector3();
 let acc = 0;
+/** seconds from one picture to the next, as the display has been giving them */
+let pace = STEP;
 let last = performance.now();
 let frames = 0;
 
@@ -470,6 +560,7 @@ function startle(held: number, by: number[]) {
 }
 
 function simulate() {
+  unstepped = false;
   pose.update(STEP);
   // (what the hand on the tights pulls at, as the last step left it)
   const held = hos.pinch.vertex, by = [hos.pinch.pull[0], hos.pinch.pull[1], hos.pinch.pull[2]];
@@ -532,7 +623,7 @@ function light() {
 
 function frame(now: number) {
   done.frames++;
-  const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
+  const raw = (now - last) / 1000, dt = Math.min(0.1, Math.max(0, raw));
   last = now;
   lp('frame', dt * 1000);
   let lively = balance.alive > 0;
@@ -545,13 +636,20 @@ function frame(now: number) {
   }
   // (a figure that stirs, or is about to, is moving)
   if (lively) calm = 0;
+  // The display's own pace, as far as it can be told from the pictures that came in good time.
+  if (raw > 0.004 && raw < 0.05) pace += (raw - pace) * 0.1;
+  // A display that keeps the pace of the steps gets a step to every picture, whatever the clock
+  // says to a millisecond: counted by the clock, now and then a picture would get none or two.
+  const even = Math.abs(pace - STEP) < 0.08 * STEP;
   let steps = 0;
   if (calm < CALM) {
-    acc += dt;
+    acc = even && Math.abs(raw - STEP) < 0.4 * STEP ? STEP : acc + dt;
     while (acc >= STEP && steps < 2) {
       simulate();
       acc -= STEP;
       steps++;
+      // (between two steps taken at once nothing is shown, unless pictures are taken between steps)
+      if (!even || acc < STEP || steps === 2) taken();
     }
     if (acc > STEP) acc = 0;
     done.steps += steps;
@@ -559,10 +657,15 @@ function frame(now: number) {
   pointer.update();
   if (steps > 0) calm = moving() ? 0 : calm + 1;
   const turned = cam.update(dt);
+  // how far on from the step before the last the figure is shown: all the way once it rests
+  const at = even || calm >= CALM ? 1 : acc / STEP;
+  const fresh = steps > 0 || redraw || at !== shown.at;
   // (and while the skin wants more rays, pictures go on being drawn although nothing moves)
-  if (steps > 0 || turned || redraw || rays.pending) {
-    if (steps > 0 || redraw) {
-      syncBuffers();
+  if (fresh || turned || rays.pending) {
+    if (fresh) {
+      // (something may have been changed without a step: a tear undone, cloth mended)
+      if (steps === 0) taken();
+      present(at);
       stage.renderer.shadowMap.needsUpdate = true;
     }
     redraw = false;
@@ -608,15 +711,15 @@ if (debugOn) ui.setDebug('');
   life, wake, stir, gpu,
   get hair() { return hair; },
   /** whether the loop is going, and how many steps in a row have found nothing moving */
-  get loop() { return { running: asked !== 0, calm, moving: moving(), alive: balance.alive, ...done }; },
+  get loop() { return { running: asked !== 0, calm, moving: moving(), alive: balance.alive, pace, at: shown.at, ...done }; },
   /** the loop as the display would drive it, `n` frames `ms` apart, at once: for checking when it works and when it rests */
   run(n: number, ms = 1000 / 60) {
-    let t = performance.now();
-    const shift = t - last;
+    // (every one of them `ms` after the one before, the first as well)
+    let t = last = performance.now();
     for (let i = 0; i < n; i++) frame((t += ms));
     // (the time made up is taken out again)
     life.until -= t - performance.now();
-    last = performance.now() - shift;
+    last = performance.now();
     return this.loop;
   },
   setPose(side: number, p: Partial<{ flex: number; abd: number; knee: number; twist: number }>) {
@@ -667,7 +770,7 @@ if (debugOn) ui.setDebug('');
   /** advance the simulation synchronously (works even when the page is not animating) */
   tick(n = 1) {
     refineSkin();
-    for (let i = 0; i < n; i++) { simulate(); pointer.update(); }
+    for (let i = 0; i < n; i++) { simulate(); taken(); pointer.update(); }
     syncBuffers();
     cam.update(STEP * n);
     light();

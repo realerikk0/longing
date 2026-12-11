@@ -68,6 +68,8 @@ export class Hosiery {
   private vel: Float32Array;
   private prev: Float32Array;
   private bPrev: Float32Array;
+  /** where the knit lay when the last step began (for pictures between two steps) */
+  get was(): Float32Array { return this.bPrev; }
   private w: Float32Array;
   awake: Uint8Array;
   private pinned: Uint8Array;

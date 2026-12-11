@@ -87,20 +87,29 @@ export class KnitMesh {
     this.sync(hos);
   }
 
-  /** hand the knit as it lies now to the graphics card */
-  sync(hos: Hosiery) {
+  /**
+   * Hand the knit to the graphics card: as it lies now, or (at < 1) as it lay on the way from
+   * `was`, where it was a step ago, to where it is now. Nothing is sent if nothing has changed.
+   */
+  sync(hos: Hosiery, was: Float32Array | null = null, at = 1) {
     const map = this.body.rMap, D = this.data;
     const P = hos.pos, N = hos.nrm, S = hos.stretch, Lw = hos.lengthwise, Al = hos.along;
-    const block = W * 4;
+    const block = W * 4, f = Math.fround;
+    const whole = was === null || at >= 1;
+    let changed = false;
     for (let row = 0, r = 0, a = 0; row < 2 * NR; row++, a += 2 * block) {
       for (let i = 0; i < W; i++, r++, a += 4) {
         const u = map[r], v = u * 3, b = a + block, c = b + block;
-        D[a] = P[v]; D[a + 1] = P[v + 1]; D[a + 2] = P[v + 2];
-        D[b] = N[v]; D[b + 1] = N[v + 1]; D[b + 2] = N[v + 2];
-        D[c] = S[u]; D[c + 1] = Lw[u]; D[c + 2] = Al[u];
+        const x = whole ? P[v] : f(was[v] + (P[v] - was[v]) * at), y = whole ? P[v + 1] : f(was[v + 1] + (P[v + 1] - was[v + 1]) * at), z = whole ? P[v + 2] : f(was[v + 2] + (P[v + 2] - was[v + 2]) * at);
+        if (D[a] !== x || D[a + 1] !== y || D[a + 2] !== z || D[b] !== N[v] || D[b + 1] !== N[v + 1] || D[b + 2] !== N[v + 2] || D[c] !== S[u] || D[c + 1] !== Lw[u] || D[c + 2] !== Al[u]) {
+          changed = true;
+          D[a] = x; D[a + 1] = y; D[a + 2] = z;
+          D[b] = N[v]; D[b + 1] = N[v + 1]; D[b + 2] = N[v + 2];
+          D[c] = S[u]; D[c + 1] = Lw[u]; D[c + 2] = Al[u];
+        }
       }
     }
-    this.texture.needsUpdate = true;
+    if (changed) this.texture.needsUpdate = true;
   }
 }
 
