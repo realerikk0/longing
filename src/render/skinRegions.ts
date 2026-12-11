@@ -103,6 +103,60 @@ export function skinRegions(body: BodyMesh): Float32Array {
 }
 
 /**
+ * What lies under the skin, and how the skin itself is made, from place to place: four more
+ * numbers per vertex.
+ *
+ *   .x  veins     0..1    how plainly the veins under the skin show through it
+ *   .y  marbling  0..1    how plainly the net of small vessels does
+ *   .z  creased   0..1    skin that folds and unfolds all day, coarser and more deeply lined
+ *   .w  ridged    0..1    the thick skin of the sole, with its ridges and without follicles
+ */
+export function skinTissue(body: BodyMesh): Float32Array {
+  const R = body.rest, N = body.restN;
+  const az = DIM.ANKLE[2];
+  const out4 = new Float32Array(body.n * 4);
+  for (let v = 0; v < body.n; v++) {
+    const x = R[v * 3], y = R[v * 3 + 1], z = R[v * 3 + 2];
+    const sg = x < 0 ? -1 : 1, ax = Math.abs(x);
+    const out = N[v * 3] * sg, ny = N[v * 3 + 1], nz = N[v * 3 + 2];
+    const inner = ss(0.1, 0.7, -out), back = ss(0.0, 0.6, -nz), front = ss(0.0, 0.6, nz);
+    const fz = z - az;
+    const leg = 1 - ss(H.crotch, H.crotch + 0.06, y);
+
+    // Veins show where the skin is thin and pale and they lie right under it: the instep, behind
+    // the inner ankle, the hollow of the knee, the inside of the thigh, the groin and the flank
+    // of the belly; a little along the inside of the shin.
+    let veins = 0.1;
+    veins += 0.9 * ss(0.3, 0.75, ny) * (1 - ss(0.085, 0.115, fz)) * (1 - ss(H.ankleJoint + 0.01, H.ankleJoint + 0.06, y)) * ss(0.028, 0.045, y);
+    veins += 0.5 * bell((y - H.malleolusIn) / 0.05, (fz + 0.02) / 0.04) * inner;
+    veins += 0.6 * bell((y - (H.kneeJoint + 0.012)) / 0.06) * back * leg;
+    veins += 0.45 * inner * ss(H.kneeJoint + 0.08, H.kneeJoint + 0.2, y) * leg;
+    veins += 0.3 * inner * (1 - ss(H.kneeJoint - 0.3, H.kneeJoint - 0.08, y)) * ss(H.ankleJoint + 0.04, H.ankleJoint + 0.1, y);
+    veins += 0.35 * (1 - leg) * front * bell((ax - 0.1) / 0.05, (y - (H.crotch + 0.1)) / 0.07);
+
+    // The marbling: on the thighs and the seat above all, less on the calves, hardly on the
+    // shin, the belly and the feet.
+    const thigh = ss(H.kneeJoint + 0.04, H.kneeJoint + 0.12, y) * (1 - ss(H.buttock + 0.02, H.buttock + 0.1, y));
+    const calf = ss(H.ankleJoint + 0.08, H.ankleJoint + 0.16, y) * (1 - ss(H.kneeJoint - 0.1, H.kneeJoint - 0.03, y));
+    const marbling = Math.min(1, thigh * (0.75 + 0.25 * back) + calf * (0.25 + 0.3 * back) + 0.25 * (1 - leg));
+
+    // Creased skin: over the kneecap and under it, the back of the heel and the tendon above it,
+    // the front of the ankle, the knuckles of the toes.
+    let creased = 0.9 * bell((y - (H.patella - 0.004)) / 0.05) * front * leg;
+    creased += 0.6 * bell((y - 0.045) / 0.04, (fz + 0.04) / 0.03);
+    creased += 0.5 * bell((y - (H.ankleJoint + 0.012)) / 0.022, (fz - 0.03) / 0.03) * front;
+    creased += 0.7 * ss(0.085, 0.105, fz) * ss(0.2, 0.7, ny) * (1 - ss(0.045, 0.06, y));
+
+    const ridged = ss(0.2, 0.7, -ny) * (1 - ss(0.018, 0.032, y));
+    out4[v * 4] = Math.min(1, veins);
+    out4[v * 4 + 1] = marbling;
+    out4[v * 4 + 2] = Math.min(1, creased);
+    out4[v * 4 + 3] = ridged;
+  }
+  return out4;
+}
+
+/**
  * How open each vertex of the rest pose is to the sky, given its own leg and the trunk (the
  * other leg moves, so the shader accounts for it frame by frame). Folds and clefts close in:
  * the cleft of the seat, the groin, the gaps between the toes, the navel.

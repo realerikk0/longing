@@ -19,6 +19,7 @@ export interface UIHooks {
   setShadows(on: boolean): void;
   /** the rays from the skin and the floor (render/rays.ts) */
   setRays(on: boolean): void;
+  setHair(on: boolean): void;
   setDebug(on: boolean): void;
   click(): void;
 }
@@ -154,6 +155,7 @@ export class UI {
     setPop.append(this.toggle('高清渲染', true, (on) => hooks.setQuality(on ? 2 : 1)));
     setPop.append(this.toggle('阴影', true, (on) => hooks.setShadows(on)));
     setPop.append(this.toggle('光线追踪', true, (on) => hooks.setRays(on)));
+    setPop.append(this.toggle('汗毛', true, (on) => hooks.setHair(on)));
     setPop.append(this.toggle('性能读数', false, (on) => hooks.setDebug(on)));
     this.root.append(bar, setPop);
     this.bindPopover(gear, setPop);

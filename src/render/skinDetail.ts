@@ -1,19 +1,26 @@
 import * as THREE from 'three';
 
-// The fine relief of skin, as a tile that repeats without a seam.
+// The fine relief of skin, as a tile that repeats without a seam, and what colours it in the small.
 //
-// Skin is a mosaic of small plateaus between furrows half a millimetre apart, with a follicle
-// every millimetre or two sitting on a faint mound, on top of a gentle unevenness a few
-// millimetres across. None of it is modelled in the mesh; the shader bends the normal by the
-// slopes stored here, and where a pixel is too coarse to show the furrows it widens the
-// highlight by the slope it can no longer see (the mean square of the slopes is stored too,
-// so every mip level knows how much it has averaged away).
+// Skin is crossed by fine lines: a few families of them, each running its own way, a little
+// wavy, deeper here and gone there. Where two families cross they cut the surface into small
+// lozenges and triangles, half a millimetre to a millimetre across, and finer lines divide
+// those again. A follicle sits every two millimetres or so, a small pit on a faint mound. All
+// of it lies on a gentle unevenness a few millimetres across. (Cells with walls between them,
+// all of a size, are what leather looks like, not skin.)
+//
+// None of it is modelled in the mesh; the shader bends the normal by the slopes stored here,
+// and where a pixel is too coarse to show the lines it widens the highlight by the slope it can
+// no longer see (the mean square of the slopes is stored too, so every mip level knows how much
+// it has averaged away).
 
 /** side of the tile, metres */
 export const DETAIL_TILE = 0.024;
 const N = 512;
 /** unit of the stored height, metres */
 const H_UNIT = 0.0001;
+/** follicles across the tile: about 17 to the square centimetre */
+const PG = 10;
 
 function mulberry32(seed: number) {
   let a = seed >>> 0;
@@ -26,86 +33,171 @@ function mulberry32(seed: number) {
   };
 }
 
-/** heights of the tile, metres */
-function heights(): Float32Array {
-  const W = DETAIL_TILE;
-  const rnd = mulberry32(0x51c1a);
-  const h = new Float32Array(N * N);
-
-  // plateaus: one feature point per cell of a jittered grid, a little longer one way
-  const GX = 44, GY = 34;
-  const px = new Float32Array(GX * GY), py = new Float32Array(GX * GY);
-  for (let j = 0; j < GY; j++) for (let i = 0; i < GX; i++) {
-    px[j * GX + i] = (i + 0.12 + 0.76 * rnd()) / GX;
-    py[j * GX + i] = (j + 0.12 + 0.76 * rnd()) / GY;
-  }
-  // follicles
-  const PG = 14;
-  const qx = new Float32Array(PG * PG), qy = new Float32Array(PG * PG), qs = new Float32Array(PG * PG);
-  for (let j = 0; j < PG; j++) for (let i = 0; i < PG; i++) {
-    qx[j * PG + i] = (i + 0.1 + 0.8 * rnd()) / PG;
-    qy[j * PG + i] = (j + 0.1 + 0.8 * rnd()) / PG;
-    qs[j * PG + i] = 0.55 + 0.9 * rnd();
-  }
-  // unevenness: two lattices of smooth noise
-  const L1 = 6, L2 = 3;
-  const n1 = new Float32Array(L1 * L1).map(() => rnd() * 2 - 1), n2 = new Float32Array(L2 * L2).map(() => rnd() * 2 - 1);
-  const smooth = (lat: Float32Array, L: number, u: number, v: number) => {
-    const x = u * L, y = v * L, i = Math.floor(x), j = Math.floor(y);
-    let fx = x - i, fy = y - j;
-    fx = fx * fx * fx * (fx * (fx * 6 - 15) + 10);
+/** a smooth unevenness over the tile that repeats with it, -1..1, with L knots across: kept M texels across, read anywhere */
+function field(rnd: () => number, L: number, M = 128) {
+  const lat = new Float32Array(L * L).map(() => rnd() * 2 - 1);
+  const f = new Float32Array(M * M);
+  for (let y = 0; y < M; y++) {
+    const gy = (y / M) * L, j = Math.floor(gy);
+    let fy = gy - j;
     fy = fy * fy * fy * (fy * (fy * 6 - 15) + 10);
-    const i0 = ((i % L) + L) % L, i1 = (i0 + 1) % L, j0 = ((j % L) + L) % L, j1 = (j0 + 1) % L;
-    const a = lat[j0 * L + i0] + (lat[j0 * L + i1] - lat[j0 * L + i0]) * fx;
-    const b = lat[j1 * L + i0] + (lat[j1 * L + i1] - lat[j1 * L + i0]) * fx;
-    return a + (b - a) * fy;
-  };
-
-  const FURROW = 30e-6, FURROW_W = 76e-6, DOME = 9e-6;
-  const PIT = 42e-6, PIT_R = 105e-6, MOUND = 20e-6, MOUND_R = 480e-6;
-  for (let y = 0; y < N; y++) {
-    const v = (y + 0.5) / N, cj = Math.floor(v * GY), pj = Math.floor(v * PG);
-    for (let x = 0; x < N; x++) {
-      const u = (x + 0.5) / N, ci = Math.floor(u * GX);
-      // the two feature points nearest to this texel
-      let d1 = 1e9, d2 = 1e9, x1 = 0, y1 = 0, x2 = 0, y2 = 0;
-      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
-        const i = ci + di, j = cj + dj;
-        const iw = ((i % GX) + GX) % GX, jw = ((j % GY) + GY) % GY;
-        const fx = (px[jw * GX + iw] + (i - iw) / GX - u) * W, fy = (py[jw * GX + iw] + (j - jw) / GY - v) * W;
-        const d = fx * fx + fy * fy;
-        if (d < d1) { d2 = d1; x2 = x1; y2 = y1; d1 = d; x1 = fx; y1 = fy; } else if (d < d2) { d2 = d; x2 = fx; y2 = fy; }
-      }
-      // distance to the line between their plateaus
-      const edge = (d2 - d1) / (2 * Math.hypot(x2 - x1, y2 - y1) + 1e-12);
-      let z = -FURROW * Math.exp(-((edge / FURROW_W) ** 2)) + DOME * Math.min(1, edge / 150e-6);
-      // the nearest follicle: a pit on a mound
-      const pi = Math.floor(u * PG);
-      let r2 = 1e9, sc = 1;
-      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
-        const i = pi + di, j = pj + dj;
-        const iw = ((i % PG) + PG) % PG, jw = ((j % PG) + PG) % PG;
-        const fx = (qx[jw * PG + iw] + (i - iw) / PG - u) * W, fy = (qy[jw * PG + iw] + (j - jw) / PG - v) * W;
-        const d = fx * fx + fy * fy;
-        if (d < r2) { r2 = d; sc = qs[jw * PG + iw]; }
-      }
-      z += sc * (MOUND * Math.exp(-r2 / (MOUND_R * MOUND_R)) - PIT * Math.exp(-r2 / (PIT_R * PIT_R)));
-      z += 16e-6 * smooth(n1, L1, u, v) + 26e-6 * smooth(n2, L2, u, v);
-      h[y * N + x] = z;
+    const j0 = j % L, j1 = (j0 + 1) % L;
+    for (let x = 0; x < M; x++) {
+      const gx = (x / M) * L, i = Math.floor(gx);
+      let fx = gx - i;
+      fx = fx * fx * fx * (fx * (fx * 6 - 15) + 10);
+      const i0 = i % L, i1 = (i0 + 1) % L;
+      const a = lat[j0 * L + i0] + (lat[j0 * L + i1] - lat[j0 * L + i0]) * fx;
+      const b = lat[j1 * L + i0] + (lat[j1 * L + i1] - lat[j1 * L + i0]) * fx;
+      f[y * M + x] = a + (b - a) * fy;
     }
   }
-  return h;
+  /** at (u, v) of the tile, 0..1 */
+  return (u: number, v: number) => {
+    const x = u * M, y = v * M, i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j;
+    const i0 = i & (M - 1), i1 = (i + 1) & (M - 1), j0 = (j & (M - 1)) * M, j1 = ((j + 1) & (M - 1)) * M;
+    const a = f[j0 + i0] + (f[j0 + i1] - f[j0 + i0]) * fx, b = f[j1 + i0] + (f[j1 + i1] - f[j1 + i0]) * fx;
+    return a + (b - a) * fy;
+  };
+}
+
+/** where the follicles of the tile sit (0..1), and how large each is */
+function follicles() {
+  const rnd = mulberry32(0xf011);
+  const at: number[][] = [];
+  for (let j = 0; j < PG; j++) for (let i = 0; i < PG; i++) at.push([(i + 0.08 + 0.84 * rnd()) / PG, (j + 0.08 + 0.84 * rnd()) / PG, 0.55 + 0.9 * rnd()]);
+  return at;
+}
+
+/** add to a tile of n by n texels, around each follicle, what `f` gives at a distance (metres) and for a size, out to `reach` */
+function stamp(out: Float32Array, n: number, reach: number, f: (d2: number, size: number) => number) {
+  const texel = DETAIL_TILE / n, r = Math.ceil(reach / texel);
+  for (const [fu, fv, size] of follicles()) {
+    const cx = fu * n - 0.5, cy = fv * n - 0.5, x0 = Math.round(cx), y0 = Math.round(cy);
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      const ex = (x0 + dx - cx) * texel, ey = (y0 + dy - cy) * texel, d2 = ex * ex + ey * ey;
+      if (d2 > reach * reach) continue;
+      out[(((y0 + dy) % n) + n) % n * n + (((x0 + dx) % n) + n) % n] += f(d2, size);
+    }
+  }
+}
+
+/**
+ * The families of lines. Each runs across the tile a whole number of times each way (so the
+ * tile repeats), `ku` times along u and `kv` along v: its lines lie across (ku, kv), the
+ * tile's side over the length of that apart. Deep and wide in metres; `wave` is how far, in
+ * spacings, the unevenness pushes a line aside.
+ *
+ * (v runs up the body on the legs and the trunk: the two main families lie across the limb
+ * and slanting over it, the way the lines of the thigh and the shin do.)
+ */
+const LINES = [
+  { ku: 7, kv: 33, deep: 17e-6, wide: 68e-6, wave: 0.5 },
+  { ku: 27, kv: -20, deep: 14e-6, wide: 62e-6, wave: 0.5 },
+  { ku: 64, kv: 30, deep: 5.5e-6, wide: 50e-6, wave: 0.45 },
+  { ku: -24, kv: 70, deep: 5e-6, wide: 50e-6, wave: 0.45 },
+  { ku: 52, kv: -55, deep: 4e-6, wide: 48e-6, wave: 0.4 },
+];
+
+/**
+ * Heights of the tile, metres, and how far each place lies down in a line or a pit (`sunk`, zero
+ * or less: the unevenness the lines lie on is not in it).
+ */
+function heights(): { h: Float32Array; sunk: Float32Array } {
+  const rnd = mulberry32(0x51c1a);
+  const h = new Float32Array(N * N), sunk = new Float32Array(N * N);
+  const warpA = field(rnd, 5), warpB = field(rnd, 9), low = field(rnd, 3), mid = field(rnd, 7);
+  const there = LINES.map((_, k) => field(rnd, 4 + k));
+  const lines = LINES.map((l) => {
+    const space = DETAIL_TILE / Math.hypot(l.ku, l.kv);
+    return { ...l, k2: (space / l.wide) ** 2, a: 0.6 + 0.8 * rnd(), b: 0.6 + 0.8 * rnd() };
+  });
+  for (let y = 0; y < N; y++) {
+    const v = (y + 0.5) / N;
+    for (let x = 0; x < N; x++) {
+      const u = (x + 0.5) / N;
+      const wa = warpA(u, v), wb = warpB(u, v);
+      let z = 0;
+      for (let k = 0; k < lines.length; k++) {
+        const l = lines[k];
+        const ph = l.ku * u + l.kv * v + l.wave * (l.a * wa + 0.5 * l.b * wb);
+        const d = ph - Math.round(ph), e = d * d * l.k2;
+        if (e > 7) continue;
+        // (a line is deep along one stretch and all but gone along the next)
+        z -= l.deep * Math.exp(-e) * Math.min(1.5, Math.max(0.12, 0.75 + 1.5 * there[k](u, v)));
+      }
+      sunk[y * N + x] = z;
+      h[y * N + x] = z + 10e-6 * mid(u, v) + 24e-6 * low(u, v) + 1.2e-6 * (rnd() * 2 - 1);
+    }
+  }
+  // the follicles: a pit on a mound
+  const PIT = 30e-6, PIT_R = 85e-6, MOUND = 11e-6, MOUND_R = 380e-6;
+  stamp(h, N, 3 * MOUND_R, (d2, s) => s * (MOUND * Math.exp(-d2 / (MOUND_R * MOUND_R)) - PIT * Math.exp(-d2 / (PIT_R * PIT_R))));
+  stamp(sunk, N, 3 * PIT_R, (d2, s) => -s * PIT * Math.exp(-d2 / (PIT_R * PIT_R)));
+  return { h, sunk };
+}
+
+/**
+ * What colours the skin in the small, as a tile laid like the relief: .r a follicle (each
+ * shows a little darker and redder than the skin around it, a third of a millimetre across),
+ * .g how the pigment is grained, .b how the blood is, .a how the film of oil on the skin is
+ * (each about one half, and uneven over a millimetre and less).
+ */
+export function makeSkinPigment(): THREE.DataTexture {
+  const M = 256;
+  const rnd = mulberry32(0x91e3);
+  const dot = new Float32Array(M * M);
+  stamp(dot, M, 0.0006, (d2, s) => Math.min(1, s) * Math.exp(-d2 / (0.00017 * 0.00017)));
+  // (nothing in it is wider than a millimetre or two: what is uneven over more than that would
+  // be seen to come round again with every tile, and is left to the shader)
+  const grain = [field(rnd, 23), field(rnd, 47)];
+  const blood = [field(rnd, 17), field(rnd, 37)];
+  const oil = [field(rnd, 15), field(rnd, 31)];
+  const data = new Uint8Array(M * M * 4);
+  const byte = (x: number) => Math.round(255 * Math.min(1, Math.max(0, x)));
+  for (let y = 0; y < M; y++) {
+    const v = (y + 0.5) / M;
+    for (let x = 0; x < M; x++) {
+      const u = (x + 0.5) / M, o = (y * M + x) * 4;
+      data[o] = byte(dot[y * M + x]);
+      data[o + 1] = byte(0.5 + 0.3 * grain[0](u, v) + 0.2 * grain[1](u, v));
+      // (the blood shows in specks: more of it in a few places, not less in others)
+      const b = 0.6 * blood[0](u, v) + 0.4 * blood[1](u, v);
+      data[o + 2] = byte(0.45 + 0.3 * b + 0.9 * Math.max(0, b - 0.2));
+      data[o + 3] = byte(0.5 + 0.3 * oil[0](u, v) + 0.2 * oil[1](u, v));
+    }
+  }
+  const texture = new THREE.DataTexture(data, M, M, THREE.RGBAFormat, THREE.UnsignedByteType);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.colorSpace = THREE.NoColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/** a stand-in for the tile of makeSkinPigment until it is made: even skin */
+export function flatSkinPigment(): THREE.DataTexture {
+  const texture = new THREE.DataTexture(new Uint8Array([0, 128, 128, 128]), 1, 1, THREE.RGBAFormat, THREE.UnsignedByteType);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.colorSpace = THREE.NoColorSpace;
+  texture.needsUpdate = true;
+  return texture;
 }
 
 export interface SkinDetail {
-  /** .xy slope of the relief along u and v, .z the mean square of the slope, .w height in units of 0.1 mm */
+  /**
+   * .xy slope of the relief along u and v, .z the mean square of the slope, .w how far the place lies down in a line
+   * or a pit, in units of 0.1 mm, over the tile's mean of that (so from afar, where a pixel takes in many, it is nothing)
+   */
   texture: THREE.DataTexture;
   /** mean square of the slope over the whole tile */
   variance: number;
 }
 
 /** mean square of the slope of the tile, for a stand-in until the tile is made (makeSkinDetail reports the true value) */
-const VARIANCE = 0.0467;
+const VARIANCE = 0.0113;
 
 /**
  * A flat stand-in for the tile, to draw the first frame with: no relief to see, but the
@@ -121,11 +213,11 @@ export function flatSkinDetail(): THREE.DataTexture {
 }
 
 export function makeSkinDetail(maxAnisotropy = 1): SkinDetail {
-  const h = heights();
+  const { h, sunk } = heights();
   const texel = DETAIL_TILE / N;
   let level = new Float32Array(N * N * 4);
   let mean = 0, variance = 0;
-  for (let i = 0; i < N * N; i++) mean += h[i];
+  for (let i = 0; i < N * N; i++) mean += sunk[i];
   mean /= N * N;
   for (let y = 0; y < N; y++) {
     const yu = ((y + 1) % N) * N, yd = ((y + N - 1) % N) * N;
@@ -133,7 +225,7 @@ export function makeSkinDetail(maxAnisotropy = 1): SkinDetail {
       const sx = (h[y * N + ((x + 1) % N)] - h[y * N + ((x + N - 1) % N)]) / (2 * texel);
       const sy = (h[yu + x] - h[yd + x]) / (2 * texel);
       const o = (y * N + x) * 4;
-      level[o] = sx; level[o + 1] = sy; level[o + 2] = sx * sx + sy * sy; level[o + 3] = (h[y * N + x] - mean) / H_UNIT;
+      level[o] = sx; level[o + 1] = sy; level[o + 2] = sx * sx + sy * sy; level[o + 3] = (sunk[y * N + x] - mean) / H_UNIT;
       variance += level[o + 2];
     }
   }
