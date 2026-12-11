@@ -267,7 +267,8 @@ float knitWeight(vec3 rest) {
   float cut = ${f(CROTCH_Y + 0.004)} + 0.105 * smoothstep(0.035, 0.165, ax);
   float brief = smoothstep(cut - 0.003, cut + 0.003, rest.y);
   float seam = (1.0 - smoothstep(0.0008, 0.0022, ax)) * smoothstep(${f(CROTCH_Y - 0.012)}, ${f(CROTCH_Y + 0.004)}, rest.y);
-  float toes = ${f(DIM.ANKLE[2] + 0.108 * FOOT)} - 0.3 * (ax - ${f(DIM.ANKLE[0])});
+  // (the toe cap takes up the front quarter of the foot: it ends a centimetre behind the webs of the toes)
+  float toes = ${f(DIM.ANKLE[2] + 0.135 * FOOT)} - 0.3 * (ax - ${f(DIM.ANKLE[0])});
   float toe = smoothstep(toes - 0.004, toes + 0.004, rest.z) * (1.0 - smoothstep(${f(0.055 * FOOT)}, ${f(0.075 * FOOT)}, rest.y));
   return 1.0 + 1.3 * brief + 2.2 * band + 2.5 * seam + 1.0 * toe;
 }

@@ -174,7 +174,10 @@ ${NAILS}
   float blot = vLow.x;
   vec3 c = diffuseColor.rgb;
   // regions of the body: flushed (in blotches and specks, not evenly), pale or tanned
-  c *= mix(vec3(1.0), vec3(1.0, 0.8, 0.775), clamp(vRegion.x * (0.7 + 0.6 * blot + 0.45 * speck), 0.0, 1.0));
+  // (The thick skin of the sole is full of blood and has no pigment over it: flushed, it goes a
+  // deeper and more orange red than thin skin does; unflushed, it is a little yellow.)
+  c *= mix(vec3(1.0), mix(vec3(1.0, 0.8, 0.775), vec3(1.0, 0.53, 0.46), vTissue.w), clamp(vRegion.x * (0.7 + 0.6 * blot + mix(0.45, 0.12, vTissue.w) * speck), 0.0, 1.0));
+  c *= mix(vec3(1.0), vec3(1.0, 0.96, 0.86), vTissue.w);
   c *= mix(vec3(1.0), vec3(1.07, 1.085, 1.12), max(vRegion.y, 0.0));
   c *= mix(vec3(1.0), vec3(0.92, 0.885, 0.82), max(-vRegion.y, 0.0));
   // Skin owes its colour to two pigments, and neither lies evenly. The blood under it takes
@@ -534,6 +537,6 @@ float skinRay(int i, float g) { return mix(g, i == 0 ? vRt0.g : i == 1 ? vRt1.r 
     frag('#include <dithering_fragment>', `#include <dithering_fragment>
 if (uRtShow > 0) gl_FragColor = vec4(vec3(uRtShow == 1 ? vRt0.r : uRtShow == 2 ? vRt0.g : uRtShow == 3 ? vRt0.b : uRtShow == 4 ? vRt0.a : vRt1.r), 1.0);`);
   };
-  m.customProgramCacheKey = () => 'skin-v26';
+  m.customProgramCacheKey = () => 'skin-v29';
   return { material: m, uniforms };
 }

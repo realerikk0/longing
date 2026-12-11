@@ -272,7 +272,7 @@ ${SURROUND_VERT}`);
 }
 #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'hosiery-v16';
+  m.customProgramCacheKey = () => 'hosiery-v17';
   return { material: m, uniforms };
 }
 
