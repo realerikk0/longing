@@ -1,6 +1,6 @@
 import { NR, NU, type BodyMesh } from './bodyMesh';
 import { H } from './figure';
-import { B, DIM } from './sdf';
+import { B, DIM, overKneecap, sdfNoKneecap } from './sdf';
 import type { Skeleton } from './skeleton';
 import { Lag } from './spring';
 
@@ -18,6 +18,18 @@ const part = (ids: number[], w: number[]): Part => ({ ids: Int32Array.from(ids),
 
 /** where the joints of the pelvis, a thigh and a shin are at rest (+X leg) */
 const DIM_AT = [DIM.PELVIS, DIM.HIP, DIM.KNEE];
+
+/** the knee bent this far (radians), the kneecap has gone all the way over to the shin */
+const CAP_FROM = 0.05, CAP_FULL = 0.6;
+/** from so far bent the flesh behind the knee is pressed up, and so far it stands out at the most (m) */
+const FOLD_FROM = 0.4, FOLD_FULL = 1.5, FOLD_OUT = 0.004;
+/** how wide the swell either side of the fold is along the leg, and how far from the fold its middle lies (m) */
+const FOLD_WIDE = 0.03, FOLD_OFF = 0.028;
+/**
+ * Calf against thigh: from so far bent they can meet, and are pressed flat on each other from
+ * so near the plane between them (m), with this much left between the two skins (m).
+ */
+const MEET_FROM = 0.5, MEET_FULL = 1.2, MEET_NEAR = 0.006, MEET_GAP = 0.0004;
 
 /** how much of the change in the way a lump's weight hangs its stiffness lets through */
 const SAG = 0.15;
@@ -122,6 +134,10 @@ class Lump {
  * - A thigh brought up draws the buttock out over the hip: it lies flatter under it, and the
  *   fold it has over the thigh runs out, where the skin by itself would hang like a pouch.
  * - A foot pointed down bunches the calf up under the knee, most when it carries weight.
+ * - The kneecap is held to the shin by its ligament: as the knee bends it goes down over the end
+ *   of the thigh with the shin, where the skin by itself would spread it over the whole bend.
+ * - Behind a bent knee the flesh of thigh and calf is pressed up either side of the fold, and
+ *   bent far the calf lies flat against the thigh instead of going into it.
  * - Thigh, buttock and calf are soft: they lag behind what moves them, and swing.
  * - The belly goes out and in with the breath.
  * - Under a finger the flesh gives: it dents, with a low rim round the dent, and let go it
@@ -136,6 +152,23 @@ export class Flesh {
   /** the skin under the buttock: per vertex itself, the one above it and the one below, and its share */
   private under: { ids: Int32Array; w: Float32Array }[] = [];
   private calf: Part[] = [];
+  /** the front of the knee: per vertex how far the kneecap raises the skin at rest (m) */
+  private cap: { ids: Int32Array; h: Float32Array }[] = [];
+  /**
+   * The back of the leg either side of the knee: per vertex how far up the leg from the knee it
+   * lies at rest (m, below it negative), and how much it faces backward.
+   */
+  private back: { ids: Int32Array; at: Float32Array; w: Float32Array }[] = [];
+  /** how far behind the knee joint the skin of its hollow lies (m) */
+  private hollow = 0.05;
+  /**
+   * All of a leg that the knee may reshape, each vertex with its neighbours in the grid (before
+   * and after it round the leg, above and below it) and which way round they go; and the stretch
+   * of the vertices that holds them all.
+   */
+  private knee: { ids: Int32Array; nb: Int32Array; turn: Float32Array; from: number; to: number }[] = [];
+  /** the skin of that stretch as it was before the knee reshaped it */
+  private was: Float32Array;
   private lumps: Lump[] = [];
   /** the front of the belly over the waistband: how far out each vertex goes with a full breath (m) */
   private belly: Part;
@@ -151,9 +184,13 @@ export class Flesh {
     const be: number[] = [], bew: number[] = [];
     const yK = DIM.KNEE[1], yA = DIM.ANKLE[1], zH = DIM.HIP[2];
     const yC = R[body.vid(0, 0, body.jCrotch) * 3 + 1];
+    this.was = new Float32Array(body.n * 3);
+    // (the kneecap as body/sdf.ts has it: its middle a little over the landmark)
+    const yP = H.patella + 0.005;
     for (let s = 0; s < 2; s++) {
       const sg = s === 0 ? 1 : -1;
       const se: number[] = [], sew: number[] = [], ca: number[] = [], caw: number[] = [];
+      const kc: number[] = [], kch: number[] = [], bk: number[] = [], bka: number[] = [], bkw: number[] = [];
       const th: number[] = [], thw: number[] = [], gl: number[] = [], glw: number[] = [], cl: number[] = [], clw: number[] = [];
       const un: number[] = [], unw: number[] = [];
       const gc = [0.085, DIM.HIP[1] + 0.006, zH - 0.085];
@@ -189,6 +226,19 @@ export class Flesh {
             unw.push(k);
           }
         }
+        // the knee: its front as far as the kneecap can come, and the back of the leg either
+        // side of it as far as calf and thigh can meet
+        if (v < 2 * NR * NU && wp < 1e-3 && wt + wsn > 0.999) {
+          if (nz > 0 && Math.abs(y - yP) < 0.085) {
+            kc.push(v);
+            kch.push(Math.max(0, sdfNoKneecap(x, y, z)));
+          }
+          if (nz < 0.5 && Math.abs(y - yK) < 0.26) {
+            bk.push(v);
+            bka.push(y - yK);
+            bkw.push(ss(-0.1, 0.6, -nz));
+          }
+        }
         // the calf: its belly under the knee swells, and above the heel it draws in
         const t = (y - yA) / (yK - yA);
         if (wsn > 0.5 && nz < 0 && t > 0.1 && t < 1.05) {
@@ -213,6 +263,29 @@ export class Flesh {
       this.seat.push(part(se, sew));
       this.under.push(part(un, unw));
       this.calf.push(part(ca, caw));
+      this.cap.push({ ids: Int32Array.from(kc), h: Float32Array.from(kch) });
+      this.back.push({ ids: Int32Array.from(bk), at: Float32Array.from(bka), w: Float32Array.from(bkw) });
+      // every vertex of the two, once, with its neighbours
+      const all = Array.from(new Set([...kc, ...bk])).sort((a, b) => a - b);
+      const nb = new Int32Array(all.length * 4), turn = new Float32Array(all.length);
+      let lo = Infinity, hi = -Infinity;
+      for (let k = 0; k < all.length; k++) {
+        const v = all[k], i = body.colOf[v], j = body.rowOf[v];
+        const q = [body.vid(s, i - 1, j), body.vid(s, i + 1, j), body.vid(s, i, j - 1), body.vid(s, i, j + 1)];
+        nb.set(q, k * 4);
+        for (const u of [v, ...q]) { lo = Math.min(lo, u); hi = Math.max(hi, u); }
+        const [a, b, c, d] = q.map((u) => u * 3);
+        const ux = R[b] - R[a], uy = R[b + 1] - R[a + 1], uz = R[b + 2] - R[a + 2];
+        const vx = R[d] - R[c], vy = R[d + 1] - R[c + 1], vz = R[d + 2] - R[c + 2];
+        turn[k] = (uy * vz - uz * vy) * N[v * 3] + (uz * vx - ux * vz) * N[v * 3 + 1] + (ux * vy - uy * vx) * N[v * 3 + 2] < 0 ? -1 : 1;
+      }
+      this.knee.push({ ids: Int32Array.from(all), nb, turn, from: lo, to: hi + 1 });
+      if (s === 0) {
+        // the hollow of the knee: the skin right behind the joint
+        let far = 0;
+        for (let k = 0; k < bk.length; k++) if (Math.abs(bka[k]) < 0.008) far = Math.max(far, DIM.KNEE[2] - R[bk[k] * 3 + 2]);
+        if (far > 0.02) this.hollow = far;
+      }
       const from = (bone: number, p: number[]) => [p[0] * sg - DIM_AT[bone][0] * sg, p[1] - DIM_AT[bone][1], p[2] - DIM_AT[bone][2]];
       this.lumps.push(
         new Lump(1 + s * 3, from(1, [0.08, (yK + yC) / 2 + 0.03, -0.02]), 2 * Math.PI * 4.0, 0.32, 0.004, part(th, thw)),
@@ -283,6 +356,93 @@ export class Flesh {
     this.still = false;
   }
 
+  /**
+   * What a bent knee does to the skin round it (see the class). The skin's own way of facing is
+   * kept and turned by as much as its shape has changed: by the difference between the way the
+   * mesh faces now and the way it faced before.
+   */
+  private bendKnee(skel: Skeleton, s: number, pos: Float32Array, nrm: Float32Array) {
+    const R = skel.R, o = skel.o, rO = skel.restO, bend = skel.leg[s].knee;
+    const bT = 1 + s * 3, bS = 2 + s * 3, bF = 3 + s * 3, sg = s === 0 ? 1 : -1;
+    const patch = this.knee[s], was = this.was;
+    was.set(pos.subarray(patch.from * 3, patch.to * 3), patch.from * 3);
+
+    // ---- the kneecap goes with the shin
+    {
+      const w = ss(CAP_FROM, CAP_FULL, bend), { ids, h } = this.cap[s], q = bS * 9;
+      const ox = o[bS * 3], oy = o[bS * 3 + 1], oz = o[bS * 3 + 2];
+      for (let k = 0; k < ids.length; k++) {
+        const i = ids[k] * 3, nx = nrm[i], ny = nrm[i + 1], nz = nrm[i + 2], h0 = h[k];
+        // the skin without its kneecap, taken back to where the shin was at rest (on the +X leg)
+        const dx = pos[i] - nx * h0 - ox, dy = pos[i + 1] - ny * h0 - oy, dz = pos[i + 2] - nz * h0 - oz;
+        const over = overKneecap(
+          sg * (R[q] * dx + R[q + 3] * dy + R[q + 6] * dz + rO[bS * 3]),
+          R[q + 1] * dx + R[q + 4] * dy + R[q + 7] * dz + rO[bS * 3 + 1],
+          R[q + 2] * dx + R[q + 5] * dy + R[q + 8] * dz + rO[bS * 3 + 2],
+          sg * (R[q] * nx + R[q + 3] * ny + R[q + 6] * nz),
+          R[q + 1] * nx + R[q + 4] * ny + R[q + 7] * nz,
+          R[q + 2] * nx + R[q + 5] * ny + R[q + 8] * nz,
+        );
+        const c = w * (over - h0);
+        pos[i] += nx * c; pos[i + 1] += ny * c; pos[i + 2] += nz * c;
+      }
+    }
+
+    // ---- behind it the flesh is pressed up either side of the fold, and calf lies against thigh
+    if (bend > FOLD_FROM) {
+      const kx = o[bS * 3], ky = o[bS * 3 + 1], kz = o[bS * 3 + 2];
+      // the ways up the thigh and down the shin; the plane between them, and the way into the bend
+      let tx = o[bT * 3] - kx, ty = o[bT * 3 + 1] - ky, tz = o[bT * 3 + 2] - kz;
+      let ax = o[bF * 3] - kx, ay = o[bF * 3 + 1] - ky, az = o[bF * 3 + 2] - kz;
+      const tl = 1 / Math.hypot(tx, ty, tz), al = 1 / Math.hypot(ax, ay, az);
+      tx *= tl; ty *= tl; tz *= tl; ax *= al; ay *= al; az *= al;
+      let mx = tx - ax, my = ty - ay, mz = tz - az, ix = tx + ax, iy = ty + ay, iz = tz + az;
+      const ml = 1 / Math.hypot(mx, my, mz), il = 1 / Math.max(1e-9, Math.hypot(ix, iy, iz));
+      mx *= ml; my *= ml; mz *= ml; ix *= il; iy *= il; iz *= il;
+      // the fold lies where the backs of thigh and shin run into each other: so far from the knee
+      const fold = Math.min(0.14, this.hollow * Math.tan(bend / 2)) + FOLD_OFF;
+      const out = FOLD_OUT * ss(FOLD_FROM, FOLD_FULL, bend), near = MEET_NEAR * ss(MEET_FROM, MEET_FULL, bend);
+      const { ids, at, w } = this.back[s];
+      for (let k = 0; k < ids.length; k++) {
+        const i = ids[k] * 3, side = at[k] >= 0 ? 1 : -1;
+        if (out > 0 && w[k] > 0) {
+          const u = (Math.abs(at[k]) - fold) / FOLD_WIDE, c = out * w[k] * Math.exp(-u * u);
+          pos[i] += nrm[i] * c; pos[i + 1] += nrm[i + 1] * c; pos[i + 2] += nrm[i + 2] * c;
+        }
+        if (near <= 0) continue;
+        const dx = pos[i] - kx, dy = pos[i + 1] - ky, dz = pos[i + 2] - kz;
+        // (only behind the joint: in front of it there is nothing to meet)
+        const reach = near * ss(0.005, 0.03, dx * ix + dy * iy + dz * iz);
+        const d = side * (dx * mx + dy * my + dz * mz);
+        if (reach < 1e-6 || d >= reach) continue;
+        // what would lie beyond the plane comes to lie on it, and eases into that from `reach` off
+        const gap = MEET_GAP * (reach / MEET_NEAR), c = side * (gap + (reach - gap) * Math.exp((d - reach) / (reach - gap)) - d);
+        pos[i] += mx * c; pos[i + 1] += my * c; pos[i + 2] += mz * c;
+      }
+    }
+
+    // ---- and the skin faces the way its new shape does
+    const { ids, nb, turn } = patch;
+    for (let k = 0; k < ids.length; k++) {
+      const i = ids[k] * 3, a = nb[k * 4] * 3, b = nb[k * 4 + 1] * 3, c = nb[k * 4 + 2] * 3, d = nb[k * 4 + 3] * 3;
+      let ux = was[b] - was[a], uy = was[b + 1] - was[a + 1], uz = was[b + 2] - was[a + 2];
+      let vx = was[d] - was[c], vy = was[d + 1] - was[c + 1], vz = was[d + 2] - was[c + 2];
+      let gx = uy * vz - uz * vy, gy = uz * vx - ux * vz, gz = ux * vy - uy * vx;
+      const g0 = Math.hypot(gx, gy, gz);
+      ux = pos[b] - pos[a]; uy = pos[b + 1] - pos[a + 1]; uz = pos[b + 2] - pos[a + 2];
+      vx = pos[d] - pos[c]; vy = pos[d + 1] - pos[c + 1]; vz = pos[d + 2] - pos[c + 2];
+      const hx = uy * vz - uz * vy, hy = uz * vx - ux * vz, hz = ux * vy - uy * vx;
+      const g1 = Math.hypot(hx, hy, hz);
+      // (skin folded flat on itself faces no way that could be told)
+      if (g0 < 1e-9 || g1 < 1e-9) continue;
+      const t = turn[k];
+      const nx = nrm[i] + t * (hx / g1 - gx / g0), ny = nrm[i + 1] + t * (hy / g1 - gy / g0), nz = nrm[i + 2] + t * (hz / g1 - gz / g0);
+      const nl = Math.hypot(nx, ny, nz);
+      if (nl < 0.2) continue;
+      nrm[i] = nx / nl; nrm[i + 1] = ny / nl; nrm[i + 2] = nz / nl;
+    }
+  }
+
   /** the skin as the skeleton leaves it (positions and normals), put right */
   shape(skel: Skeleton, pos: Float32Array, nrm: Float32Array, dt: number) {
     const R = skel.R, o = skel.o;
@@ -345,6 +505,9 @@ export class Flesh {
         pos[i] += dx * c; pos[i + 1] += dy * c; pos[i + 2] += dz * c;
       }
     }
+
+    // ---- the knee, bent
+    for (let s = 0; s < 2; s++) if (skel.leg[s].knee > CAP_FROM) this.bendKnee(skel, s, pos, nrm);
 
     // ---- the belly goes out with the breath
     if (this.breath > 1e-4) {

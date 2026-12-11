@@ -391,6 +391,9 @@ LF('shin', makeLoft(0, ANKLE_TOP - ANKLE_DOME, DIM.KNEE[1] + KNEE_DOME, (y) =>
   shrink(legSection(y), y > DIM.KNEE[1] ? dome((y - DIM.KNEE[1]) / KNEE_DOME) : y < ANKLE_TOP ? dome((ANKLE_TOP - y) / ANKLE_DOME) : 1)), 1e-6);
 // kneecap: a soft, rounded plate in the middle of the front of the knee. It comes after the shin
 // so that it blends into both halves of the knee alike.
+const KNEECAP_P = raw.length / STRIDE;
+/** a primitive that sdfRest passes over (-1: none): see sdfNoKneecap */
+let LEFT_OUT = -1;
 {
   const zf = curve(LEG_K, H.patella)[3];
   // (set a little high: with the hollow under the knee, the proudest point comes out lower than the plate's middle)
@@ -674,6 +677,7 @@ export function sdfRest(x: number, y: number, z: number, mask: number, noToes = 
     const g = P[o + 11];
     if (g !== 0 && !(mask & g)) continue;
     if (noToes && P[o] === 3) continue;
+    if (p === LEFT_OUT) continue;
     if (y < P[o + 12] - 0.07 || y > P[o + 13] + 0.07) continue;
     const b = p * 7, q = BOX[b + 6];
     if (q > 0) {
@@ -696,6 +700,36 @@ export function sdfRest(x: number, y: number, z: number, mask: number, noToes = 
 
 export function sdfSide(x: number, y: number, z: number): number {
   return sdfRest(x, y, z, 1);
+}
+
+/**
+ * The +X leg at rest as it would be without its kneecap. A bent knee takes the kneecap along
+ * with the shin (body/flesh.ts): for that the skin has to be known without it.
+ */
+export function sdfNoKneecap(x: number, y: number, z: number): number {
+  LEFT_OUT = KNEECAP_P;
+  const d = sdfRest(x, y, z, 1);
+  LEFT_OUT = -1;
+  return d;
+}
+
+/**
+ * How far the skin stands out over the kneecap, along the way n from a point p of the +X leg
+ * without it (both in the rest pose's coordinates): the kneecap joined to a skin that is flat
+ * there and faces along n, with the blend it has in the body. 0 where the kneecap is out of reach.
+ */
+export function overKneecap(px: number, py: number, pz: number, nx: number, ny: number, nz: number): number {
+  const o = KNEECAP_P * STRIDE, k = P[o + 2];
+  const cx = px - P[o + 3], cy = py - P[o + 4], cz = pz - P[o + 5], rx = P[o + 6], ry = P[o + 7], rz = P[o + 8];
+  if (sdEllipsoid(cx, cy, cz, rx, ry, rz) >= k) return 0;
+  // the skin is at height t over the flat where the two distances, joined, come to nothing
+  let lo = 0, hi = 0.03;
+  for (let i = 0; i < 14; i++) {
+    const t = (lo + hi) / 2;
+    if (meet(t, sdEllipsoid(cx + nx * t, cy + ny * t, cz + nz * t, rx, ry, rz), k, o) < 0) lo = t;
+    else hi = t;
+  }
+  return (lo + hi) / 2;
 }
 
 /** the +X foot on its own: equal to the body's distance wherever nothing but the foot is near */
