@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { DIM, TOES, toeAt } from '../body/sdf';
-import { H } from '../body/figure';
+import { H, STANCE } from '../body/figure';
 import { DETAIL_TILE } from './skinDetail';
 import { LIGHT_SIN, SCATTER_PARS, flatScatterLUT } from './skinScatter';
 import { RAY_W } from './rays';
@@ -14,9 +14,12 @@ const NAILS = TOES.map((t) => {
   return `  {
     vec2 dn = vec2((rp.x - sx * ${f(t.tx)}) / ${f(a)}, (rp.z - ${f(t.tz + 0.22 * t.rt)}) / ${f(b)});
     vec2 d3 = dn * dn * abs(dn);
-    float m = (1.0 - smoothstep(0.82, 1.0, pow(d3.x + d3.y, 0.3333))) * smoothstep(${f(t.ty + 0.3 * t.rt)}, ${f(t.ty + 0.5 * t.rt)}, rp.y);
+    float rr = pow(d3.x + d3.y, 0.3333), top = smoothstep(${f(t.ty + 0.3 * t.rt)}, ${f(t.ty + 0.5 * t.rt)}, rp.y);
+    float m = (1.0 - smoothstep(0.82, 1.0, rr)) * top;
     nail = max(nail, m);
     nailEdge = max(nailEdge, m * smoothstep(0.5, 0.9, dn.y));
+    nailMoon = max(nailMoon, m * (1.0 - smoothstep(0.5, 0.72, length(vec2(dn.x * 0.8, dn.y + 1.15)))));
+    nailFold = max(nailFold, smoothstep(0.84, 0.98, rr) * (1.0 - smoothstep(1.02, 1.3, rr)) * top * (1.0 - smoothstep(0.35, 0.8, dn.y)));
   }`;
 }).join('\n');
 // the creases between neighbouring toes, as lines in the rest pose: light does not reach into them
@@ -33,6 +36,68 @@ const CREASES = [0, 1, 2, 3].map((k) => {
     crease = max(crease, (1.0 - smoothstep(0.0001, 0.002, dc)) * run);
   }`;
 }).join('\n');
+
+// The knuckles of the toes: two or three fine creases across the top of each, over its joint,
+// bowed back at their ends and none of them quite straight.
+const KNUCKLES = TOES.map((t, k) => {
+  const lines = k === 0 ? [-0.0042, -0.0021, 0.0002] : [-0.0026, -0.0008];
+  const deep = [1, 0.7, 0.5];
+  return `  {
+    float dx = p.x - ${f(t.mx)};
+    float w = (1.0 - smoothstep(${f(0.4 * t.rm)}, ${f(0.95 * t.rm)}, abs(dx))) * smoothstep(${f(t.my)}, ${f(t.my + 0.35 * t.rm)}, p.y);
+    float z = p.z - ${f(t.mz)} + ${f(0.0007 / (t.rm * t.rm))} * dx * dx - 0.0007 * (vnoise(vec3(p.x * 420.0, ${f(k * 3.1)}, 0.5)) - 0.5);
+    h -= w * ${f(k === 0 ? 0.00008 : 0.00006)} * (${lines.map((l, i) => `${f(deep[i])} * exp(-(z - ${f(l)}) * (z - ${f(l)}) / 3.6e-7)`).join(' + ')});
+  }`;
+}).join('\n');
+// Where the skin folds and unfolds all day it keeps the folds. Heights in metres.
+const KNEE_AT = [STANCE.knee + 0.004, H.patella], HOLLOW_Y = H.kneeJoint + 0.01;
+const CREASE_PARS = /* glsl */ `
+// Over the knee of a straight leg, across (.x) and up (.y) from the middle of the kneecap: the
+// slack skin lies in three shallow folds over the kneecap, drooping at their ends, with a fine
+// crinkle between them.
+float kneeH(vec2 p, float side) {
+  float x2 = p.x * p.x, h = 0.0;
+  float wob = 0.0009 * sin(p.x * 95.0 + 4.0 * side) + 0.0005 * sin(p.x * 260.0 + 1.3 + side);
+  float d = p.y - 0.035 + 9.0 * x2 + wob;
+  h -= 0.00010 * exp(-d * d / 3.2e-6) * exp(-x2 / (0.024 * 0.024));
+  d = p.y - 0.025 + 11.0 * x2 - 0.8 * wob;
+  h -= 0.00013 * exp(-d * d / 3.6e-6) * exp(-(p.x - 0.004) * (p.x - 0.004) / (0.019 * 0.019));
+  d = p.y - 0.016 + 13.0 * x2 + 0.6 * wob;
+  h -= 0.00008 * exp(-d * d / 2.6e-6) * exp(-(p.x + 0.003) * (p.x + 0.003) / (0.013 * 0.013));
+  float crinkle = vnoise(vec3(p.x * 230.0, p.y * 1000.0, 7.0 * side)) + 0.5 * vnoise(vec3(p.x * 520.0 + 3.0, p.y * 2100.0, 3.0 * side));
+  return h + 0.00002 * (crinkle - 0.75) * exp(-x2 / (0.03 * 0.03) - (p.y - 0.005) * (p.y - 0.005) / (0.045 * 0.045));
+}
+// The hollow of the knee, across and up from its middle: the crease the knee bends in, and a fainter one under it.
+float hollowH(vec2 p) {
+  float x2 = p.x * p.x, d = p.y - 0.0013 * sin(p.x * 130.0) - 4.0 * x2;
+  float run = 0.55 + 0.9 * vnoise(vec3(p.x * 110.0, 3.0, 1.0));
+  float h = -0.00012 * run * exp(-d * d / 3.4e-6) * exp(-x2 / (0.026 * 0.026));
+  d = p.y + 0.012 + 0.001 * sin(p.x * 170.0 + 2.0) - 3.0 * x2;
+  return h - 0.00006 * (1.6 - run) * exp(-d * d / 2.2e-6) * exp(-x2 / (0.017 * 0.017));
+}
+// The tops of the toes of the +X foot, over (x, y, z) of the rest pose.
+float toeH(vec3 p) {
+  float h = 0.0;
+${KNUCKLES}
+  return h;
+}
+// Moles and freckles: a grid over the body has one in a few of its cells, of its own size and
+// darkness, and wholly inside its cell, so that a place has only its own cell to ask.
+// .x how much of a mole this place is, .y which shade (0..1).
+vec2 skinMole(vec3 p) {
+  vec3 g = p * ${f(1 / 0.024)}, id = floor(g);
+  float pick = hash31(id + 17.3);
+  if (pick > 0.22) return vec2(0.0);
+  float size = hash31(id + 2.9);
+  float r = 0.00045 + 0.0016 * size * size * size;
+  float d = length(id + 0.1 + 0.8 * vec3(hash31(id), hash31(id + 5.1), hash31(id + 9.7)) - g) * 0.024;
+  return vec2(1.0 - smoothstep(0.55 * r, r, d), fract(pick * 41.0));
+}
+// a vein, as a line where a smooth unevenness passes its middle
+float veinLine(vec3 p) {
+  return 1.0 - smoothstep(0.0, 0.14, abs(vnoise(p) - 0.5));
+}
+`;
 
 // The belly, finer than the mesh can carry it: heights in metres over (x, height above the navel)
 // of the front of the rest pose. The navel is a bowl taller than wide whose upper rim hangs over
@@ -77,11 +142,13 @@ const SKIN_COLOR = /* glsl */ `
   float sx = rp.x < 0.0 ? -1.0 : 1.0;
   float crease = 0.0;
 ${CREASES}
-  // toenails: a smoother, paler plate on top of every toe tip
-  float nail = 0.0, nailEdge = 0.0;
+  // toenails: a smoother, paler plate on top of every toe tip, in a fold of skin, with a pale
+  // half-moon at its root
+  float nail = 0.0, nailEdge = 0.0, nailMoon = 0.0, nailFold = 0.0;
 ${NAILS}
+  skNail = nail;
 
-  // fine relief, projected along the three axes of the rest pose
+  // fine relief, and what colours the skin in the small, projected along the three axes of the rest pose
   vec3 tw = pow(abs(normalize(vRestN)), vec3(4.0));
   tw /= tw.x + tw.y + tw.z;
   vec3 q = rp * ${f(1 / DETAIL_TILE)}, q2 = q * ${f(COARSE)};
@@ -94,30 +161,59 @@ ${NAILS}
   float all = tw.x * ax.z + tw.y * ay.z + tw.z * az.z + ${f(COARSE_SHARE * COARSE_SHARE)} * (tw.x * bx.z + tw.y * by.z + tw.z * bz.z);
   skLost = max(all - (tw.x * dot(gx, gx) + tw.y * dot(gy, gy) + tw.z * dot(gz, gz)), 0.0) * smooth_;
   float relief = (tw.x * ax.w + tw.y * ay.w + tw.z * az.w) * smooth_;
+  vec4 pg = tw.x * texture2D(uPigment, q.zy) + tw.y * texture2D(uPigment, q.xz) + tw.z * texture2D(uPigment, q.xy);
+  vec4 pg2 = tw.x * texture2D(uPigment, turn * q2.zy) + tw.y * texture2D(uPigment, turn * q2.xz) + tw.z * texture2D(uPigment, turn * q2.xy);
+  float follicle = pg.r * smooth_ * (1.0 - vTissue.w);
+  float grain = pg.g - 0.5 + 0.7 * (pg2.g - 0.5), speck = pg.b - 0.5 + 0.8 * (pg2.b - 0.5), oil = pg.a + pg2.a - 1.0;
+  // creased skin is lined more deeply, skin drawn tight over bone less
+  skDeep = (1.0 + 0.9 * vTissue.z - 0.3 * max(vRegion.z, 0.0)) * smooth_;
+  // the lines and pits hold no gloss
+  skCavity = clamp(1.0 + 2.2 * relief * skDeep, 0.35, 1.15);
 
   float mott = fbm3(rp * 46.0);
-  float mott2 = fbm3(rp * 13.0 + 4.0);
+  float blot = vLow.x;
   vec3 c = diffuseColor.rgb;
-  // regions of the body: flushed, pale or tanned
-  c *= mix(vec3(1.0), vec3(1.0, 0.8, 0.775), clamp(vRegion.x * (0.8 + 0.4 * mott2), 0.0, 1.0));
+  // regions of the body: flushed (in blotches and specks, not evenly), pale or tanned
+  c *= mix(vec3(1.0), vec3(1.0, 0.8, 0.775), clamp(vRegion.x * (0.7 + 0.6 * blot + 0.45 * speck), 0.0, 1.0));
   c *= mix(vec3(1.0), vec3(1.07, 1.085, 1.12), max(vRegion.y, 0.0));
   c *= mix(vec3(1.0), vec3(0.92, 0.885, 0.82), max(-vRegion.y, 0.0));
   // Skin owes its colour to two pigments, and neither lies evenly. The blood under it takes
-  // green and blue: here and there a blotch a few centimetres across is redder. Melanin takes
-  // blue most: the tan is a little uneven over a hand's breadth, and stippled finely.
+  // green and blue: here and there a blotch a few centimetres across is redder, the small
+  // vessels show as a faint net a finger's breadth wide where the skin is thin over fat, and
+  // closer still the blood lies in specks. Melanin takes blue most: the tan is a little uneven
+  // over a hand's breadth, and grained finely.
   // (Less of either than the average would turn the tone grey or green, not paler: the
   // unevenness is mostly more blood, not less.)
-  float blood = 0.1 * smoothstep(0.4, 0.75, fbm3(rp * 9.0 + 4.0)) + 0.16 * (mott - 0.5);
-  float mel = 0.3 * (fbm3(rp * 6.0 + 11.0) - 0.5) + 0.2 * (fbm3(rp * 260.0 + 5.0) - 0.5);
+  vec3 wob = vWob;
+  float net = 1.0 - smoothstep(0.02, 0.15, abs(vnoise(rp * 52.0 + 1.6 * wob + 40.0) - 0.5));
+  float blood = 0.1 * smoothstep(0.4, 0.75, blot) + 0.16 * (mott - 0.5) + 0.1 * speck + 0.08 * (net - 0.3) * vTissue.y * (0.4 + 1.2 * blot);
+  float mel = 0.3 * (vLow.y - 0.5) + 0.14 * grain;
   c *= exp(-uChroma * (vec3(0.04, 0.6, 0.5) * blood + vec3(0.3, 0.5, 0.8) * mel));
+  // A vein under thin skin takes the red that goes deep enough to meet it and leaves the rest:
+  // a soft line, bluer and greener than the skin beside it. They run along the limb.
+  if (vTissue.x > 0.03) {
+    float along = smoothstep(0.1, 0.06, rp.y);
+    float vein = mix(veinLine(rp * vec3(36.0, 9.0, 36.0) + 1.5 * wob), veinLine(rp * vec3(44.0, 44.0, 12.0) + 1.2 * wob + 5.0), along);
+    vein *= smoothstep(0.3, 0.6, vLow.z) * vTissue.x;
+    c *= 1.0 - uChroma * vein * vec3(0.1, 0.035, 0.012);
+  }
+  // each follicle shows a little darker and redder; a mole is brown, some nearly black
+  c *= 1.0 - uChroma * follicle * vec3(0.05, 0.12, 0.11);
+  vec2 mole = skinMole(rp);
+  c = mix(c, c * mix(vec3(0.66, 0.46, 0.36), vec3(0.36, 0.22, 0.16), mole.y), mole.x * smooth_ * min(uChroma, 1.0));
   // furrows and pits hold less light and show more of the blood under them
-  c *= 1.0 + clamp(relief, -0.6, 0.3) * vec3(0.1, 0.16, 0.18) * uCavity;
+  c *= 1.0 + clamp(relief * skDeep, -0.6, 0.3) * vec3(0.1, 0.16, 0.18) * uCavity;
   c = mix(c, c * vec3(1.03, 0.9, 0.89) + 0.025, nail * 0.8);
+  c = mix(c, c * 1.05 + 0.05, nailMoon * 0.55);
   c = mix(c, vec3(0.93, 0.86, 0.82), nail * nailEdge * 0.55);
+  c *= mix(vec3(1.0), vec3(0.86, 0.72, 0.7), nailFold);
   diffuseColor.rgb = c;
-  roughnessMod = (mott - 0.5) * 0.08 - 0.13 * vRegion.z - 0.24 * nail;
+  roughnessMod = (mott - 0.5) * 0.08 - 0.13 * vRegion.z - 0.24 * nail - 0.03 * oil + 0.06 * mole.x;
+  skOil = 1.0 + 0.5 * oil + 0.8 * (mott - 0.5);
   // (what hides the sky in the small, which the rays from the vertices do not find: render/rays.ts)
-  skinFine = 1.0 - 0.5 * crease * step(rp.y, 0.034);
+  skinFine = (1.0 - 0.5 * crease * step(rp.y, 0.034)) * (1.0 - 0.35 * nailFold);
+  // how much of the rest pose a pixel spans: what is finer than that is left out
+  float span = length(fwidth(rp));
   // the belly (bellyH)
   if (rp.z > 0.02 && rp.y > ${f(H.crotch)} && abs(rp.x) < 0.17) {
     vec2 bp = vec2(rp.x, rp.y - ${f(DIM.NAVEL_Y)});
@@ -134,6 +230,32 @@ ${NAILS}
     float w = 1.0 - smoothstep(-0.055, -0.03, rp.z);
     skGradM += (w / 0.0006) * vec3(backH(rp.xy + vec2(0.0003, 0.0)) - backH(rp.xy - vec2(0.0003, 0.0)), backH(rp.xy + vec2(0.0, 0.0003)) - backH(rp.xy - vec2(0.0, 0.0003)), 0.0);
     skinFine *= 1.0 + 30.0 * w * backH(rp.xy);
+  }
+  // the folds over the knee (kneeH) and in its hollow (hollowH)
+  if (abs(rp.y - ${f(H.patella)}) < 0.07 && span < 0.004) {
+    float fade = 1.0 - smoothstep(0.0015, 0.004, span);
+    vec2 kp = vec2(abs(rp.x) - ${f(KNEE_AT[0])}, rp.y - ${f(KNEE_AT[1])});
+    float front = smoothstep(0.0, 0.03, rp.z - ${f(DIM.KNEE[2])}) * fade;
+    if (front > 0.0) {
+      float h0 = kneeH(kp, sx);
+      skGradM += (front / 0.0003) * vec3(sx * (kneeH(kp + vec2(0.0003, 0.0), sx) - h0), kneeH(kp + vec2(0.0, 0.0003), sx) - h0, 0.0);
+      skinFine *= 1.0 + 900.0 * front * min(h0, 0.0);
+    }
+    float back = smoothstep(0.0, 0.03, ${f(DIM.KNEE[2])} - rp.z) * fade;
+    if (back > 0.0) {
+      vec2 hp = vec2(abs(rp.x) - ${f(STANCE.knee)}, rp.y - ${f(HOLLOW_Y)});
+      float h0 = hollowH(hp);
+      skGradM += (back / 0.0003) * vec3(sx * (hollowH(hp + vec2(0.0003, 0.0)) - h0), hollowH(hp + vec2(0.0, 0.0003)) - h0, 0.0);
+      skinFine *= 1.0 + 1100.0 * back * h0;
+    }
+  }
+  // the knuckles of the toes (toeH)
+  if (rp.y < 0.045 && rp.z > ${f(DIM.ANKLE[2] + 0.1)} && span < 0.002) {
+    float fade = (1.0 - smoothstep(0.0008, 0.002, span)) * smooth_;
+    vec3 tp = vec3(abs(rp.x), rp.yz);
+    float h0 = toeH(tp);
+    skGradM += (fade / 0.0002) * vec3(sx * (toeH(tp + vec3(0.0002, 0.0, 0.0)) - h0), 0.0, toeH(tp + vec3(0.0, 0.0, 0.0002)) - h0);
+    skinFine *= 1.0 + 1800.0 * fade * h0;
   }
   if (uHosOn > 0.5) {
     // What the tights keep from this pixel of skin is what lies over it in the picture
@@ -174,14 +296,15 @@ const SKIN_NORMAL = /* glsl */ `
   vec3 e1 = rX * inversesqrt(max(dot(rX, rX), 1e-24)), E1 = sX * inversesqrt(max(dot(sX, sX), 1e-24));
   vec3 e2 = rY - dot(rY, e1) * e1, E2 = sY - dot(sY, E1) * E1;
   float taut = sqrt(dot(E2, E2) * dot(sX, sX) / max(dot(e2, e2) * dot(rX, rX), 1e-30));
-  float keep = uRelief * clamp(inversesqrt(max(taut, 1e-6)), 0.6, 1.0);
+  float slack = clamp(inversesqrt(max(taut, 1e-6)), 0.6, 1.0);
+  float keep = uRelief * slack * skDeep;
   e2 *= inversesqrt(max(dot(e2, e2), 1e-24));
   E2 *= inversesqrt(max(dot(E2, E2), 1e-24));
-  vec3 gMicro = dot(skGrad, e1) * E1 + dot(skGrad, e2) * E2, gMeso = dot(skGradM, e1) * E1 + dot(skGradM, e2) * E2;
-  normal = tiltBy(normalize(normal - keep * (gMicro + gMeso)), skBulge);
+  vec3 gMicro = keep * (dot(skGrad, e1) * E1 + dot(skGrad, e2) * E2), gMeso = uRelief * slack * (dot(skGradM, e1) * E1 + dot(skGradM, e2) * E2);
+  normal = tiltBy(normalize(normal - gMicro - gMeso), skBulge);
   // Light that comes out of the skin has spread under it over a millimetre or more: the
   // furrows and pores, a tenth of that, are all but gone from it. Only the gloss on top shows them.
-  skDN = tiltBy(normalize(skN - keep * (gMeso + uDiffDetail * gMicro)), skBulge);
+  skDN = tiltBy(normalize(skN - gMeso - uDiffDetail * gMicro), skBulge);
   // how sharply the skin is curved here, 1/mm (the change of its normal over its own length)
   vec3 nX = dFdx(skN), nY = dFdy(skN);
   skCurv = 0.001 * max(length(nX) * inversesqrt(max(dot(sX, sX), 1e-14)), length(nY) * inversesqrt(max(dot(sY, sY), 1e-14)));
@@ -211,18 +334,20 @@ const SKIN_SHADE = /* glsl */ `
   // it, warmer than it came (render/rays.ts): through the knit twice, where the tights are on.
   float giveBack = uHosOn > 0.5 ? exp(-2.0 * uTau) : 1.0;
   reflectedLight.indirectDiffuse += uRtW * uBounce * giveBack * knitSky * vRt1.gba * material.diffuseColor * BRDF_Lambert(material.diffuseColor);
-  reflectedLight.indirectSpecular *= sky * sky * knitView;
-  clearcoatSpecularIndirect *= sky * sky * knitView;
+  reflectedLight.indirectSpecular *= sky * sky * knitView * skCavity;
+  clearcoatSpecularIndirect *= sky * sky * knitView * skCavity;
   sheenSpecularIndirect *= sky * knitSky;
   float fold = mix(1.0, mix(skinOcc, skinFine, uRtW), 0.6);
   reflectedLight.directDiffuse *= mix(1.0, floorOcc, 0.4) * fold;
-  reflectedLight.directSpecular *= floorOcc * fold * fold;
-  clearcoatSpecularDirect *= floorOcc * fold * fold;
+  reflectedLight.directSpecular *= floorOcc * fold * fold * skCavity;
+  clearcoatSpecularDirect *= floorOcc * fold * fold * skCavity;
 }
 `;
 
 export interface SkinUniforms {
   uDetail: { value: THREE.Texture };
+  /** what colours the skin in the small, laid like the relief (render/skinDetail.ts) */
+  uPigment: { value: THREE.Texture };
   /** height of the fine relief, 1 = as measured */
   uRelief: { value: number };
   /** what comes out of the skin by the angle to a light and the curvature (render/skinScatter.ts) */
@@ -253,9 +378,9 @@ export interface SkinUniforms {
  * out of the skin a little way from where it went in (render/skinScatter.ts): soft and red where
  * the skin curves sharply, and blind to the fine relief.
  */
-export function makeSkinMaterial(detail: THREE.Texture) {
+export function makeSkinMaterial(detail: THREE.Texture, pigment: THREE.Texture) {
   const uniforms: SkinUniforms = {
-    uDetail: { value: detail }, uRelief: { value: 1 }, uScatter: { value: flatScatterLUT() },
+    uDetail: { value: detail }, uPigment: { value: pigment }, uRelief: { value: 1 }, uScatter: { value: flatScatterLUT() },
     uLightSize: { value: (LIGHT_SIN / 2) ** 2 }, uDiffDetail: { value: 0.2 }, uChroma: { value: 1 }, uCavity: { value: 0.7 },
     uRt0: { value: null }, uRt1: { value: null }, uRtW: { value: 0 }, uRtShow: { value: 0 }, uBounce: { value: 1 },
   };
@@ -263,13 +388,15 @@ export function makeSkinMaterial(detail: THREE.Texture) {
     // L* 71, a* 7, b* 15: the a* and b* of the inside of the forearm (docs/optimization-plan.md
     // 2.3), a little lighter
     color: new THREE.Color('#c5a993'),
-    roughness: 0.42,
+    // (what makes skin dull is mostly finer than the lines the relief tile carries, which add
+    // their own share to this from afar: together a slope of 0.28, as skin measures)
+    roughness: 0.5,
     metalness: 0,
     // the surface of skin: n = 1.4, so 2.8 % of the light is reflected head-on
     ior: 1.4,
     specularIntensity: 1,
     clearcoat: 0.25,
-    clearcoatRoughness: 0.28,
+    clearcoatRoughness: 0.4,
     envMapIntensity: 1,
   });
   m.onBeforeCompile = (sh) => {
@@ -279,16 +406,26 @@ export function makeSkinMaterial(detail: THREE.Texture) {
 attribute vec3 aRest;
 attribute vec3 aRestN;
 attribute vec4 aRegion;
+attribute vec4 aTissue;
 varying vec3 vRest;
 varying vec3 vRestN;
 varying vec4 vRegion;
+varying vec4 vTissue;
 uniform sampler2D uRt0;
 uniform sampler2D uRt1;
 varying vec4 vRt0;
 varying vec4 vRt1;
+// What is uneven over a hand's breadth is worked out at the vertices, which lie a few
+// millimetres apart: how blotched with blood (.x), how tanned (.y), how plain the veins (.z);
+// and a wobble for what runs in lines.
+varying vec3 vLow;
+varying vec3 vWob;
+${GLSL_NOISE}
 ${SURROUND_VERT_PARS}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-vRest = aRest; vRestN = aRestN; vRegion = aRegion;
+vRest = aRest; vRestN = aRestN; vRegion = aRegion; vTissue = aTissue;
+vLow = vec3(fbm3(aRest * 9.0 + 4.0), fbm3(aRest * 6.0 + 11.0), vnoise(aRest * 10.0 + 31.0));
+vWob = vec3(vnoise(aRest * 23.0 + 3.1), vnoise(aRest * 23.0 + 7.7), vnoise(aRest * 23.0 + 12.3)) - 0.5;
 ivec2 rtAt = ivec2(gl_VertexID % ${RAY_W}, gl_VertexID / ${RAY_W});
 vRt0 = texelFetch(uRt0, rtAt, 0);
 vRt1 = texelFetch(uRt1, rtAt, 0);
@@ -318,6 +455,7 @@ ${SURROUND_VERT}`);
     const frag = (from: string, to: string) => { sh.fragmentShader = swap(sh.fragmentShader, from, to); };
     frag('#include <common>', `#include <common>
 uniform sampler2D uDetail;
+uniform sampler2D uPigment;
 uniform float uRelief;
 uniform float uLightSize;
 uniform float uDiffDetail;
@@ -330,6 +468,9 @@ uniform vec3 uKnitScale;
 varying vec3 vRest;
 varying vec3 vRestN;
 varying vec4 vRegion;
+varying vec4 vTissue;
+varying vec3 vLow;
+varying vec3 vWob;
 uniform float uRtW;
 uniform int uRtShow;
 uniform float uBounce;
@@ -339,6 +480,9 @@ float roughnessMod = 0.0;
 float skinOcc = 1.0;
 float skinFine = 1.0;
 float skLost = 0.0;
+// how much deeper than the tile the fine relief is here, how much of the gloss its lines and
+// pits leave, how much of the film of oil there is, and how much of this place is a toenail
+float skDeep = 1.0, skCavity = 1.0, skOil = 1.0, skNail = 0.0;
 // how much higher the skin stands from one pixel to the next, where it rises out of a hole in
 // the tights: metres, across the picture and up it
 vec2 skBulge = vec2(0.0);
@@ -357,6 +501,7 @@ ${SURROUND_FRAG_PARS}
 ${KNIT_PARS}
 ${TILT_PARS}
 ${BELLY}
+${CREASE_PARS}
 float skinLit(vec3 l) { return legLight(vWorld, inverseTransformDirection(l, viewMatrix), vRest); }
 float skinUnderKnit(vec3 l) { return skKnit > 0.0 ? knitPass(skKnit, dot(skN, l)) : 1.0; }
 // how much of light i reaches here: the rays' answer, or until they are in, the guess g
@@ -373,6 +518,9 @@ float skinRay(int i, float g) { return mix(g, i == 0 ? vRt0.g : i == 1 ? vRt1.r 
     frag('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
 #ifdef USE_CLEARCOAT
 	material.clearcoatRoughness = min(1.0, sqrt(sqrt(pow4(material.clearcoatRoughness) + 0.6 * skLost)));
+	// the film is uneven; a nail is all gloss
+	material.clearcoat = mix(clamp(material.clearcoat * skOil, 0.0, 1.0), 0.85, skNail);
+	material.clearcoatRoughness = mix(material.clearcoatRoughness, 0.16, skNail);
 #endif`);
     frag('#include <lights_physical_pars_fragment>', lights);
     frag('#include <lights_fragment_maps>', maps);
@@ -385,6 +533,6 @@ float skinRay(int i, float g) { return mix(g, i == 0 ? vRt0.g : i == 1 ? vRt1.r 
     frag('#include <dithering_fragment>', `#include <dithering_fragment>
 if (uRtShow > 0) gl_FragColor = vec4(vec3(uRtShow == 1 ? vRt0.r : uRtShow == 2 ? vRt0.g : uRtShow == 3 ? vRt0.b : uRtShow == 4 ? vRt0.a : vRt1.r), 1.0);`);
   };
-  m.customProgramCacheKey = () => 'skin-v21';
+  m.customProgramCacheKey = () => 'skin-v25';
   return { material: m, uniforms };
 }

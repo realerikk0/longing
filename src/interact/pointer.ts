@@ -34,6 +34,8 @@ type Mode = 'none' | 'orbit' | 'pan' | 'pose' | 'hos' | 'skirt';
 /** picking and gestures: pose legs, pinch and pull fabric, orbit the camera */
 export class Pointer {
   tool: Tool = 'pose';
+  /** the skirt and the tights are on the figure; off it, there is only the body to take hold of */
+  worn = true;
   private mode: Mode = 'none';
   private ray = new THREE.Raycaster();
   private ndc = new THREE.Vector2();
@@ -180,7 +182,7 @@ export class Pointer {
     if (e.button === 1) { this.mode = 'pan'; return; }
     if (e.button === 2 || e.ctrlKey || e.metaKey) { this.mode = 'orbit'; return; }
     this.setRay(e.clientX, e.clientY);
-    const tool: Tool = e.shiftKey ? (this.tool === 'pose' ? 'tear' : 'pose') : this.tool;
+    const tool: Tool = !this.worn ? 'pose' : e.shiftKey ? (this.tool === 'pose' ? 'tear' : 'pose') : this.tool;
     const hb = this.rayBody();
     if (tool === 'tear') {
       const hs = this.raySkirt();
@@ -313,7 +315,7 @@ export class Pointer {
     this.setRay(this.hoverX, this.hoverY);
     const hb = this.rayBody();
     this.hooks.over(hb ? hb.v : -1);
-    if (this.tool === 'pose') {
+    if (this.tool === 'pose' || !this.worn) {
       this.hooks.cursor(hb && this.body.boneOf(hb.v) !== 0 ? 'grab' : 'default');
     } else {
       const hs = this.raySkirt();
