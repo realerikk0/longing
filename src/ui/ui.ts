@@ -20,6 +20,8 @@ export interface UIHooks {
   /** the rays from the skin and the floor (render/rays.ts) */
   setRays(on: boolean): void;
   setHair(on: boolean): void;
+  /** the skirt and the tights: on the figure, or off it */
+  setWorn(on: boolean): void;
   setDebug(on: boolean): void;
   click(): void;
 }
@@ -156,6 +158,12 @@ export class UI {
     setPop.append(this.toggle('阴影', true, (on) => hooks.setShadows(on)));
     setPop.append(this.toggle('光线追踪', true, (on) => hooks.setRays(on)));
     setPop.append(this.toggle('汗毛', true, (on) => hooks.setHair(on)));
+    setPop.append(this.toggle('裙子和丝袜', true, (on) => {
+      hooks.setWorn(on);
+      // (with nothing on there is nothing to tear)
+      this.toolBtns.tear.disabled = !on;
+      if (!on && this.toolBtns.tear.classList.contains('on')) { this.setTool('pose'); hooks.setTool('pose'); }
+    }));
     setPop.append(this.toggle('性能读数', false, (on) => hooks.setDebug(on)));
     this.root.append(bar, setPop);
     this.bindPopover(gear, setPop);

@@ -248,6 +248,18 @@ function refreshButtons() {
   ui.setMendEnabled(hos.damaged || skirt.damaged);
 }
 
+/**
+ * The skirt and the tights are on the figure, or off it. Off, they are not seen, not heard and
+ * not to be taken hold of; they go on being worked out all the same, so that they lie as they
+ * should when they are put on again.
+ */
+let worn = true;
+function setWorn(on: boolean) {
+  worn = pointer.worn = on;
+  hosMesh.visible = skirtMesh.visible = waistband.visible = on;
+  SHARED.uHosOn.value = SHARED.uSkirtOn.value = on ? 1 : 0;
+}
+
 // ---------------------------------------------------------------- UI
 let debugOn = new URLSearchParams(location.search).has('debug');
 const ui = new UI({
@@ -293,6 +305,7 @@ const ui = new UI({
   setShadows: (on) => { stage.key.castShadow = on; },
   setRays: (on) => { rays.on = on; },
   setHair: (on) => { hairOn = on; if (hair) hair.mesh.visible = on; },
+  setWorn,
   setDebug: (on) => { debugOn = on; if (!on) ui.setDebug(null); },
   click: () => { audio.unlock(); audio.click(); },
 });
@@ -494,14 +507,16 @@ function simulate() {
   const tearing = hos.evTears + hos.evLadder > 0;
   const px = tearing ? hos.evPanX : skirt.evPanX;
   proj.set(px, 0.7, 0).project(stage.camera);
+  // (what is not worn is not heard)
+  const heard = worn ? 1 : 0;
   audio.update(STEP, {
-    hosTears: hos.evTears,
-    ladder: hos.evLadder,
-    skirtSplits: skirt.evSplits,
-    snap: hos.evSnap,
+    hosTears: heard * hos.evTears,
+    ladder: heard * hos.evLadder,
+    skirtSplits: heard * skirt.evSplits,
+    snap: heard * hos.evSnap,
     strain: Math.max(hos.grabbing ? hos.evStrain : 0, skirt.grabbing ? (skirt.evStrain - 1.05) / 0.3 : 0),
-    skirtSpeed: skirt.evSpeed,
-    slide: hos.evSlide,
+    skirtSpeed: heard * skirt.evSpeed,
+    slide: heard * hos.evSlide,
     pan: Math.max(-1, Math.min(1, proj.x)) * 0.7,
   });
   if (hos.evTears + hos.evLadder + skirt.evSplits > 0) ui.setMendEnabled(true);
@@ -582,7 +597,7 @@ for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'keydown', 'cli
 window.addEventListener('pointermove', glance, { capture: true, passive: true });
 window.addEventListener('keydown', (e) => {
   if (e.key === '1') { ui.setTool('pose'); pointer.tool = 'pose'; }
-  if (e.key === '2') { ui.setTool('tear'); pointer.tool = 'tear'; }
+  if (e.key === '2' && worn) { ui.setTool('tear'); pointer.tool = 'tear'; }
   if ((e.metaKey || e.ctrlKey) && e.key === 'z') { e.preventDefault(); (document.querySelector('.bar .round') as HTMLButtonElement)?.click(); }
 });
 if (debugOn) ui.setDebug('');
@@ -620,8 +635,7 @@ if (debugOn) ui.setDebug('');
   },
   /** show only the bare body (hides the skirt, waistband and tights) */
   bare(on: boolean) {
-    hosMesh.visible = skirtMesh.visible = waistband.visible = !on;
-    SHARED.uHosOn.value = SHARED.uSkirtOn.value = on ? 0 : 1;
+    setWorn(!on);
     this.tick(1);
   },
   /** jump the camera: azimuth, polar angle, distance, height of the point it looks at (and its x, z) */

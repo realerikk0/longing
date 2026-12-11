@@ -196,7 +196,8 @@ input[type='range']::-moz-range-thumb { width: 14px; height: 14px; border: 0; bo
   font-size: 13.5px; letter-spacing: 1px; color: var(--ink-dim); transition: background 0.2s, color 0.2s;
 }
 .seg-btn svg { width: 18px; height: 18px; }
-.seg-btn:hover { color: var(--ink); }
+.seg-btn:hover:not(:disabled) { color: var(--ink); }
+.seg-btn:disabled { opacity: 0.35; }
 .seg-btn.on { background: rgba(216, 194, 160, 0.16); color: var(--champagne); }
 .pill {
   display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 20px 0 16px; border-radius: 22px;
