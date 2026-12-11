@@ -16,6 +16,7 @@ import { skinOpenness, skinRegions, skinTissue, toRender } from './render/skinRe
 import { makeSkinMaterial } from './render/skinMaterial';
 import { makeScatterLUT } from './render/skinScatter';
 import { makeSkirtMaterial, makeWaistband } from './render/skirtMaterial';
+import { SkirtFringe } from './render/skirtFringe';
 import { FABRIC_COLORS, makeHosieryMaterial, tauForDenier } from './render/hosieryMaterial';
 import { KnitBuffer } from './render/knitBuffer';
 import { Rays, rayFloor, type RayPart } from './render/rays';
@@ -164,6 +165,9 @@ skirtMesh.receiveShadow = true;
 stage.scene.add(skirtMesh);
 const waistband = makeWaistband();
 stage.scene.add(waistband);
+// the yarn ends that stand out of the skirt where it is torn
+const fringe = new SkirtFringe();
+stage.scene.add(fringe.mesh);
 // The waistband is worn on the pelvis and goes where it goes. (Its vertices are moved, not the
 // mesh: the shaders take where a vertex is for where it is in the room.)
 const bandPos = waistband.geometry.attributes.position as THREE.BufferAttribute;
@@ -301,14 +305,17 @@ function present(at = 1) {
     shown.bandAt = bandAt;
   }
 
+  let torn = false;
   if (skirt.indexDirty) {
     skirt.rebuildIndex();
     skirtGeo.index!.needsUpdate = true;
     rays.reshape();
+    fringe.rebuild(skirt);
+    torn = true;
   }
   skirtGeo.setDrawRange(0, skirt.indexCount);
   const skirtAt = shown.skirtMoved ? at : 1;
-  if (shown.skirtNew || skirtAt !== shown.skirtAt) {
+  if (shown.skirtNew || skirtAt !== shown.skirtAt || torn) {
     if (skirtAt >= 1) skirt.rPos.set(shown.skirt);
     else between(skirt.rPos, shown.skirtWas, shown.skirt, skirtAt);
     skirtGeo.attributes.position.needsUpdate = true;
@@ -316,6 +323,7 @@ function present(at = 1) {
     if (shown.skirtNew) for (const k of ['normal', 'aTear', 'aFade', 'aFold']) skirtGeo.attributes[k].needsUpdate = true;
     shown.skirtNew = false;
     shown.skirtAt = skirtAt;
+    fringe.sync(skirt);
   }
 }
 
@@ -344,7 +352,7 @@ function refreshButtons() {
 let worn = true;
 function setWorn(on: boolean) {
   worn = pointer.worn = on;
-  hosMesh.visible = skirtMesh.visible = waistband.visible = on;
+  hosMesh.visible = skirtMesh.visible = waistband.visible = fringe.mesh.visible = on;
   SHARED.uHosOn.value = SHARED.uSkirtOn.value = on ? 1 : 0;
 }
 
@@ -708,7 +716,7 @@ if (debugOn) ui.setDebug('');
 // deterministic hooks for verification and scripting
 (window as any).__lab = {
   stage, studio, cam, body, skel, pose, balance, flesh, collider, skirt, hos, knit, knitBuf, rays, audio, pointer, timing, ui, skinMat, hosMat, shared: SHARED,
-  life, wake, stir, gpu,
+  life, wake, stir, gpu, fringe,
   get hair() { return hair; },
   /** whether the loop is going, and how many steps in a row have found nothing moving */
   get loop() { return { running: asked !== 0, calm, moving: moving(), alive: balance.alive, pace, at: shown.at, ...done }; },
