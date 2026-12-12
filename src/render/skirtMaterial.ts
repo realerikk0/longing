@@ -33,9 +33,13 @@ const COLOR = /* glsl */ `
 {
   clothRight = gl_FrontFacing ? 1.0 : 0.0;
   seenOut = step(0.0, (gl_FrontFacing ? 1.0 : -1.0) * vFold.z);
-  // what lies folded under the pleat before it is not seen from outside while the pleats lie closed
-  // (the layers are a millimetre apart: not drawing it is surer than trusting them to stay in order)
-  if (seenOut > 0.5 && vFold.x < -0.0004 && vFold.w < 0.005) discard;
+  // What lies folded under the pleat before it is not seen from outside while the pleats lie closed
+  // (the layers are a millimetre apart: not drawing it is surer than trusting them to stay in order).
+  // But the panel that runs on under there is the floor of the gap under the fold: looked into
+  // from the side, it is what is seen in it, and without it the legs are. It is drawn where it
+  // lies clear of the panel over it (vFold.z: by so many millimetres, over 1) and left out where
+  // the two are pressed into one.
+  if (seenOut > 0.5 && vFold.x < -0.0004 && vFold.w < 0.005 && vFold.z < 1.3) discard;
   vec3 pc = vec3(vCloth, 0.0);
   // screen-door fade for pieces that have fallen off
   if (vFade < 0.999 && hash31(vec3(gl_FragCoord.xy, 1.0)) > vFade) discard;
@@ -134,7 +138,7 @@ ${PARS}`);
     frag('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + NORMAL);
     frag('#include <opaque_fragment>', SHADE);
   };
-  m.customProgramCacheKey = () => (band ? 'skirt-band-v5' : 'skirt-v5');
+  m.customProgramCacheKey = () => (band ? 'skirt-band-v6' : 'skirt-v6');
   return m;
 }
 

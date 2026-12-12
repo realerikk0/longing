@@ -1633,7 +1633,11 @@ export class Skirt {
         let px = tx * ct + nx * cn, py = ty * ct + ny * cn, pz = tz * ct + nz * cn;
         const il = 1 / (Math.sqrt(px * px + py * py + pz * pz) || 1);
         rNrm[v3] = px * il; rNrm[v3 + 1] = py * il; rNrm[v3 + 2] = pz * il;
-        rFold[v * 4] = whole ? along : 1; rFold[v * 4 + 1] = deep; rFold[v * 4 + 2] = cn < 0 ? -1 : 1; rFold[v * 4 + 3] = Math.min(D, most);
+        // What of a panel runs on under the pleat before it lies under that pleat's own panel: by
+        // how much (metres), where both are pressed against the body as flat as they go. Said
+        // with the side that faces out, as what it is over 1 (in millimetres).
+        const clear = under ? 0 : Math.max(0, deep - Math.min((D * Math.max(0, -along)) / (W - a), most));
+        rFold[v * 4] = whole ? along : 1; rFold[v * 4 + 1] = deep; rFold[v * 4 + 2] = cn < 0 ? -1 : 1 + 1000 * clear; rFold[v * 4 + 3] = Math.min(D, most);
         rTear[v] = tear[p];
         rFade[v] = fade[p];
       }
