@@ -48,6 +48,9 @@ varying vec3 vRest;
 float hTau = 1.0;
 // how much of the stitches a pixel can show, and which way the yarn of the stitch under it leans
 float hShow = 0.0, hLean = 0.0;
+// how much yarn there is at this place of the knit, for what there is of it on the average, and
+// how well the yarn of this stitch lies for mirroring a lamp
+float hYarn = 1.0, hGlint = 1.0;
 // the knit in view space: its normal, the way to the eye, the way around the leg, the way along
 // it, and the way the legs of the loops run (along the leg, leaning)
 vec3 hN = vec3(0.0, 0.0, 1.0), hV = vec3(0.0, 0.0, 1.0), hTu = vec3(1.0, 0.0, 0.0), hTv = vec3(0.0, 1.0, 0.0), hTw = vec3(0.0, 1.0, 0.0);
@@ -99,14 +102,41 @@ const HOS_COLOR = /* glsl */ `
   hShow = 1.0 - smoothstep(0.22, 0.6, max(fwidth(kf.x), fwidth(kf.y)));
   float knit = 1.0;
   if (hShow > 0.0) {
-    float v = fract(kf.x);
+    // No knit is a lattice. The loops do not sit square: the rows drift, a wale leans on its
+    // neighbour. And no two stitches hold as much yarn.
+    vec2 kq = kf + vec2(0.3, 0.42) * (vec2(vnoise(vec3(kf * 0.29, 7.0 + vHSide)), vnoise(vec3(kf * 0.23, 3.0 + vHSide))) - 0.5)
+      + 0.22 * (vec2(vnoise(vec3(kf * 1.3, 17.0 + vHSide)), vnoise(vec3(kf * 1.1, 23.0 + vHSide))) - 0.5);
+    // How wide a stitch lies for its height, as the knit is drawn over the leg here. Drawn wide,
+    // a loop is two runs of yarn across the leg with short legs between them: what shows is the
+    // rows, line after line. Left narrow, down at the ankle, its legs stand up and the wales show
+    // with the rows: a mesh.
+    vec3 px = dFdx(vViewPosition), py = dFdy(vViewPosition);
+    vec2 jx = dFdx(kf), jy = dFdy(kf);
+    float wide = smoothstep(0.45, 0.85, length(px * jy.y - py * jx.y) / max(length(py * jx.x - px * jy.x), 1e-9));
+    float v = fract(kq.x);
     // the legs of the loops lean together into a V, wale by wale
-    float d = 0.5 + 0.5 * cos(6.2831853 * (kf.y + 0.5 * abs(2.0 * v - 1.0)));
-    float rib = 0.6 + 0.4 * cos(6.2831853 * v);
+    float d = 0.5 + 0.5 * cos(6.2831853 * (kq.y + mix(0.5, 0.14, wide) * abs(2.0 * v - 1.0)));
+    float rib = 1.0 + mix(0.667, 0.2, wide) * cos(6.2831853 * v);
+    float own = 1.0 + mix(0.76, 0.5, wide) * (hash31(vec3(floor(kq), 41.0 + vHSide)) - 0.5);
     // (no stitches where the wale has run: knitAt has drawn the floats it left)
-    knit = mix(1.0, 0.3 + 2.3333 * d * rib, hShow * (1.0 - k.z));
+    knit = mix(1.0, (0.3 + 1.4 * d * rib) * own, hShow * (1.0 - k.z));
+    // A loop mirrors a lamp from the stretch of its yarn that happens to lie right for it, and no
+    // two loops lie alike: of a highlight on the knit, a few stitches give most and most give little.
+    float glint = hash31(vec3(floor(kq), 67.0 + vHSide));
+    hGlint = mix(1.0, 0.4 + 1.8 * glint * glint, hShow * (1.0 - k.z));
     hLean = (v < 0.5 ? 1.0 : -1.0) * hShow * (1.0 - k.z);
   }
+  // One course is not knitted quite as tight as the next, and the yarn is not quite as thick from
+  // one turn around the leg to the next: the rows are not all as dark. (By little: in a
+  // photograph of tights the rows are told apart by it, and no stripes are seen from further off.
+  // Each of the two is dropped where a pixel no longer tells it apart.)
+  {
+    float fy = fwidth(kf.y);
+    float bands = (hash31(vec3(floor(kf.y), 11.0, 5.0)) - 0.5) * (1.0 - smoothstep(0.4, 0.9, fy))
+      + 0.4 * (vnoise(vec3(kf.y * 0.37, 2.0, 9.0)) - 0.5) * (1.0 - smoothstep(0.4, 0.9, fy * 0.37));
+    knit *= 1.0 + 0.14 * bands * (1.0 - k.z);
+  }
+  hYarn = knit;
   hTau = k.x * knit;
   diffuseColor.rgb = uFiber * (1.0 + 0.25 * (k.w - 0.5));
 }
@@ -200,9 +230,10 @@ const HOS_SHADE = /* glsl */ `
   // there its yarns stand in front of one another, and what the eye meets is their shaded sides.
   hSeen = mix(0.15, 1.0, smoothstep(0.08, 0.55, dot(hN, hV)));
   reflectedLight.indirectDiffuse *= sky;
-  reflectedLight.indirectSpecular = room * (${f(MIRROR_ROOM)} * uGloss * hSeen * sky * sky);
+  // (it is the yarn that shines: between the stitches there is none)
+  reflectedLight.indirectSpecular = room * (${f(MIRROR_ROOM)} * uGloss * hSeen * sky * sky * hYarn);
   reflectedLight.directDiffuse *= mix(1.0, floorOcc, 0.4);
-  reflectedLight.directSpecular = hSpec * (${f(MIRROR_LAMP)} * uGloss * hSeen * floorOcc);
+  reflectedLight.directSpecular = hSpec * (${f(MIRROR_LAMP)} * uGloss * hSeen * floorOcc * hYarn * hGlint);
 }
 `;
 
@@ -272,7 +303,7 @@ ${SURROUND_VERT}`);
 }
 #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'hosiery-v17';
+  m.customProgramCacheKey = () => 'hosiery-v18';
   return { material: m, uniforms };
 }
 
