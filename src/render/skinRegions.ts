@@ -96,11 +96,13 @@ export function skinRegions(body: BodyMesh): Float32Array {
       flush += sole * (0.12 + Math.max(0.55 * heelPad, 0.62 * ball, 0.45 * border, 0.65 * pads));
       polish -= 0.25 * sole;
       // toes
-      flush += 0.14 * ss(0.115, 0.14, fz) + 0.26 * ss(0.14, 0.185, fz);
+      flush += 0.24 * ss(0.115, 0.14, fz) + 0.4 * ss(0.14, 0.185, fz);
+      // the instep: thin skin over tendons and veins, with little blood of its own
+      pallor += 0.22 * ss(0.3, 0.75, ny) * (1 - ss(0.085, 0.115, fz)) * ss(0.028, 0.045, y);
       // ankle bones
       const inner = bell((y - H.malleolusIn) / 0.021, (fz - 0.004) / 0.024) * ss(0.3, 0.8, -out);
       const outer = bell((y - H.malleolusOut) / 0.021, (fz + 0.008) / 0.024) * ss(0.3, 0.8, out);
-      flush += 0.2 * (inner + outer);
+      flush += 0.25 * (inner + outer);
       polish += 0.25 * (inner + outer);
     }
     reg[v * 4] = Math.min(1, Math.max(0, flush));

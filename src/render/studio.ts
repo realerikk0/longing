@@ -30,10 +30,10 @@ export const PANELS: Record<string, Panel> = {
   rim: { dir: [2.2, 1.0, -2.6], dist: 3.0, w: 0.6, h: 2.4, power: 7, tint: [0.92, 0.96, 1] },
   rimLeft: { dir: [-2.6, 0.6, -2.0], dist: 3.0, w: 0.5, h: 2.2, power: 3.5, tint: [1, 0.96, 0.92] },
   top: { dir: [0, 1, 0.08], dist: 2.8, w: 2.0, h: 2.0, power: 1.4, tint: [1, 1, 1] },
-  fill: { dir: [2.6, 0.4, 2.0], dist: 3.5, w: 2.4, h: 2.4, power: 0.55, tint: [0.94, 0.97, 1] },
+  fill: { dir: [2.6, 0.4, 2.0], dist: 3.5, w: 2.4, h: 2.4, power: 1.2, tint: [1, 0.975, 0.95] },
 };
 /** what the walls and the floor of the room give back */
-export const ROOM = { walls: 0.06, floor: 0.03 };
+export const ROOM = { walls: 0.09, floor: 0.03 };
 
 function studioScene(): THREE.Scene {
   const scene = new THREE.Scene();

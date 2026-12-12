@@ -93,9 +93,17 @@ vec2 skinMole(vec3 p) {
   float d = length(id + 0.1 + 0.8 * vec3(hash31(id), hash31(id + 5.1), hash31(id + 9.7)) - g) * 0.024;
   return vec2(1.0 - smoothstep(0.55 * r, r, d), fract(pick * 41.0));
 }
-// a vein, as a line where a smooth unevenness passes its middle
+// a vein, as a line where a smooth unevenness passes its middle: some 3 mm wide, soft-edged,
+// wider where two meet
 float veinLine(vec3 p) {
-  return 1.0 - smoothstep(0.0, 0.14, abs(vnoise(p) - 0.5));
+  return 1.0 - smoothstep(0.012, 0.06, abs(vnoise(p) - 0.5));
+}
+// the veins of the instep run from the toes toward the ankle, a centimetre or so apart, wandering,
+// each plain for a stretch and then sunk out of sight
+float veinFoot(vec3 p) {
+  float t = p.x * 80.0 + 3.0 * (vnoise(vec3(p.z * 18.0, p.x * 10.0, 5.0)) - 0.5) + 0.35 * (vnoise(vec3(p.z * 60.0, p.x * 30.0, 2.0)) - 0.5);
+  float plain = smoothstep(0.4, 0.65, vnoise(vec3(floor(t) * 7.3, p.z * 14.0, 9.0)));
+  return (1.0 - smoothstep(0.02, 0.24, abs(fract(t) - 0.5))) * plain;
 }
 `;
 
@@ -176,7 +184,7 @@ ${NAILS}
   // regions of the body: flushed (in blotches and specks, not evenly), pale or tanned
   // (The thick skin of the sole is full of blood and has no pigment over it: flushed, it goes a
   // deeper and more orange red than thin skin does; unflushed, it is a little yellow.)
-  c *= mix(vec3(1.0), mix(vec3(1.0, 0.8, 0.775), vec3(1.0, 0.53, 0.46), vTissue.w), clamp(vRegion.x * (0.7 + 0.6 * blot + mix(0.45, 0.12, vTissue.w) * speck), 0.0, 1.0));
+  c *= mix(vec3(1.0), mix(vec3(1.0, 0.72, 0.70), vec3(1.0, 0.53, 0.46), vTissue.w), clamp(vRegion.x * (0.7 + 0.6 * blot + mix(0.45, 0.12, vTissue.w) * speck), 0.0, 1.0));
   c *= mix(vec3(1.0), vec3(1.0, 0.96, 0.86), vTissue.w);
   c *= mix(vec3(1.0), vec3(1.07, 1.085, 1.12), max(vRegion.y, 0.0));
   c *= mix(vec3(1.0), vec3(0.92, 0.885, 0.82), max(-vRegion.y, 0.0));
@@ -189,16 +197,17 @@ ${NAILS}
   // unevenness is mostly more blood, not less.)
   vec3 wob = vWob;
   float net = 1.0 - smoothstep(0.02, 0.15, abs(vnoise(rp * 52.0 + 1.6 * wob + 40.0) - 0.5));
-  float blood = 0.1 * smoothstep(0.4, 0.75, blot) + 0.16 * (mott - 0.5) + 0.1 * speck + 0.08 * (net - 0.3) * vTissue.y * (0.4 + 1.2 * blot);
+  float blood = 0.14 * smoothstep(0.4, 0.75, blot) + 0.22 * (mott - 0.5) + 0.13 * speck + 0.12 * (net - 0.3) * vTissue.y * (0.4 + 1.2 * blot);
   float mel = 0.3 * (vLow.y - 0.5) + 0.14 * grain;
   c *= exp(-uChroma * (vec3(0.04, 0.6, 0.5) * blood + vec3(0.3, 0.5, 0.8) * mel));
   // A vein under thin skin takes the red that goes deep enough to meet it and leaves the rest:
   // a soft line, bluer and greener than the skin beside it. They run along the limb.
   if (vTissue.x > 0.03) {
     float along = smoothstep(0.1, 0.06, rp.y);
-    float vein = mix(veinLine(rp * vec3(36.0, 9.0, 36.0) + 1.5 * wob), veinLine(rp * vec3(44.0, 44.0, 12.0) + 1.2 * wob + 5.0), along);
-    vein *= smoothstep(0.3, 0.6, vLow.z) * vTissue.x;
-    c *= 1.0 - uChroma * vein * vec3(0.1, 0.035, 0.012);
+    float vein = mix(veinLine(rp * vec3(36.0, 9.0, 36.0) + 1.5 * wob), veinFoot(rp), along);
+    // (not everywhere: but where the skin is thinnest, on the instep, hardly a stretch is without one)
+    vein *= mix(smoothstep(0.3, 0.6, vLow.z), 1.0, 0.6 * vTissue.x) * vTissue.x;
+    c *= 1.0 - uChroma * vein * vec3(0.2, 0.075, 0.03);
   }
   // each follicle shows a little darker and redder; a mole is brown, some nearly black
   c *= 1.0 - uChroma * follicle * vec3(0.05, 0.12, 0.11);
@@ -388,9 +397,9 @@ export function makeSkinMaterial(detail: THREE.Texture, pigment: THREE.Texture) 
     uRt0: { value: null }, uRt1: { value: null }, uRtW: { value: 0 }, uRtShow: { value: 0 }, uBounce: { value: 1 },
   };
   const m = new THREE.MeshPhysicalMaterial({
-    // L* 71, a* 7, b* 15: the a* and b* of the inside of the forearm (docs/optimization-plan.md
-    // 2.3), a little lighter
-    color: new THREE.Color('#c5a993'),
+    // L* 73.5, a* 7.5, b* 13.5: fair skin, a little lighter and less yellow than the inside of the
+    // forearm measures (docs/optimization-plan.md 2.3: a* 7, b* 15)
+    color: new THREE.Color('#ccaf9c'),
     // (what makes skin dull is mostly finer than the lines the relief tile carries, which add
     // their own share to this from afar: together a slope of 0.28, as skin measures)
     roughness: 0.5,
@@ -398,8 +407,8 @@ export function makeSkinMaterial(detail: THREE.Texture, pigment: THREE.Texture) 
     // the surface of skin: n = 1.4, so 2.8 % of the light is reflected head-on
     ior: 1.4,
     specularIntensity: 1,
-    clearcoat: 0.25,
-    clearcoatRoughness: 0.4,
+    clearcoat: 0.4,
+    clearcoatRoughness: 0.34,
     envMapIntensity: 1,
   });
   m.onBeforeCompile = (sh) => {
@@ -537,6 +546,6 @@ float skinRay(int i, float g) { return mix(g, i == 0 ? vRt0.g : i == 1 ? vRt1.r 
     frag('#include <dithering_fragment>', `#include <dithering_fragment>
 if (uRtShow > 0) gl_FragColor = vec4(vec3(uRtShow == 1 ? vRt0.r : uRtShow == 2 ? vRt0.g : uRtShow == 3 ? vRt0.b : uRtShow == 4 ? vRt0.a : vRt1.r), 1.0);`);
   };
-  m.customProgramCacheKey = () => 'skin-v29';
+  m.customProgramCacheKey = () => 'skin-v30';
   return { material: m, uniforms };
 }

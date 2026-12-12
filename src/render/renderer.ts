@@ -70,7 +70,7 @@ export class Stage {
     this.key = key;
     this.scene.add(key, key.target);
 
-    const fill = new THREE.DirectionalLight(0xbfd4ff, 0.55);
+    const fill = new THREE.DirectionalLight(0xffe9d6, 0.9);
     fill.position.set(2.6, 1.0, 2.0);
     fill.target.position.set(0, 0.6, 0);
     this.scene.add(fill, fill.target);
