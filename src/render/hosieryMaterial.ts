@@ -101,6 +101,8 @@ const HOS_COLOR = /* glsl */ `
   vec2 kf = vec2(vLay.x * ${f(WALES)}, vHuv.y * uGrid.y * ${f(COURSES)});
   hShow = 1.0 - smoothstep(0.22, 0.6, max(fwidth(kf.x), fwidth(kf.y)));
   float knit = 1.0;
+  // which row of yarn this is, counted from the middle of one gap between rows to the next
+  float row = kf.y;
   if (hShow > 0.0) {
     // No knit is a lattice. The loops do not sit square: the rows drift, a wale leans on its
     // neighbour. And no two stitches hold as much yarn.
@@ -115,14 +117,17 @@ const HOS_COLOR = /* glsl */ `
     float wide = smoothstep(0.45, 0.85, length(px * jy.y - py * jx.y) / max(length(py * jx.x - px * jy.x), 1e-9));
     float v = fract(kq.x);
     // the legs of the loops lean together into a V, wale by wale
-    float d = 0.5 + 0.5 * cos(6.2831853 * (kq.y + mix(0.5, 0.14, wide) * abs(2.0 * v - 1.0)));
+    float along = kq.y + mix(0.5, 0.14, wide) * abs(2.0 * v - 1.0);
+    row = mix(kf.y, along, min(4.0 * hShow, 1.0));
+    float d = 0.5 + 0.5 * cos(6.2831853 * along);
     float rib = 1.0 + mix(0.667, 0.2, wide) * cos(6.2831853 * v);
-    float own = 1.0 + mix(0.76, 0.5, wide) * (hash31(vec3(floor(kq), 41.0 + vHSide)) - 0.5);
+    // (the yarn is one thread from stitch to stitch: it does not change at the edge of a stitch)
+    float own = 1.0 + mix(1.2, 0.8, wide) * (vnoise(vec3(kq, 41.0 + vHSide)) - 0.5);
     // (no stitches where the wale has run: knitAt has drawn the floats it left)
     knit = mix(1.0, (0.3 + 1.4 * d * rib) * own, hShow * (1.0 - k.z));
     // A loop mirrors a lamp from the stretch of its yarn that happens to lie right for it, and no
     // two loops lie alike: of a highlight on the knit, a few stitches give most and most give little.
-    float glint = hash31(vec3(floor(kq), 67.0 + vHSide));
+    float glint = smoothstep(0.2, 0.8, vnoise(vec3(kq + 0.5, 67.0 + vHSide)));
     hGlint = mix(1.0, 0.4 + 1.8 * glint * glint, hShow * (1.0 - k.z));
     hLean = (v < 0.5 ? 1.0 : -1.0) * hShow * (1.0 - k.z);
   }
@@ -132,7 +137,7 @@ const HOS_COLOR = /* glsl */ `
   // Each of the two is dropped where a pixel no longer tells it apart.)
   {
     float fy = fwidth(kf.y);
-    float bands = (hash31(vec3(floor(kf.y), 11.0, 5.0)) - 0.5) * (1.0 - smoothstep(0.4, 0.9, fy))
+    float bands = (hash31(vec3(floor(row + 0.5), 11.0, 5.0)) - 0.5) * (1.0 - smoothstep(0.4, 0.9, fy))
       + 0.4 * (vnoise(vec3(kf.y * 0.37, 2.0, 9.0)) - 0.5) * (1.0 - smoothstep(0.4, 0.9, fy * 0.37));
     knit *= 1.0 + 0.14 * bands * (1.0 - k.z);
   }
