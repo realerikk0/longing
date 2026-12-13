@@ -239,6 +239,12 @@ export class Skirt {
    * the skirt (1) or in (-1); and how deep the folds of its pleat stand there, metres.
    */
   rFold = new Float32Array(this.rCount * 4);
+  /**
+   * What lies over a corner that runs on under the pleat before it: the panel of that pleat,
+   * which goes under the surface by so much for every metre in from its fold (first), as far
+   * as the room under the cloth lets it (second, metres).
+   */
+  rOver = new Float32Array(this.rCount * 2);
 
   /** where each column hangs from (first row) and where it ends now (second row), xyz in four floats each */
   readonly span = new Float32Array(SU * 2 * 4);
@@ -1578,7 +1584,7 @@ export class Skirt {
       const l = Math.sqrt(tx * tx + ty * ty + tz * tz) || 1;
       tan[o3] = tx / l; tan[o3 + 1] = ty / l; tan[o3 + 2] = tz / l;
     }
-    const { rPos, rNrm, rTear, rFade, rFold, tear, fade } = this;
+    const { rPos, rNrm, rTear, rFade, rFold, rOver, tear, fade } = this;
     for (let c = 0; c < nCells; c++) {
       if (!alive[c]) continue;
       const m0 = c % SU % PER, under = m0 < UNDER;
@@ -1592,6 +1598,8 @@ export class Skirt {
         // the particle of this column lies m columns on from the outer fold: so many columns back from it
         const back = m - (along * PER) / W;
         let x: number, y: number, z: number, nx: number, ny: number, nz: number, tx: number, ty: number, tz: number, room: number;
+        // how steeply the panel of the pleat before goes under: as this pleat stands, and (below) as that one does where the corner lies
+        let steep = D / (W - a);
         let whole = true;
         if (back <= 0) {
           // (a hair further on, where the pleat is laid out flat)
@@ -1616,6 +1624,8 @@ export class Skirt {
             nx = nrm[b3] * g + nrm[a3] * f; ny = nrm[b3 + 1] * g + nrm[a3 + 1] * f; nz = nrm[b3 + 2] * g + nrm[a3 + 2] * f;
             tx = tan[b3] * g + tan[a3] * f; ty = tan[b3 + 1] * g + tan[a3 + 1] * f; tz = tan[b3 + 2] * g + tan[a3 + 2] * f;
             room = Math.min(slack[q1], slack[q0]);
+            const Wq = pW[q1] * g + pW[q0] * f, aq = pA[q1] * g + pA[q0] * f, Dq = pD[q1] * g + pD[q0] * f;
+            steep = Math.max(steep, (Dq * Wq) / (W * (Wq - aq)));
           } else {
             // torn off before that: straight on from the last of it, and nothing lies over it any more
             whole = false;
@@ -1633,11 +1643,8 @@ export class Skirt {
         let px = tx * ct + nx * cn, py = ty * ct + ny * cn, pz = tz * ct + nz * cn;
         const il = 1 / (Math.sqrt(px * px + py * py + pz * pz) || 1);
         rNrm[v3] = px * il; rNrm[v3 + 1] = py * il; rNrm[v3 + 2] = pz * il;
-        // What of a panel runs on under the pleat before it lies under that pleat's own panel: by
-        // how much (metres), where both are pressed against the body as flat as they go. Said
-        // with the side that faces out, as what it is over 1 (in millimetres).
-        const clear = under ? 0 : Math.max(0, deep - Math.min((D * Math.max(0, -along)) / (W - a), most));
-        rFold[v * 4] = whole ? along : 1; rFold[v * 4 + 1] = deep; rFold[v * 4 + 2] = cn < 0 ? -1 : 1 + 1000 * clear; rFold[v * 4 + 3] = Math.min(D, most);
+        rFold[v * 4] = whole ? along : 1; rFold[v * 4 + 1] = deep; rFold[v * 4 + 2] = cn < 0 ? -1 : 1; rFold[v * 4 + 3] = Math.min(D, most);
+        rOver[v * 2] = steep; rOver[v * 2 + 1] = most;
         rTear[v] = tear[p];
         rFade[v] = fade[p];
       }

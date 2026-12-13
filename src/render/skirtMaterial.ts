@@ -10,6 +10,7 @@ varying float vFade;
 varying vec2 vSuv;
 varying vec2 vCloth;
 varying vec4 vFold;
+varying vec2 vOver;
 `;
 
 const FRAG_PARS = /* glsl */ `
@@ -37,9 +38,9 @@ const COLOR = /* glsl */ `
   // (the layers are a millimetre apart: not drawing it is surer than trusting them to stay in order).
   // But the panel that runs on under there is the floor of the gap under the fold: looked into
   // from the side, it is what is seen in it, and without it the legs are. It is drawn where it
-  // lies clear of the panel over it (vFold.z: by so many millimetres, over 1) and left out where
-  // the two are pressed into one.
-  if (seenOut > 0.5 && vFold.x < -0.0004 && vFold.w < 0.005 && vFold.z < 1.3) discard;
+  // lies clear of the panel over it, which goes under the surface by vOver.x for every metre in
+  // from the fold, as far as vOver.y; and left out where the two are pressed into one.
+  if (seenOut > 0.5 && vFold.x < -0.0004 && vFold.w < 0.005 && (vFold.z < 0.0 || vFold.y - min(vOver.x * -vFold.x, vOver.y) < 0.0004)) discard;
   vec3 pc = vec3(vCloth, 0.0);
   // screen-door fade for pieces that have fallen off
   if (vFade < 0.999 && hash31(vec3(gl_FragCoord.xy, 1.0)) > vFade) discard;
@@ -128,9 +129,10 @@ attribute float aTear;
 attribute float aFade;
 attribute vec2 aCloth;
 attribute vec4 aFold;
+attribute vec2 aOver;
 ${PARS}`);
     sh.vertexShader = swap(sh.vertexShader, '#include <begin_vertex>',
-      '#include <begin_vertex>\nvAng = aAng; vTear = aTear; vFade = aFade; vSuv = uv; vCloth = aCloth; vFold = aFold;');
+      '#include <begin_vertex>\nvAng = aAng; vTear = aTear; vFade = aFade; vSuv = uv; vCloth = aCloth; vFold = aFold; vOver = aOver;');
     const frag = (from: string, to: string) => { sh.fragmentShader = swap(sh.fragmentShader, from, to); };
     frag('#include <common>', '#include <common>\n' + PARS + FRAG_PARS);
     frag('#include <color_fragment>', '#include <color_fragment>\n' + COLOR);
@@ -138,7 +140,7 @@ ${PARS}`);
     frag('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + NORMAL);
     frag('#include <opaque_fragment>', SHADE);
   };
-  m.customProgramCacheKey = () => (band ? 'skirt-band-v6' : 'skirt-v6');
+  m.customProgramCacheKey = () => (band ? 'skirt-band-v7' : 'skirt-v7');
   return m;
 }
 
@@ -189,6 +191,7 @@ export function makeWaistband(): THREE.Mesh {
   g.setAttribute('aFade', new THREE.BufferAttribute(new Float32Array(W * ROWS).fill(1), 1));
   // (nothing folded: all of it lies on top, right side out)
   g.setAttribute('aFold', new THREE.BufferAttribute(new Float32Array(W * ROWS * 4).map((_, k) => [1, 0, 1, 0][k & 3]), 4));
+  g.setAttribute('aOver', new THREE.BufferAttribute(new Float32Array(W * ROWS * 2), 2));
   g.setIndex(idx);
   g.computeVertexNormals();
   // (the seam at the back: the first and the last column are the same place)
