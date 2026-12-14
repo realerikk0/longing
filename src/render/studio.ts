@@ -79,6 +79,8 @@ const SHADOW_SOFT = 0.17;
  * distance to the caster cannot be read; it is bracketed by asking the map whether anything
  * lies more than 0, 1.2, 4, 12 and 35 cm in front of the surface. The depth compared against
  * follows the plane of the surface, so a wide filter does not shade the surface with itself.
+ * A shadow is never crisper than SHADOW_CRISP metres: 1.2 mm, unless a material defines its own
+ * (cloth on a coarse grid does: render/skirtMaterial.ts).
  *
  * The radius of the light's shadow carries the width of the map in metres.
  */
@@ -88,7 +90,11 @@ function patchShadowFilter() {
   const b = src.indexOf('#elif defined( SHADOWMAP_TYPE_VSM )');
   if (a < 0 || b < a || !src.includes('vogelDiskSample( int sampleIndex')) throw new Error('studio: the shadow filter of three.js changed');
   const f = (v: number) => v.toFixed(5);
-  THREE.ShaderChunk.shadowmap_pars_fragment = src.slice(0, a) + `float getShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord ) {
+  THREE.ShaderChunk.shadowmap_pars_fragment = src.slice(0, a) + `
+#ifndef SHADOW_CRISP
+#define SHADOW_CRISP 0.0012
+#endif
+float getShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord ) {
 
 			shadowCoord.xyz /= shadowCoord.w;
 			#ifdef USE_REVERSED_DEPTH_BUFFER
@@ -131,7 +137,7 @@ function patchShadowFilter() {
 			if ( hit.x == 0.0 ) return 1.0;
 			// mean distance to what stands in the light, from the share of it beyond each depth
 			float far = ( 0.006 * ( hit.x + hit.y ) + 0.014 * ( hit.y + hit.z ) + 0.04 * ( hit.z + hit.w ) + 0.115 * ( hit.w + hit4 ) + 0.15 * hit4 ) / hit.x;
-			float radius = clamp( ${f(SHADOW_SOFT)} * far, 0.0012, 0.045 ) * perMetre;
+			float radius = clamp( ${f(SHADOW_SOFT)} * far, SHADOW_CRISP, 0.045 ) * perMetre;
 			float lit = 0.0;
 			for ( int i = 0; i < 20; i ++ ) {
 				vec2 o = vogelDiskSample( i, 20, phi ) * radius;

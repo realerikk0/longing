@@ -107,6 +107,16 @@ const SHADE = /* glsl */ `
 }
 #include <opaque_fragment>`;
 
+/** metres: nothing nearer the light than this casts a shadow on the cloth (see below) */
+const SHADOW_GAP = '0.012';
+/**
+ * metres: the least width of the edge of a shadow on the cloth (see the shadow filter in studio.ts). A fold a
+ * few millimetres proud throws a shadow centimetres long in raking light, and where the cloth turns from
+ * the light it shades itself: on a grid this coarse the edges of both came out as steps, a row high.
+ * Softened over the width of a row they are the gradual shade they should be.
+ */
+const SHADOW_CRISP = '0.010';
+
 /**
  * Wool twill with hem stripes, a turned-up hem, a lining on the wrong side, frayed tear edges
  * and a dithered fade for fallen pieces. The same cloth makes the waistband (band = true).
@@ -123,6 +133,7 @@ export function makeSkirtMaterial(band = false): THREE.MeshPhysicalMaterial {
     envMapIntensity: 0.6,
   });
   m.shadowSide = THREE.DoubleSide;
+  m.defines = { ...m.defines, SHADOW_CRISP };
   if (band) m.defines = { ...m.defines, BAND: '' };
   m.onBeforeCompile = (sh) => {
     sh.vertexShader = swap(sh.vertexShader, '#include <common>', `#include <common>
@@ -135,6 +146,17 @@ attribute vec2 aOver;
 ${PARS}`);
     sh.vertexShader = swap(sh.vertexShader, '#include <begin_vertex>',
       '#include <begin_vertex>\nvAng = aAng; vTear = aTear; vFade = aFade; vSuv = uv; vCloth = aCloth; vFold = aFold; vOver = aOver;');
+    // The shadows the cloth takes from the map: none from anything less than SHADOW_GAP nearer
+    // the light than itself. The grid of the cloth is 5 to 10 mm wide: where it is pulled taut
+    // aslant (held in a hand), its triangles stand a few millimetres proud of one another, and in
+    // raking light the map had every other one in the shadow of the next: a row of teeth along
+    // the fold. What lies that close over the cloth is its own folds, and those are shaded from
+    // where they lie in the pleat (SHADE), not from the map.
+    sh.vertexShader = swap(sh.vertexShader, '#include <shadowmap_vertex>', `#include <shadowmap_vertex>
+#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+  // (the third row of the matrix is how fast the depth in the map grows along the light, per metre)
+  vDirectionalShadowCoord[ 0 ].z -= ${SHADOW_GAP} * length(vec3(directionalShadowMatrix[ 0 ][ 0 ][ 2 ], directionalShadowMatrix[ 0 ][ 1 ][ 2 ], directionalShadowMatrix[ 0 ][ 2 ][ 2 ]));
+#endif`);
     const frag = (from: string, to: string) => { sh.fragmentShader = swap(sh.fragmentShader, from, to); };
     frag('#include <common>', '#include <common>\n' + PARS + FRAG_PARS);
     frag('#include <color_fragment>', '#include <color_fragment>\n' + COLOR);
@@ -142,7 +164,7 @@ ${PARS}`);
     frag('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + NORMAL);
     frag('#include <opaque_fragment>', SHADE);
   };
-  m.customProgramCacheKey = () => (band ? 'skirt-band-v8' : 'skirt-v8');
+  m.customProgramCacheKey = () => (band ? 'skirt-band-v10' : 'skirt-v10');
   return m;
 }
 
