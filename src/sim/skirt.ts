@@ -1598,7 +1598,7 @@ export class Skirt {
         // the particle of this column lies m columns on from the outer fold: so many columns back from it
         const back = m - (along * PER) / W;
         let x: number, y: number, z: number, nx: number, ny: number, nz: number, tx: number, ty: number, tz: number, room: number;
-        // how steeply the panel of the pleat before goes under: as this pleat stands, and (below) as that one does where the corner lies
+        // how steeply the panel of the pleat before goes under: as this pleat stands, or (below) as steeply as any stretch of the row from here back to where the corner lies would have it
         let steep = D / (W - a);
         let whole = true;
         if (back <= 0) {
@@ -1615,6 +1615,9 @@ export class Skirt {
             if (right) right = false;
             else { if (!(joinL[cur] & bit)) break; cur = cur % SU === 0 ? cur + SU - 1 : cur - 1; }
             q1 = q0; q0 = cc[cur * 4 + base]; s++;
+            // (the panel over this corner is drawn from the particles between here and the corner's own)
+            const st = (pD[q0] * pW[q0]) / (W * (pW[q0] - pA[q0]));
+            if (st > steep) steep = st;
           }
           const a3 = q0 * 3;
           if (s > steps) {
@@ -1624,8 +1627,6 @@ export class Skirt {
             nx = nrm[b3] * g + nrm[a3] * f; ny = nrm[b3 + 1] * g + nrm[a3 + 1] * f; nz = nrm[b3 + 2] * g + nrm[a3 + 2] * f;
             tx = tan[b3] * g + tan[a3] * f; ty = tan[b3 + 1] * g + tan[a3 + 1] * f; tz = tan[b3 + 2] * g + tan[a3 + 2] * f;
             room = Math.min(slack[q1], slack[q0]);
-            const Wq = pW[q1] * g + pW[q0] * f, aq = pA[q1] * g + pA[q0] * f, Dq = pD[q1] * g + pD[q0] * f;
-            steep = Math.max(steep, (Dq * Wq) / (W * (Wq - aq)));
           } else {
             // torn off before that: straight on from the last of it, and nothing lies over it any more
             whole = false;

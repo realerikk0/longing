@@ -34,13 +34,15 @@ const COLOR = /* glsl */ `
 {
   clothRight = gl_FrontFacing ? 1.0 : 0.0;
   seenOut = step(0.0, (gl_FrontFacing ? 1.0 : -1.0) * vFold.z);
-  // What lies folded under the pleat before it is not seen from outside while the pleats lie closed
-  // (the layers are a millimetre apart: not drawing it is surer than trusting them to stay in order).
-  // But the panel that runs on under there is the floor of the gap under the fold: looked into
-  // from the side, it is what is seen in it, and without it the legs are. It is drawn where it
-  // lies clear of the panel over it, which goes under the surface by vOver.x for every metre in
-  // from the fold, as far as vOver.y; and left out where the two are pressed into one.
-  if (seenOut > 0.5 && vFold.x < -0.0004 && vFold.w < 0.005 && (vFold.z < 0.0 || vFold.y - min(vOver.x * -vFold.x, vOver.y) < 0.0004)) discard;
+  // What lies under the pleat before it, seen from outside. The panel folded back under there is
+  // not drawn while the pleats lie closed (the layers are a millimetre apart: not drawing it is
+  // surer than trusting them to stay in order). The panel that runs on under there is the floor
+  // of the gap under the fold: looked into from the side, it is what is seen in it, and without
+  // it the legs are. Either is drawn only where it lies clear of the panel over it, which goes
+  // under the surface by vOver.x for every metre in from the fold, as far as vOver.y: not where
+  // the two are pressed into one, and not where pleats that stand open unevenly (beside a tear,
+  // over a raised thigh) would bring it through the one over it.
+  if (seenOut > 0.5 && vFold.x < -0.0004 && ((vFold.z < 0.0 && vFold.w < 0.005) || vFold.y - min(vOver.x * -vFold.x, vOver.y) < 0.0004)) discard;
   vec3 pc = vec3(vCloth, 0.0);
   // screen-door fade for pieces that have fallen off
   if (vFade < 0.999 && hash31(vec3(gl_FragCoord.xy, 1.0)) > vFade) discard;
@@ -140,7 +142,7 @@ ${PARS}`);
     frag('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + NORMAL);
     frag('#include <opaque_fragment>', SHADE);
   };
-  m.customProgramCacheKey = () => (band ? 'skirt-band-v7' : 'skirt-v7');
+  m.customProgramCacheKey = () => (band ? 'skirt-band-v8' : 'skirt-v8');
   return m;
 }
 
