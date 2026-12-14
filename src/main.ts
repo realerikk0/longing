@@ -15,7 +15,7 @@ import { flatSkinDetail, flatSkinPigment, makeSkinDetail, makeSkinPigment } from
 import { skinOpenness, skinRegions, skinTissue, toRender } from './render/skinRegions';
 import { makeSkinMaterial } from './render/skinMaterial';
 import { makeScatterLUT } from './render/skinScatter';
-import { makeSkirtMaterial, makeWaistband } from './render/skirtMaterial';
+import { makeSkirtMaterial, makeWaistband, updateBandNormals } from './render/skirtMaterial';
 import { FABRIC_COLORS, makeHosieryMaterial, tauForDenier } from './render/hosieryMaterial';
 import { KnitBuffer } from './render/knitBuffer';
 import { Rays, rayFloor, type RayPart } from './render/rays';
@@ -168,7 +168,7 @@ stage.scene.add(waistband);
 // mesh: the shaders take where a vertex is for where it is in the room.)
 const bandPos = waistband.geometry.attributes.position as THREE.BufferAttribute;
 const bandNrm = waistband.geometry.attributes.normal as THREE.BufferAttribute;
-const bandRest = { pos: (bandPos.array as Float32Array).slice(), nrm: (bandNrm.array as Float32Array).slice(), at: new Float64Array(12).fill(NaN) };
+const bandRest = { pos: (bandPos.array as Float32Array).slice(), nrm: (bandNrm.array as Float32Array).slice(), at: new Float64Array(12).fill(NaN), rise: new Float32Array(SU) };
 // What the rays from the skin and the floor may find in their way: the body itself, and the
 // skirt and its waistband while they are worn (render/rays.ts). The tights lie on the skin: they keep
 // light from it, but no ray from it runs into them.
@@ -189,20 +189,29 @@ function seatWaistband() {
   let same = true;
   for (let k = 0; k < 3; k++) if (at[k] !== o[k]) same = false;
   for (let k = 0; k < 9; k++) if (at[3 + k] !== R[k]) same = false;
+  let lifted = false;
+  for (let i = 0; i < SU; i++) {
+    if (bandRest.rise[i] !== skirt.bandRise[i]) same = false;
+    if (skirt.bandRise[i] > 0) lifted = true;
+  }
   if (same) return;
+  bandRest.rise.set(skirt.bandRise);
   for (let k = 0; k < 3; k++) at[k] = o[k];
   for (let k = 0; k < 9; k++) at[3 + k] = R[k];
   const P = bandPos.array as Float32Array, N = bandNrm.array as Float32Array, P0 = bandRest.pos, N0 = bandRest.nrm;
   for (let k = 0; k < P.length; k += 3) {
-    const x = P0[k] - r[0], y = P0[k + 1] - r[1], z = P0[k + 2] - r[2];
+    const i = (k / 3) % (SU + 1);
+    const x = P0[k] - r[0], y = P0[k + 1] - r[1] + skirt.bandRise[i % SU], z = P0[k + 2] - r[2];
     P[k] = o[0] + R[0] * x + R[1] * y + R[2] * z;
     P[k + 1] = o[1] + R[3] * x + R[4] * y + R[5] * z;
     P[k + 2] = o[2] + R[6] * x + R[7] * y + R[8] * z;
+    if (lifted) continue;
     const nx = N0[k], ny = N0[k + 1], nz = N0[k + 2];
     N[k] = R[0] * nx + R[1] * ny + R[2] * nz;
     N[k + 1] = R[3] * nx + R[4] * ny + R[5] * nz;
     N[k + 2] = R[6] * nx + R[7] * ny + R[8] * nz;
   }
+  if (lifted) updateBandNormals(waistband.geometry);
   bandPos.needsUpdate = true;
   bandNrm.needsUpdate = true;
 }

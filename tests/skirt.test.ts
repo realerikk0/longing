@@ -14,6 +14,8 @@
 // 6. What is torn off goes on no faster than a rag may (RAG_MOST), however it was thrown.
 
 import { describe, expect, it } from 'vitest';
+import { BufferAttribute, BufferGeometry, Matrix4 } from 'three';
+import { MeshBVH } from 'three-mesh-bvh';
 import { BodyMesh } from '../src/body/bodyMesh';
 import { Balance } from '../src/body/balance';
 import { Flesh } from '../src/body/flesh';
@@ -134,6 +136,95 @@ const where = (s: Skirt, row: number, column: number): number[] => Array.from(s.
 const BACK = 84, SIDE = 42;
 
 describe('a skirt worn and handled as a skirt is', () => {
+  it('keeps the returning panel below the outgoing one when the body limits fold depth', () => {
+    // A round, partly opened row with no spare room under it. Clipping each
+    // corner separately used to put the two panels at the same radius.
+    const s = new Skirt(), radius = 0.17;
+    for (let p = 0; p < s.n; p++) {
+      const angle = (p % SU) * 2 * Math.PI / SU;
+      s.pos[p * 3] = radius * Math.cos(angle);
+      s.pos[p * 3 + 2] = -radius * Math.sin(angle);
+    }
+    s.updateNormals();
+    s.updatePleats();
+    // First pleat wraps back across the seam. Check the rendered geometry.
+    const depth = (col: number) => radius - Math.hypot(s.rPos[col * 12], s.rPos[col * 12 + 2]);
+    expect(depth(1)).toBeGreaterThan(0.001);
+    expect(depth(2)).toBeGreaterThan(depth(3) + 0.0005);
+    expect(depth(3)).toBeGreaterThan(depth(1) + 0.0005);
+  });
+
+  it('lifts the sewn edge clear of either raised thigh and settles it back on the waist', () => {
+    const F = figure(), s = F.skirt(), { body, pose, skel } = F;
+    s.rebuildIndex();
+    // Test the actual triangles, including the undersides of the folds, not just
+    // the distance of the free particles from the collision proxy.
+    function surface(positions: Float32Array, index: Uint32Array) {
+      const g = new BufferGeometry();
+      g.setAttribute('position', new BufferAttribute(positions, 3));
+      g.setIndex(new BufferAttribute(index, 1));
+      return new MeshBVH(g, { indirect: true });
+    }
+    const skin = surface(body.pos, body.indices.map(i => body.rMap[i]));
+    const cloth = surface(s.rPos, s.index.slice(0, s.indexCount));
+    const identity = new Matrix4();
+    for (const [side, afterGrab] of [[0, false], [1, false], [1, true]] as const) {
+      if (afterGrab) {
+        // A bunched hem can reach the knee, beyond the thigh distance grid.
+        const from = where(s, SV - 2, SIDE);
+        expect(s.grab(from)).toBe(true);
+        F.go([s], 40, i => {
+          const t = Math.min(1, (i + 1) / 30);
+          s.moveGrab([from[0] - 0.05 * t, from[1] + 0.22 * t, from[2]]);
+        });
+        s.release();
+      }
+      Object.assign(pose.target[side], { flex: 2, knee: 2 });
+      for (let i = 1; i <= 60; i++) {
+        F.go([s], 1);
+        s.updateNormals();
+        s.updatePleats();
+        if (i % 5 !== 0) continue;
+        skin.refit();
+        cloth.refit();
+        expect(skin.bvhcast(cloth, identity, {
+          intersectsTriangles: (a, b) => a.intersectsTriangle(b),
+        }), `side ${side}, after grab ${afterGrab}, step ${i}`).toBe(false);
+      }
+      expect(skel.leg[side].flex).toBeGreaterThan(1.95);
+      expect(Math.max(...s.bandRise)).toBeGreaterThan(0.03);
+      expect(Math.min(...s.bandRise)).toBe(0);
+      pose.reset();
+      F.go([s], 90);
+      expect(Math.max(...s.bandRise)).toBe(0);
+    }
+  }, LONG);
+
+  it('keeps the hem from turning through itself on a sudden high, outward lift', () => {
+    const F = figure(), s = F.skirt();
+    Object.assign(F.pose.target[1], { flex: 2, knee: 2, abd: 0.6 });
+    s.rebuildIndex();
+    const g = new BufferGeometry();
+    g.setAttribute('position', new BufferAttribute(s.pos.subarray(0, 3 * s.n), 3));
+    g.setIndex(new BufferAttribute(s.index.slice(0, s.indexCount).map(v => s.cc[v]), 1));
+    const cloth = new MeshBVH(g, { indirect: true });
+    for (let i = 1; i <= 60; i++) {
+      F.go([s], 1);
+      s.updateNormals();
+      s.updatePleats();
+      if (i % 10 !== 0) continue;
+      cloth.refit();
+      expect(cloth.bvhcast(cloth, new Matrix4(), {
+        intersectsTriangles(a, b, ia, ib) {
+          if (Math.floor(ib / (2 * SU)) - Math.floor(ia / (2 * SU)) <= 1) return false;
+          return a.intersectsTriangle(b);
+        },
+      }), `lift step ${i}`).toBe(false);
+    }
+    expect(F.skel.leg[1].flex).toBeGreaterThan(1.95);
+    expect(F.skel.leg[1].abd).toBeGreaterThan(0.55);
+  }, LONG);
+
   it('works out to the same numbers as before the hoop and the hand were told of the body', () => {
     const F = figure();
     const a = F.skirt(), b = F.skirt({ hoop: hoopOfOld, reach: reachOfOld });

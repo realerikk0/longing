@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLSL_NOISE, swap } from './shade';
 import { bodyRing } from '../body/bodyMesh';
-import { Y_WAIST } from '../sim/skirt';
+import { SU, Y_WAIST } from '../sim/skirt';
 
 const PARS = /* glsl */ `
 varying vec2 vAng;
@@ -143,7 +143,7 @@ ${PARS}`);
  * the body at its upper edge and stands off it at the lower one by what the pleats under it take up.
  */
 export function makeWaistband(): THREE.Mesh {
-  const N = 168;
+  const N = SU;
   // up the band, from the lip under its lower edge to the roll of its upper one: height over the waist seam, off the body
   const FACE = 6, y0 = -0.004, y1 = 0.03, o0 = 0.0098, o1 = 0.005;
   const prof: number[][] = [[y0 + 0.0004, 0.0068, 0], [y0 - 0.0004, 0.0086, 0]];
@@ -186,16 +186,21 @@ export function makeWaistband(): THREE.Mesh {
   // (nothing folded: all of it lies on top, right side out)
   g.setAttribute('aFold', new THREE.BufferAttribute(new Float32Array(W * ROWS * 4).map((_, k) => [1, 0, 1, 0][k & 3]), 4));
   g.setIndex(idx);
-  g.computeVertexNormals();
-  // (the seam at the back: the first and the last column are the same place)
-  const nr = g.attributes.normal.array as Float32Array;
-  for (let r = 0; r < ROWS; r++) {
-    const a = r * W * 3, b = (r * W + N) * 3;
-    for (let k = 0; k < 3; k++) { const s = nr[a + k] + nr[b + k]; nr[a + k] = nr[b + k] = s; }
-    for (const o of [a, b]) { const l = Math.hypot(nr[o], nr[o + 1], nr[o + 2]) || 1; nr[o] /= l; nr[o + 1] /= l; nr[o + 2] /= l; }
-  }
+  updateBandNormals(g);
   const mesh = new THREE.Mesh(g, makeSkirtMaterial(true));
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   return mesh;
+}
+
+/** The band can bend along its length when a thigh lifts it. */
+export function updateBandNormals(g: THREE.BufferGeometry) {
+  g.computeVertexNormals();
+  // (the seam at the back: the first and the last column are the same place)
+  const nr = g.attributes.normal.array as Float32Array;
+  for (let a = 0; a < nr.length; a += (SU + 1) * 3) {
+    const b = a + SU * 3;
+    for (let k = 0; k < 3; k++) { const s = nr[a + k] + nr[b + k]; nr[a + k] = nr[b + k] = s; }
+    for (const o of [a, b]) { const l = Math.hypot(nr[o], nr[o + 1], nr[o + 2]) || 1; nr[o] /= l; nr[o + 1] /= l; nr[o + 2] /= l; }
+  }
 }
