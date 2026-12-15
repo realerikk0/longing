@@ -22,13 +22,13 @@ const vec2 RIB = vec2(0.891, 0.454) / 0.00085;
 // which side of the cloth is seen (1: the right side), and from where (1: from outside the skirt)
 float clothRight;
 float seenOut;
-// a normal tilted by the slope of a height (metres) that changes by dh from pixel to pixel
-vec3 tiltBy(vec3 n, vec2 dh) {
+// the slope of a height (metres) that changes by dh from pixel to pixel: its gradient over the surface
+vec3 slopeOf(vec3 n, vec2 dh) {
   vec3 px = dFdx(-vViewPosition), py = dFdy(-vViewPosition);
   vec3 r1 = cross(py, n), r2 = cross(n, px);
   float det = dot(px, r1);
-  if (abs(det) < 1e-12) return n;
-  return normalize(n - (dh.x * r1 + dh.y * r2) / det);
+  if (abs(det) < 1e-12) return vec3(0.0);
+  return (dh.x * r1 + dh.y * r2) / det;
 }
 `;
 
@@ -110,14 +110,23 @@ const NORMAL = /* glsl */ `
 {
   float ph = dot(vCloth, RIB);
   float ribs = (1.0 - smoothstep(0.25, 0.7, fwidth(ph))) * seenOut;
-  // ribs 0.04 mm high
-  vec2 dh = 0.00004 * ribs * 6.2831853 * cos(6.2831853 * ph) * vec2(dFdx(ph), dFdy(ph));
+  // Ribs 0.04 mm high, and no steeper than they are woven. Where the grid of the cloth is
+  // squeezed (pinched in the fingers, crumpled at a lifted hem) the ribs come out closer
+  // together than their 0.85 mm, and at the same height that much steeper; lit from the side
+  // they showed as a row of black lines. The slope stops at what the ribs have in flat cloth.
+  vec3 across = slopeOf(normal, vec2(dFdx(ph), dFdy(ph)));
+  // The slope is measured on the triangle and laid on the normal the cloth is lit by. Where the
+  // two are far apart (a cell bent sharply at the pinch, the rim of a fold turning away: 45 to
+  // 60 degrees at the pinch) it tilts that normal the wrong way, and on the edge of the light
+  // one rib goes black along the crease. No ribs in the relief there; the colour keeps them.
+  float even = smoothstep(0.7, 0.9, abs(dot(normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))), normal)));
+  vec3 slope = 0.00004 * ribs * even * 6.2831853 * cos(6.2831853 * ph) * min(1.0, length(RIB) / max(length(across), 1.0)) * across;
 #ifndef BAND
   // the hem is turned up inside: the cloth stands half a millimetre proud of it
   float up = 0.0005 * smoothstep(0.846, 0.856, vSuv.y);
-  dh += vec2(dFdx(up), dFdy(up));
+  slope += slopeOf(normal, vec2(dFdx(up), dFdy(up)));
 #endif
-  normal = tiltBy(normal, dh);
+  normal = normalize(normal - slope);
 }`;
 
 const ROUGH = /* glsl */ `
@@ -215,7 +224,7 @@ if (aFold.x < 0.0 && aFold.z > 0.0 && vOut > 0.0) {
     frag('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + NORMAL);
     frag('#include <opaque_fragment>', SHADE);
   };
-  m.customProgramCacheKey = () => (band ? 'skirt-band-v14' : 'skirt-v14');
+  m.customProgramCacheKey = () => (band ? 'skirt-band-v15' : 'skirt-v15');
   return m;
 }
 
