@@ -11,6 +11,8 @@ varying vec2 vSuv;
 varying vec2 vCloth;
 varying vec4 vFold;
 varying vec2 vOver;
+varying vec3 vShadowN;
+varying float vOut;
 `;
 
 const FRAG_PARS = /* glsl */ `
@@ -33,7 +35,23 @@ vec3 tiltBy(vec3 n, vec2 dh) {
 const COLOR = /* glsl */ `
 {
   clothRight = gl_FrontFacing ? 1.0 : 0.0;
-  seenOut = step(0.0, (gl_FrontFacing ? 1.0 : -1.0) * vFold.z);
+  // The shadow filter compares depths along the plane the surface lies in. Taken from each
+  // triangle (as the filter does by itself), that plane turns from one triangle of the grid to
+  // the next where the cloth is bunched (pleats pulled open beside a tear: 5 mm of depth over a
+  // 15 mm cell), and across the centimetre the filter looks over (SHADOW_CRISP) one triangle's
+  // plane runs under its neighbours: every other triangle stood in their shadow, a row of dark
+  // teeth down the pleat. The cloth's own normal turns smoothly from corner to corner.
+  #ifdef SHADOW_PLANE
+  shadowPlaneSlope = -vShadowN.xy / (vShadowN.z < 0.0 ? min(vShadowN.z, -1e-5) : max(vShadowN.z, 1e-5));
+  #endif
+  // The right side of a panel faces out of the skirt (vFold.z 1) or, folded back under the pleat
+  // before, into it (-1): seen there, it is seen from inside. Unless the eye is outside the skirt
+  // (vOut) and looks in under the fold at a pleat pulled open, the panel standing in it like the
+  // riser of a step. (A pleat opens from row to row, and vFold.z between a corner at -1 and one
+  // at 1 says nothing: taken at its word there, the lining began halfway across each cell, a
+  // step to every row.)
+  bool riser = gl_FrontFacing && vFold.z < 0.99;
+  seenOut = riser ? step(0.0, vOut) : step(0.0, (gl_FrontFacing ? 1.0 : -1.0) * vFold.z);
   // What lies under the pleat before it, seen from outside. The panel folded back under there is
   // not drawn while the pleats lie closed (the layers are a millimetre apart: not drawing it is
   // surer than trusting them to stay in order). The panel that runs on under there is the floor
@@ -42,7 +60,7 @@ const COLOR = /* glsl */ `
   // under the surface by vOver.x for every metre in from the fold, as far as vOver.y: not where
   // the two are pressed into one, and not where pleats that stand open unevenly (beside a tear,
   // over a raised thigh) would bring it through the one over it.
-  if (seenOut > 0.5 && vFold.x < -0.0004 && ((vFold.z < 0.0 && vFold.w < 0.005) || vFold.y - min(vOver.x * -vFold.x, vOver.y) < 0.0004)) discard;
+  if (seenOut > 0.5 && !riser && vFold.x < -0.0004 && ((vFold.z < 0.0 && vFold.w < 0.005) || vFold.y - min(vOver.x * -vFold.x, vOver.y) < 0.0004)) discard;
   vec3 pc = vec3(vCloth, 0.0);
   // screen-door fade for pieces that have fallen off
   if (vFade < 0.999 && hash31(vec3(gl_FragCoord.xy, 1.0)) > vFade) discard;
@@ -133,7 +151,7 @@ export function makeSkirtMaterial(band = false): THREE.MeshPhysicalMaterial {
     envMapIntensity: 0.6,
   });
   m.shadowSide = THREE.DoubleSide;
-  m.defines = { ...m.defines, SHADOW_CRISP };
+  m.defines = { ...m.defines, SHADOW_CRISP, SHADOW_PLANE: '' };
   if (band) m.defines = { ...m.defines, BAND: '' };
   m.onBeforeCompile = (sh) => {
     sh.vertexShader = swap(sh.vertexShader, '#include <common>', `#include <common>
@@ -143,9 +161,12 @@ attribute float aFade;
 attribute vec2 aCloth;
 attribute vec4 aFold;
 attribute vec2 aOver;
+attribute vec3 aOut;
 ${PARS}`);
     sh.vertexShader = swap(sh.vertexShader, '#include <begin_vertex>',
       '#include <begin_vertex>\nvAng = aAng; vTear = aTear; vFade = aFade; vSuv = uv; vCloth = aCloth; vFold = aFold; vOver = aOver;');
+    // (more than none: the eye is outside the skirt there)
+    sh.vertexShader = swap(sh.vertexShader, '#include <project_vertex>', '#include <project_vertex>\nvOut = dot(normalMatrix * aOut, -mvPosition.xyz);');
     // The shadows the cloth takes from the map: none from anything less than SHADOW_GAP nearer
     // the light than itself. The grid of the cloth is 5 to 10 mm wide: where it is pulled taut
     // aslant (held in a hand), its triangles stand a few millimetres proud of one another, and in
@@ -154,6 +175,13 @@ ${PARS}`);
     // where they lie in the pleat (SHADE), not from the map.
     sh.vertexShader = swap(sh.vertexShader, '#include <shadowmap_vertex>', `#include <shadowmap_vertex>
 #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+  // The cloth's own normal in the map's coordinates (the map's axes are square to each other, so
+  // a normal goes over as a direction does, each axis divided by its scale squared).
+  {
+    mat3 sm = mat3(directionalShadowMatrix[ 0 ]);
+    vec3 r0 = vec3(sm[0][0], sm[1][0], sm[2][0]), r1 = vec3(sm[0][1], sm[1][1], sm[2][1]), r2 = vec3(sm[0][2], sm[1][2], sm[2][2]);
+    vShadowN = (sm * shadowWorldNormal) / vec3(dot(r0, r0), dot(r1, r1), dot(r2, r2));
+  }
   // (the third row of the matrix is how fast the depth in the map grows along the light, per metre)
   vDirectionalShadowCoord[ 0 ].z -= ${SHADOW_GAP} * length(vec3(directionalShadowMatrix[ 0 ][ 0 ][ 2 ], directionalShadowMatrix[ 0 ][ 1 ][ 2 ], directionalShadowMatrix[ 0 ][ 2 ][ 2 ]));
 #endif`);
@@ -164,7 +192,7 @@ ${PARS}`);
     frag('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + NORMAL);
     frag('#include <opaque_fragment>', SHADE);
   };
-  m.customProgramCacheKey = () => (band ? 'skirt-band-v10' : 'skirt-v10');
+  m.customProgramCacheKey = () => (band ? 'skirt-band-v12' : 'skirt-v12');
   return m;
 }
 
@@ -216,6 +244,7 @@ export function makeWaistband(): THREE.Mesh {
   // (nothing folded: all of it lies on top, right side out)
   g.setAttribute('aFold', new THREE.BufferAttribute(new Float32Array(W * ROWS * 4).map((_, k) => [1, 0, 1, 0][k & 3]), 4));
   g.setAttribute('aOver', new THREE.BufferAttribute(new Float32Array(W * ROWS * 2), 2));
+  g.setAttribute('aOut', new THREE.BufferAttribute(new Float32Array(W * ROWS * 3), 3));
   g.setIndex(idx);
   g.computeVertexNormals();
   // (the seam at the back: the first and the last column are the same place)

@@ -245,6 +245,8 @@ export class Skirt {
    * as the room under the cloth lets it (second, metres).
    */
   rOver = new Float32Array(this.rCount * 2);
+  /** the way out of the skirt at a corner: the normal of the simulated surface where the corner lies in it */
+  rOut = new Float32Array(this.rCount * 3);
 
   /** where each column hangs from (first row) and where it ends now (second row), xyz in four floats each */
   readonly span = new Float32Array(SU * 2 * 4);
@@ -1584,7 +1586,7 @@ export class Skirt {
       const l = Math.sqrt(tx * tx + ty * ty + tz * tz) || 1;
       tan[o3] = tx / l; tan[o3 + 1] = ty / l; tan[o3 + 2] = tz / l;
     }
-    const { rPos, rNrm, rTear, rFade, rFold, rOver, tear, fade } = this;
+    const { rPos, rNrm, rTear, rFade, rFold, rOver, rOut, tear, fade } = this;
     for (let c = 0; c < nCells; c++) {
       if (!alive[c]) continue;
       const m0 = c % SU % PER, under = m0 < UNDER;
@@ -1646,6 +1648,7 @@ export class Skirt {
         rNrm[v3] = px * il; rNrm[v3 + 1] = py * il; rNrm[v3 + 2] = pz * il;
         rFold[v * 4] = whole ? along : 1; rFold[v * 4 + 1] = deep; rFold[v * 4 + 2] = cn < 0 ? -1 : 1; rFold[v * 4 + 3] = Math.min(D, most);
         rOver[v * 2] = steep; rOver[v * 2 + 1] = most;
+        rOut[v3] = nx; rOut[v3 + 1] = ny; rOut[v3 + 2] = nz;
         rTear[v] = tear[p];
         rFade[v] = fade[p];
       }

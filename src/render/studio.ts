@@ -81,6 +81,9 @@ const SHADOW_SOFT = 0.17;
  * follows the plane of the surface, so a wide filter does not shade the surface with itself.
  * A shadow is never crisper than SHADOW_CRISP metres: 1.2 mm, unless a material defines its own
  * (cloth on a coarse grid does: render/skirtMaterial.ts).
+ * A material that defines SHADOW_PLANE gives the plane itself, as the slope of the map's depth
+ * across the map, in shadowPlaneSlope before the lights are added up (the cloth does, from its
+ * smooth normal, where the triangles of its grid do not lie in one plane).
  *
  * The radius of the light's shadow carries the width of the map in metres.
  */
@@ -94,6 +97,9 @@ function patchShadowFilter() {
 #ifndef SHADOW_CRISP
 #define SHADOW_CRISP 0.0012
 #endif
+#ifdef SHADOW_PLANE
+vec2 shadowPlaneSlope = vec2( 0.0 );
+#endif
 float getShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord ) {
 
 			shadowCoord.xyz /= shadowCoord.w;
@@ -106,9 +112,13 @@ float getShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowInte
 			#endif
 
 			// how the depth of this surface changes across the map
+			#ifdef SHADOW_PLANE
+			vec2 slope = shadowPlaneSlope;
+			#else
 			vec3 cx = dFdx( shadowCoord.xyz ), cy = dFdy( shadowCoord.xyz );
 			float det = cx.x * cy.y - cy.x * cx.y;
 			vec2 slope = abs( det ) > 1e-12 ? vec2( cx.z * cy.y - cy.z * cx.y, cy.z * cx.x - cx.z * cy.x ) / det : vec2( 0.0 );
+			#endif
 			float perMetre = 1.0 / shadowRadius;
 			float steep = length( slope ) * ${f(SHADOW_DEPTH)} * perMetre;
 			slope *= min( 1.0, 3.0 / max( steep, 1e-6 ) );

@@ -158,6 +158,7 @@ skirtGeo.setAttribute('aTear', new THREE.BufferAttribute(skirt.rTear, 1).setUsag
 skirtGeo.setAttribute('aFade', new THREE.BufferAttribute(skirt.rFade, 1).setUsage(THREE.DynamicDrawUsage));
 skirtGeo.setAttribute('aFold', new THREE.BufferAttribute(skirt.rFold, 4).setUsage(THREE.DynamicDrawUsage));
 skirtGeo.setAttribute('aOver', new THREE.BufferAttribute(skirt.rOver, 2).setUsage(THREE.DynamicDrawUsage));
+skirtGeo.setAttribute('aOut', new THREE.BufferAttribute(skirt.rOut, 3).setUsage(THREE.DynamicDrawUsage));
 skirtGeo.setIndex(new THREE.BufferAttribute(skirt.index, 1).setUsage(THREE.DynamicDrawUsage));
 const skirtMesh = new THREE.Mesh(skirtGeo, makeSkirtMaterial());
 skirtMesh.frustumCulled = false;
@@ -321,7 +322,7 @@ function present(at = 1) {
     else between(skirt.rPos, shown.skirtWas, shown.skirt, skirtAt);
     skirtGeo.attributes.position.needsUpdate = true;
     // (how it faces, where it is torn and how its pleats lie are as the last step left them)
-    if (shown.skirtNew) for (const k of ['normal', 'aTear', 'aFade', 'aFold', 'aOver']) skirtGeo.attributes[k].needsUpdate = true;
+    if (shown.skirtNew) for (const k of ['normal', 'aTear', 'aFade', 'aFold', 'aOver', 'aOut']) skirtGeo.attributes[k].needsUpdate = true;
     shown.skirtNew = false;
     shown.skirtAt = skirtAt;
     fringe.sync(skirt);
