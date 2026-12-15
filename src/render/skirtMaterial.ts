@@ -59,8 +59,13 @@ const COLOR = /* glsl */ `
   // it the legs are. Either is drawn only where it lies clear of the panel over it, which goes
   // under the surface by vOver.x for every metre in from the fold, as far as vOver.y: not where
   // the two are pressed into one, and not where pleats that stand open unevenly (beside a tear,
-  // over a raised thigh) would bring it through the one over it.
-  if (seenOut > 0.5 && !riser && vFold.x < -0.0004 && ((vFold.z < 0.0 && vFold.w < 0.005) || vFold.y - min(vOver.x * -vFold.x, vOver.y) < 0.0004)) discard;
+  // over a raised thigh) would bring it through the one over it. The floor is kept for the last
+  // 0.4 mm before the fold, where it comes out from under it. The panel folded back is not: it
+  // ends at the fold, where the panel over it ends too, and its wrong side is never seen from
+  // outside but through that one. (Kept there as well, it showed wherever the two lay out of
+  // order, in cloth bunched in the hand: a pale hairline down the fold, lit as the panel under
+  // it would be.)
+  if (seenOut > 0.5 && !riser && vFold.x < (vFold.z < 0.0 ? 0.0 : -0.0004) && ((vFold.z < 0.0 && vFold.w < 0.005) || vFold.y - min(vOver.x * -vFold.x, vOver.y) < 0.0004)) discard;
   vec3 pc = vec3(vCloth, 0.0);
   // screen-door fade for pieces that have fallen off
   if (vFade < 0.999 && hash31(vec3(gl_FragCoord.xy, 1.0)) > vFade) discard;
@@ -125,6 +130,8 @@ const SHADE = /* glsl */ `
 }
 #include <opaque_fragment>`;
 
+/** metres: how far what runs on under the pleat before stands back along the line of sight (see below) */
+const UNDER_BACK = '0.002';
 /** metres: nothing nearer the light than this casts a shadow on the cloth (see below) */
 const SHADOW_GAP = '0.012';
 /**
@@ -166,7 +173,18 @@ ${PARS}`);
     sh.vertexShader = swap(sh.vertexShader, '#include <begin_vertex>',
       '#include <begin_vertex>\nvAng = aAng; vTear = aTear; vFade = aFade; vSuv = uv; vCloth = aCloth; vFold = aFold; vOver = aOver;');
     // (more than none: the eye is outside the skirt there)
-    sh.vertexShader = swap(sh.vertexShader, '#include <project_vertex>', '#include <project_vertex>\nvOut = dot(normalMatrix * aOut, -mvPosition.xyz);');
+    sh.vertexShader = swap(sh.vertexShader, '#include <project_vertex>', `#include <project_vertex>
+vOut = dot(normalMatrix * aOut, -mvPosition.xyz);
+// The panel that runs on under the pleat before stands back along the line of sight, as seen
+// from outside: where it is on the screen stays, what it lies behind does not. A pleat all but
+// closed that runs in under one pulled open beside it (cloth held in a hand) is drawn a
+// millimetre or two from where the panel over it takes it to be, and came out through that
+// panel by a fraction of a millimetre: a dark hairline down the pleat, 3 mm from its fold.
+// Stood back, it loses to the panel just behind it and still covers whatever lies further off.
+if (aFold.x < 0.0 && aFold.z > 0.0 && vOut > 0.0) {
+  mvPosition.xyz *= 1.0 + ${UNDER_BACK} * min(1.0, aFold.x / -0.002) / length(mvPosition.xyz);
+  gl_Position = projectionMatrix * mvPosition;
+}`);
     // The shadows the cloth takes from the map: none from anything less than SHADOW_GAP nearer
     // the light than itself. The grid of the cloth is 5 to 10 mm wide: where it is pulled taut
     // aslant (held in a hand), its triangles stand a few millimetres proud of one another, and in
@@ -192,7 +210,7 @@ ${PARS}`);
     frag('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + NORMAL);
     frag('#include <opaque_fragment>', SHADE);
   };
-  m.customProgramCacheKey = () => (band ? 'skirt-band-v12' : 'skirt-v12');
+  m.customProgramCacheKey = () => (band ? 'skirt-band-v13' : 'skirt-v13');
   return m;
 }
 
