@@ -49,23 +49,28 @@ const COLOR = /* glsl */ `
   // (vOut) and looks in under the fold at a pleat pulled open, the panel standing in it like the
   // riser of a step. (A pleat opens from row to row, and vFold.z between a corner at -1 and one
   // at 1 says nothing: taken at its word there, the lining began halfway across each cell, a
-  // step to every row.)
+  // step to every row.) The wrong side likewise: of a panel whose right side faces out it is
+  // seen from inside, of one folded back from outside, and between the two the eye says which.
+  // (Cloth pinched in the fingers lies pressed flat, a panel folded back at one row and laid
+  // open at the next: the cell between is twisted, half of it turned over. Taken as seen from
+  // inside wherever vFold.z came out above nothing, the half turned over was drawn as lining,
+  // on top of the panel that should cover it: pale triangles at the fingers.)
   bool riser = gl_FrontFacing && vFold.z < 0.99;
-  seenOut = riser ? step(0.0, vOut) : step(0.0, (gl_FrontFacing ? 1.0 : -1.0) * vFold.z);
-  // What lies under the pleat before it, seen from outside. The panel folded back under there is
-  // not drawn while the pleats lie closed (the layers are a millimetre apart: not drawing it is
-  // surer than trusting them to stay in order). The panel that runs on under there is the floor
-  // of the gap under the fold: looked into from the side, it is what is seen in it, and without
-  // it the legs are. Either is drawn only where it lies clear of the panel over it, which goes
-  // under the surface by vOver.x for every metre in from the fold, as far as vOver.y: not where
-  // the two are pressed into one, and not where pleats that stand open unevenly (beside a tear,
-  // over a raised thigh) would bring it through the one over it. The floor is kept for the last
-  // 0.4 mm before the fold, where it comes out from under it. The panel folded back is not: it
-  // ends at the fold, where the panel over it ends too, and its wrong side is never seen from
-  // outside but through that one. (Kept there as well, it showed wherever the two lay out of
-  // order, in cloth bunched in the hand: a pale hairline down the fold, lit as the panel under
-  // it would be.)
-  if (seenOut > 0.5 && !riser && vFold.x < (vFold.z < 0.0 ? 0.0 : -0.0004) && ((vFold.z < 0.0 && vFold.w < 0.005) || vFold.y - min(vOver.x * -vFold.x, vOver.y) < 0.0004)) discard;
+  seenOut = gl_FrontFacing ? (riser ? step(0.0, vOut) : 1.0) : vFold.z < 0.0 ? 1.0 : vFold.z < 0.99 ? step(0.0, vOut) : 0.0;
+  // What lies under the pleat before it, seen from outside. The panel folded back under there
+  // (its wrong side is the one seen) is not drawn while the pleats lie closed (the layers are a
+  // millimetre apart: not drawing it is surer than trusting them to stay in order). The panel
+  // that runs on under there is the floor of the gap under the fold: looked into from the side,
+  // it is what is seen in it, and without it the legs are. Either is drawn only where it lies
+  // clear of the panel over it, which goes under the surface by vOver.x for every metre in from
+  // the fold, as far as vOver.y: not where the two are pressed into one, and not where pleats
+  // that stand open unevenly (beside a tear, over a raised thigh) would bring it through the one
+  // over it. The floor is kept for the last 0.4 mm before the fold, where it comes out from
+  // under it. The panel folded back is not: it ends at the fold, where the panel over it ends
+  // too, and its wrong side is never seen from outside but through that one. (Kept there as
+  // well, it showed wherever the two lay out of order, in cloth bunched in the hand: a pale
+  // hairline down the fold, lit as the panel under it would be.)
+  if (seenOut > 0.5 && !riser && vFold.x < (gl_FrontFacing ? -0.0004 : 0.0) && ((!gl_FrontFacing && vFold.w < 0.005) || vFold.y - min(vOver.x * -vFold.x, vOver.y) < 0.0004)) discard;
   vec3 pc = vec3(vCloth, 0.0);
   // screen-door fade for pieces that have fallen off
   if (vFade < 0.999 && hash31(vec3(gl_FragCoord.xy, 1.0)) > vFade) discard;
@@ -210,7 +215,7 @@ if (aFold.x < 0.0 && aFold.z > 0.0 && vOut > 0.0) {
     frag('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + NORMAL);
     frag('#include <opaque_fragment>', SHADE);
   };
-  m.customProgramCacheKey = () => (band ? 'skirt-band-v13' : 'skirt-v13');
+  m.customProgramCacheKey = () => (band ? 'skirt-band-v14' : 'skirt-v14');
   return m;
 }
 
