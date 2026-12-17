@@ -1,7 +1,8 @@
 import type { BodyMesh } from './bodyMesh';
+import { LegContact } from './legContact';
 import { B, DIM, KNUCKLES, aheadOfKnuckles } from './sdf';
 import {
-  hipQuat, legBones, legFK, pelvisQuat, qconj, qmul, qrot, qslerp, qx, qy, restJoint,
+  LIMITS, clampPose, hipQuat, legBones, legFK, pelvisQuat, qconj, qmul, qrot, qslerp, qx, qy, restJoint,
   type LegPose, type Q, type Skeleton,
 } from './skeleton';
 import { Lag, dice, wander } from './spring';
@@ -152,6 +153,7 @@ export class Balance {
   private knuckle: number[];
   /** how high over the floor the ankle of a flat foot is */
   private need0: number;
+  private contact: LegContact;
   private lag = { x: new Lag(), y: new Lag(), z: new Lag(), roll: new Lag(), yaw: new Lag(), pitch: new Lag() };
   private give = [new Lag(), new Lag(), new Lag()];
   /** what the hand holds, kept while the give of it dies away */
@@ -184,6 +186,7 @@ export class Balance {
   private started = { at: -1, k: 0 };
 
   constructor(private skel: Skeleton, body: BodyMesh) {
+    this.contact = new LegContact(body);
     const R = body.rest, ar = restJoint(B.FOOT_L);
     const K = KNUCKLES, d = K.dir;
     const pts: number[] = [], toes: number[] = [], fold: number[] = [];
@@ -510,8 +513,11 @@ export class Balance {
     P.y = ride < 1e8 ? py + (ride - py) * Math.max(w[0], w[1]) : py;
 
     // ---- the legs
-    for (let s = 0; s < 2; s++) {
-      const p = pose[s], [a, g] = legBones(s);
+    const solveLeg = (s: number, opening = 0) => {
+      const p = opening ? { ...pose[s], abd: pose[s].abd + opening } : pose[s];
+      if (opening) clampPose(p);
+      const goal = opening ? legFK(s, p) : nom[s];
+      const [a, g] = legBones(s);
       const hip = sk.hipAt(s, P, qp);
       const ang: LegPose = { flex: p.flex, abd: p.abd, twist: p.twist, knee: p.knee, ankle: p.ankle };
       if (s === hd.side) { ang.flex += swing[0]; ang.abd += swing[1]; ang.knee = Math.max(0, ang.knee + swing[2]); }
@@ -539,13 +545,13 @@ export class Balance {
       // in, whatever the pelvis does meanwhile: it comes off the floor where it stood.
       const stay = 1 - smooth(0.03, 0.1, lift[s]);
       if (stay > 0) {
-        const na = nom[s].ankle;
+        const na = goal.ankle;
         A[0] += (na[0] - A[0]) * stay; A[2] += (na[2] - A[2]) * stay;
         solve = true;
       }
       if (w[s] > 0) {
         // on the floor: flat, where the pose puts the foot, turned as the pose turns it
-        const f = qrot(nom[s].qFoot, [0, 0, 1]);
+        const f = qrot(goal.qFoot, [0, 0, 1]);
         const ws = w[s];
         A[1] += (ankY - A[1]) * ws;
         qF = qslerp(qF, qy(Math.atan2(f[0], f[2])), ws);
@@ -579,7 +585,15 @@ export class Balance {
       }
       // (the toes by themselves: up off the floor they lie on; under, only where there is no floor to go into)
       const own = toe[s].x;
-      sk.toes[s] = own >= 0 ? Math.max(bend, Math.min(TOE_MAX, own)) : bend + own * smooth(0.2, 0.26, h);
+      let curl = own >= 0 ? Math.max(bend, Math.min(TOE_MAX, own)) : bend + own * smooth(0.2, 0.26, h);
+      // A pointed foot can touch even with the ankle high. Lifting the toes
+      // can also lower the skin behind their hinge as weight returns.
+      if (curl !== bend && h < FOOT_REACH) {
+        const clear = (t: number) => h + this.lowToes(s, qF, curl + (bend - curl) * t);
+        const c0 = clear(0);
+        if (c0 < -TOUCH) curl += (bend - curl) * crossing(clear, c0, 1, clear(1), TOUCH);
+      }
+      sk.toes[s] = curl;
       sk.footQ[s] = qF;
       const out = sk.leg[s];
       out.twist = ang.twist; out.ankle = ang.ankle;
@@ -588,6 +602,35 @@ export class Balance {
         out.flex = r.flex; out.abd = r.abd; out.knee = r.knee;
       } else {
         out.flex = ang.flex; out.abd = ang.abd; out.knee = ang.knee;
+      }
+    };
+    solveLeg(0);
+    solveLeg(1);
+
+    // Moving the pelvis over a fixed support foot can bring the raised heel
+    // into the calf even when the two target poses were clear. Open just the
+    // moving hip and solve its floor contact again after each correction.
+    let moving = w[0] < w[1] ? 0 : w[1] < w[0] ? 1 : this.gripped;
+    if (moving < 0) {
+      // A foot drawn inward can meet the other one even with both soles flat.
+      const left = DIM.ANKLE[0] - nom[0].ankle[0], right = DIM.ANKLE[0] + nom[1].ankle[0];
+      if (Math.max(left, right) > 0.001) moving = left > right ? 0 : 1;
+    }
+    if (moving >= 0) {
+      const back = qconj(qp);
+      this.contact.place(1 - moving, sk, back);
+      let opening = 0;
+      for (let i = 0; i < 5; i++) {
+        this.contact.place(moving, sk, back);
+        const gap = this.contact.gap();
+        if (gap < 0.0001) break;
+        const p = pose[moving];
+        // How far a radian of hip abduction moves the ankle, roughly.
+        const lever = Math.max(0.2, DIM.HIP[1] - DIM.KNEE[1] + (DIM.KNEE[1] - DIM.ANKLE[1]) * Math.cos(p.knee));
+        const next = Math.min(LIMITS.abd[1] - p.abd, opening + gap / lever);
+        if (next <= opening) break;
+        opening = next;
+        solveLeg(moving, opening);
       }
     }
 

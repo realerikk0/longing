@@ -62,6 +62,10 @@ const FOLLOW = {
   // and knee keep step, or the foot would not come down where it went up.)
   walk: { hip: [17, 0.8], knee: [17, 0.8], twist: [8, 1] },
 } as const;
+// Limit the upward pull on the hip spring to about 40 degrees of lead. A
+// sudden high target otherwise sweeps the straight thigh through the hem
+// before the knee has time to bend. The final angle is unchanged.
+const HIP_LEAD = 0.7;
 /** the ankle, which nothing holds: looser than the rest */
 const ANKLE = [14, 0.6] as const;
 /** how far a foot points as it comes off the floor, and over what height it gets there (m) */
@@ -127,6 +131,8 @@ export class PoseController {
   private ankleAt = [new Float64Array(6).fill(NaN), new Float64Array(6).fill(NaN)];
   /** how high over where it stands each foot was a step ago, as the legs follow (m) */
   private liftWas = [0, 0];
+  /** The planted foot that is waiting for the other one to land before it can lift. */
+  private waiting = -1;
   /**
    * The place of each foot on the floor (under a pelvis at rest): where it last stood, or where
    * the step it is making puts it down (`steps`). `on`: it is still low over that place, or on
@@ -302,7 +308,7 @@ export class PoseController {
   endDrag() {
     // Let go, a leg stays where it is, and only carries on as far as its own swing takes it:
     // it does not go on to where the hand was headed when the hand has gone.
-    if (this.drag) {
+    if (this.drag && this.waiting !== this.drag.side) {
       const s = this.drag.side, f = this.follow[s], t = this.target[s];
       for (const k of ['flex', 'abd', 'twist', 'knee'] as const) t[k] = f[k].x + 0.06 * f[k].v;
       clampPose(t);
@@ -318,6 +324,7 @@ export class PoseController {
 
   reset() {
     this.marching = false;
+    this.waiting = -1;
     for (let s = 0; s < 2; s++) Object.assign(this.target[s], zeroPose());
   }
 
@@ -361,11 +368,30 @@ export class PoseController {
     // (the pelvis has moved since the hand last did: the grabbed point is brought back under it)
     if (this.drag && this.want) this.dragTo(this.want.world, this.want.toCam);
     if (this.marching && !this.drag) this.march(dt);
-    let off = 0;
+    // Only one leg can be held up. If the hand takes the standing leg, put the
+    // other one down with the usual landing springs. Keep the new target even
+    // if the hand lets go before the change of support is finished.
+    this.waiting = -1;
+    if (!this.marching) {
+      const high = (s: number, p: LegPose) => legFK(s, p).ankle[1] > DIM.ANKLE[1] + STANDS;
+      const up = [high(0, this.target[0]), high(1, this.target[1])];
+      if (up[0] && up[1]) {
+        const take = this.drag?.side ?? (this.liftWas[0] <= this.liftWas[1] ? 0 : 1);
+        Object.assign(this.target[1 - take], zeroPose());
+        up[1 - take] = false;
+      }
+      for (let s = 0; s < 2; s++) {
+        if (up[s] && high(1 - s, this.skel.pose[1 - s])) this.waiting = s;
+      }
+    }
+    let off = this.waiting < 0 ? 0 : 1;
     for (let s = 0; s < 2; s++) {
+      if (s === this.waiting) continue;
       const f = this.follow[s], out = this.skel.pose[s];
       const held = this.drag?.side === s, walk = this.marching && !this.drag;
-      const by = held ? FOLLOW.held : walk ? FOLLOW.walk : FOLLOW.free;
+      // When changing support under the hand, land as promptly as in a step.
+      const stepping = walk || this.waiting === 1 - s;
+      const by = held ? FOLLOW.held : stepping ? FOLLOW.walk : FOLLOW.free;
       // (asked for more than a leg can do, it goes as far as it can)
       const t = this.target[s];
       clampPose(t);
@@ -380,7 +406,8 @@ export class PoseController {
       // By itself a leg does not snatch its foot off the floor: it sets off slowly while the
       // foot still stands, which gives the weight time to go over to the other one.
       const slow = held || aim[1] - DIM.ANKLE[1] < 0.012 ? 1 : 0.45 + 0.55 * Math.min(1, Math.max(0, high / 0.012));
-      f.flex.step(t.flex, by.hip[0] * slow, by.hip[1], dt);
+      const flex = walk ? t.flex : Math.min(t.flex, f.flex.x + HIP_LEAD);
+      f.flex.step(flex, by.hip[0] * slow, by.hip[1], dt);
       f.abd.step(t.abd, by.hip[0] * slow, by.hip[1], dt);
       f.knee.step(t.knee, by.knee[0] * slow, by.knee[1], dt);
       f.twist.step(t.twist, by.twist[0], by.twist[1], dt);
@@ -401,8 +428,8 @@ export class PoseController {
       if (high > 0.0005 && high > now) {
         // (what is left of the way across, as a height the foot keeps over the floor meanwhile)
         // (a foot that steps is brought over its place as it comes down: see below)
-        const over = held || walk ? 0 : LAND_OVER * Math.min(1, Math.hypot(at[0] - aim[0], at[2] - aim[2]) / 0.01);
-        const most = (held ? 2.5 : walk ? 2 : 1) * Math.max(0.2 * LAND_SLOW, LAND_SLOW * (1 - over / LAND_OVER) + LAND_RATE * (high - over)) * dt;
+        const over = held || stepping ? 0 : LAND_OVER * Math.min(1, Math.hypot(at[0] - aim[0], at[2] - aim[2]) / 0.01);
+        const most = (held ? 2.5 : stepping ? 2 : 1) * Math.max(0.2 * LAND_SLOW, LAND_SLOW * (1 - over / LAND_OVER) + LAND_RATE * (high - over)) * dt;
         if (high - now > most) {
           const hip = restJoint(1 + s * 3);
           const r = reachLeg(s, [at[0] - hip[0], DIM.ANKLE[1] + high - most - hip[1], at[2] - hip[2]], p.twist, p);
@@ -422,7 +449,7 @@ export class PoseController {
       // Not in the hand, which takes a foot where it will.
       const asked = aim[1] - DIM.ANKLE[1] < STANDS;
       if (held) st.on = st.steps = false;
-      else if (walk) {
+      else if (stepping) {
         // (the walk goes nowhere: every step comes down where the figure stands at rest. And a
         // foot it finds low over the floor somewhere else is not snatched to that place.)
         if (!st.on) st.gain = now < STANDS ? 1 : 0;

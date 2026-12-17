@@ -38,6 +38,7 @@ export interface HosSnapshot {
   hasOff: Uint8Array;
   track: Int32Array;
   dead: Uint8Array;
+  awake: Int32Array;
 }
 
 /** a ladder that is still running: the head of it */
@@ -161,6 +162,7 @@ export class Hosiery {
   // grab
   private grabIds: number[] = [];
   private grabOff: number[] = [];
+  private grabSkin: number[] = [];
   private grabT = [0, 0, 0];
   private grabPrevT = [0, 0, 0];
   private grabNext = [0, 0, 0];
@@ -359,7 +361,7 @@ export class Hosiery {
   }
 
   /** express a particle's world position as offsets in its tracked skin frame */
-  private storeOffsets(v: number) {
+  private storeOffsets(v: number, off = this.off, hasOff = this.hasOff) {
     const S = this.body.gPos, N = this.body.gNrm, P = this.pos;
     const k = this.track[v], k3 = k * 3, v3 = v * 3;
     const u0 = this.nb(k, -1, 0) * 3, u1 = this.nb(k, 1, 0) * 3, v0 = this.nb(k, 0, -1) * 3, v1 = this.nb(k, 0, 1) * 3;
@@ -372,9 +374,9 @@ export class Hosiery {
     const du = dx * tux + dy * tuy + dz * tuz, dv = dx * tvx + dy * tvy + dz * tvz;
     const det = uu * vv - uv * uv || 1e-12;
     const a = (du * vv - dv * uv) / det, b = (dv * uu - du * uv) / det;
-    this.off[v3] = a; this.off[v3 + 1] = b; this.off[v3 + 2] = Math.max(H0, c);
-    this.hasOff[v] = Math.abs(a) + Math.abs(b) > 0.012 || c > H0 + 3e-5 || k !== v ? 1 : 0;
-    if (!this.hasOff[v]) { this.off[v3] = 0; this.off[v3 + 1] = 0; this.off[v3 + 2] = H0; }
+    off[v3] = a; off[v3 + 1] = b; off[v3 + 2] = Math.max(H0, c);
+    hasOff[v] = Math.abs(a) + Math.abs(b) > 0.012 || c > H0 + 3e-5 || k !== v ? 1 : 0;
+    if (!hasOff[v]) { off[v3] = 0; off[v3 + 1] = 0; off[v3 + 2] = H0; }
   }
 
   private followSkin() {
@@ -487,8 +489,7 @@ export class Hosiery {
 
     if (this.nAwake > 0) {
       if (this.listsDirty) this.rebuildLists();
-      this.grabPrevT = this.grabT;
-      this.grabT = this.grabNext;
+      if (this.grabbing) this.reach();
       for (let k = 0; k < this.nBoundary; k++) {
         const v = this.boundary[k] * 3, o = k * 3;
         this.bTarget[o] = this.pos[v]; this.bTarget[o + 1] = this.pos[v + 1]; this.bTarget[o + 2] = this.pos[v + 2];
@@ -521,6 +522,33 @@ export class Hosiery {
       this.stretchOwed = 0;
     }
     if (this.texDirty || this.laddersDirty) this.updateTextures();
+  }
+
+  /**
+   * A drag toward the middle of the screen can take the fingers into the side of a leg.
+   * The held points have zero inverse mass, so move the whole pinch out of their skin
+   * planes before solving the knit. Keep the pointer's target for the next step.
+   */
+  private reach() {
+    const S = this.body.gPos, N = this.body.gNrm;
+    let [x, y, z] = this.grabNext;
+    // Start on the skin where the fingers landed: starting from the last correction
+    // lets the hand creep around a bend even with a stationary pointer. Then check
+    // the skin it has slid to, which can face another way at the bend of the ankle.
+    for (let pass = 0; pass < 2; pass++) {
+      for (let g = 0; g < this.grabIds.length; g++) {
+        const v = this.grabIds[g], o = g * 3;
+        if (this.dead[v]) continue;
+        const px = x + this.grabOff[o], py = y + this.grabOff[o + 1], pz = z + this.grabOff[o + 2];
+        const start = this.grabSkin[g];
+        const t = 3 * (pass === 0 ? start : this.closestSkin(start, px, py, pz, 12));
+        const nx = N[t], ny = N[t + 1], nz = N[t + 2];
+        const depth = H0 - ((px - S[t]) * nx + (py - S[t + 1]) * ny + (pz - S[t + 2]) * nz);
+        if (depth > 0) { x += depth * nx; y += depth * ny; z += depth * nz; }
+      }
+    }
+    this.grabPrevT = this.grabT;
+    this.grabT = [x, y, z];
   }
 
   private simulate(dt: number) {
@@ -625,29 +653,33 @@ export class Hosiery {
     }
   }
 
+  private closestSkin(t: number, x: number, y: number, z: number, steps: number) {
+    const S = this.body.gPos, b = this.body;
+    const jMin = b.jCrotch + 1, jMax = NR - 3;
+    for (let it = 0; it < steps; it++) {
+      let best = t, t3 = t * 3;
+      let bd = (x - S[t3]) ** 2 + (y - S[t3 + 1]) ** 2 + (z - S[t3 + 2]) ** 2;
+      for (let q = 0; q < 4; q++) {
+        const u = this.nb(t, q === 0 ? -1 : q === 1 ? 1 : 0, q === 2 ? -1 : q === 3 ? 1 : 0);
+        const j = b.rowOf[u];
+        if (j < jMin || j > jMax) continue;
+        const u3 = u * 3;
+        const dd = (x - S[u3]) ** 2 + (y - S[u3 + 1]) ** 2 + (z - S[u3 + 2]) ** 2;
+        if (dd < bd) { bd = dd; best = u; }
+      }
+      if (best === t) break;
+      t = best;
+    }
+    return t;
+  }
+
   /** keep each awake particle attached to the closest skin vertex */
   private updateTracking() {
-    const P = this.pos, S = this.body.gPos, b = this.body;
-    const jMin = b.jCrotch + 1, jMax = NR - 3;
+    const P = this.pos;
     for (let k = 0; k < this.nAwake; k++) {
       const v = this.awakeList[k], o = v * 3;
       if (!this.awake[v]) continue;
-      let t = this.track[v];
-      for (let it = 0; it < 3; it++) {
-        let best = t, t3 = t * 3;
-        let bd = (P[o] - S[t3]) ** 2 + (P[o + 1] - S[t3 + 1]) ** 2 + (P[o + 2] - S[t3 + 2]) ** 2;
-        for (let q = 0; q < 4; q++) {
-          const u = this.nb(t, q === 0 ? -1 : q === 1 ? 1 : 0, q === 2 ? -1 : q === 3 ? 1 : 0);
-          const j = b.rowOf[u];
-          if (j < jMin || j > jMax) continue;
-          const u3 = u * 3;
-          const dd = (P[o] - S[u3]) ** 2 + (P[o + 1] - S[u3 + 1]) ** 2 + (P[o + 2] - S[u3 + 2]) ** 2;
-          if (dd < bd) { bd = dd; best = u; }
-        }
-        if (best === t) break;
-        t = best;
-      }
-      this.track[v] = t;
+      this.track[v] = this.closestSkin(this.track[v], P[o], P[o + 1], P[o + 2], 3);
     }
   }
 
@@ -1045,6 +1077,7 @@ export class Hosiery {
     this.wakeRing(v0, 11);
     this.grabIds = [];
     this.grabOff = [];
+    this.grabSkin = [];
     const st = ++this.stamp;
     let frontier = [v0];
     this.pStamp[v0] = st;
@@ -1070,6 +1103,7 @@ export class Hosiery {
       if (u !== v0 && Math.hypot(dx, dy, dz) > 0.016) continue;
       this.grabIds.push(u);
       this.grabOff.push(dx, dy, dz);
+      this.grabSkin.push(this.track[u]);
       this.grabbed[u] = 1;
       this.w[u] = 0;
     }
@@ -1189,10 +1223,12 @@ export class Hosiery {
 
   // ---------------------------------------------------------- undo / mend
   snapshot(): HosSnapshot {
-    this.sleepAll();
+    // The other leg may still be springing back. Only the copy needs skin-relative offsets.
+    const off = this.off.slice(), hasOff = this.hasOff.slice(), awake = this.awakeList.slice(0, this.nAwake);
+    for (const v of awake) if (this.awake[v]) this.storeOffsets(v, off, hasOff);
     return {
-      integ: this.integ.slice(), ladder: this.ladder.slice(), ladders: this.ladders.slice(), off: this.off.slice(),
-      hasOff: this.hasOff.slice(), track: this.track.slice(), dead: this.dead.slice(),
+      integ: this.integ.slice(), ladder: this.ladder.slice(), ladders: this.ladders.slice(), off, hasOff,
+      track: this.track.slice(), dead: this.dead.slice(), awake,
     };
   }
 
@@ -1203,6 +1239,10 @@ export class Hosiery {
     this.nAwake = this.nActive = this.nBoundary = 0;
     this.integ.set(s.integ); this.ladder.set(s.ladder); this.ladders.set(s.ladders); this.off.set(s.off);
     this.hasOff.set(s.hasOff); this.track.set(s.track); this.dead.set(s.dead);
+    this.quiet = this.awakeAge = 0;
+    this.floatT.fill(0);
+    this.followSkin();
+    for (const v of s.awake) this.wake(v, 0);
     this.runs = [];
     this.mendT = 0;
     this.pinch.at.w = 0;
