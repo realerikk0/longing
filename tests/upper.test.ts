@@ -60,13 +60,32 @@ describe('upper body: measures (AIST/HQL 2003, women, lengths x stature)', () =>
   });
   it('underbust girth and depth', () => {
     const p = trunk(UP.underbust);
-    within(girth(hull(p)), 0.7158 * LEN, 0.05, 'underbust girth');
+    // (as the bust: not scaled. It was, while the breasts reached down past this line and made it 759 mm)
+    within(girth(hull(p)), 0.7158, 0.05, 'underbust girth');
     within(extent(p, 1), 0.1849, 0.06, 'underbust depth');
   });
   it('the bust stands out from the chest under it by a cup or so (10 to 16 cm of girth)', () => {
     const d = girth(hull(trunk(UP.bust))) - girth(hull(trunk(UP.underbust)));
-    expect(d).toBeGreaterThan(0.075);
+    expect(d).toBeGreaterThan(0.10);
     expect(d).toBeLessThan(0.16);
+  });
+  it('the breasts: fullest near the bust line, a hand apart, within the breadth of the chest, a fold under them', () => {
+    const front = (x: number, yy: number) => { let z = 0.25; while (sdfUpper(x, yy, z) > 0 && z > -0.1) z -= 0.0005; return z; };
+    let bp = [0, 0, -1];
+    for (let yy = UP.underbust - 0.02; yy < UP.axilla + 0.04; yy += 0.004) for (let x = 0.03; x < 0.16; x += 0.004) { const z = front(x, yy); if (z > bp[2]) bp = [x, yy, z]; }
+    expect(Math.abs(bp[1] - UP.bust)).toBeLessThan(0.015);
+    expect(2 * bp[0]).toBeGreaterThan(0.15);
+    expect(2 * bp[0]).toBeLessThan(0.19);
+    // they stand some 30 mm before the chest between them at that height
+    expect(bp[2] - front(0, bp[1])).toBeGreaterThan(0.022);
+    expect(bp[2] - front(0, bp[1])).toBeLessThan(0.045);
+    // seen from the front they do not widen the trunk: at the bust line it is no wider than under the arms
+    expect(extent(trunk(UP.bust), 0)).toBeLessThan(extent(trunk(UP.axilla - 0.012), 0) + 0.004);
+    // under them the chest comes back in: from the fullest point down to the underbust line by 15 mm and more
+    expect(bp[2] - front(bp[0], UP.underbust)).toBeGreaterThan(0.015);
+    // and above them the slope is long: a third of the way up to the collarbone it is still out before the chest
+    const up = bp[1] + (UP.suprasternale - bp[1]) / 3;
+    expect(front(bp[0], up)).toBeGreaterThan(front(0, up) + 0.004);
   });
   it('neck girth, at its narrowest', () => {
     let least = 1;
@@ -118,7 +137,8 @@ for (const preset of ['default', 'mean', 'ideal']) {
       // the outline every 2 mm of height across the join: its slope changes by less than half a
       // millimetre from one height to the next, in every direction
       let was: number[] | null = null, was2: number[] | null = null, worst = 0;
-      for (let y = fig.H.top - 0.06; y < fig.H.top + 0.06; y += 0.002) {
+      // (up to 35 mm over the top edge: above that is the fold under the breasts, which is meant to be one)
+      for (let y = fig.H.top - 0.06; y < fig.H.top + 0.035; y += 0.002) {
         const p = ring(shape.sdfUpper, [0, y, -0.01], X, Z, 0.25, 72).map((q) => Math.hypot(q[0], q[1]));
         if (was && was2) for (let i = 0; i < p.length; i++) worst = Math.max(worst, Math.abs(p[i] - 2 * was[i] + was2[i]));
         was2 = was; was = p;

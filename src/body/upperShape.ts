@@ -108,7 +108,7 @@ export const FINGERS: Finger[] = (() => {
 
 // ---- primitives ----------------------------------------------------------------
 interface Prim {
-  /** 0 round cone, 1 ellipsoid, 2 loft, 3 the head */
+  /** 0 round cone, 1 ellipsoid, 2 loft, 3 the head, 4 a breast */
   type: number;
   /** how widely it melts into what is there already, metres */
   k: number;
@@ -131,7 +131,34 @@ function evalPrim(p: Prim, x: number, y: number, z: number): number {
     return sdEllipsoid(dx, dy, dz, p.b[0], p.b[1], p.b[2]);
   }
   if (p.type === 3) return sdfHead(x, y, z);
+  if (p.type === 4) return sdBreast(p, x, y, z);
   return sdLoft(p.loft!, x, y, z);
+}
+
+/**
+ * A breast: a round that is longer above its fullest point than below it (it hangs: the slope
+ * down to it is long and nearly straight, the turn under it short and round), with that
+ * point drawn outward and a little down. a: its middle (x of the +X one), b: half-axes across,
+ * below, forward; r1: the half-axis above; r2: which side (1 or -1).
+ */
+const BREAST = { lean: 0.22, droop: 0.12, fold: 0.010, tail: 0.12, narrow: 0.3 };
+/** how widely it melts into the chest: widely above and at its sides, where it rises out of the chest; hardly at the fold under it */
+function breastK(p: Prim, y: number): number {
+  const t = Math.min(1, Math.max(0, (y - (p.a[1] - 0.055 * LEN)) / (0.040 * LEN)));
+  return BREAST.fold + (p.k - BREAST.fold) * t * t * (3 - 2 * t);
+}
+function sdBreast(p: Prim, x: number, y: number, z: number): number {
+  // (forward of its middle only, and coming in smoothly there)
+  const dz = z - p.a[2], f = 0.5 * (dz + Math.sqrt(dz * dz + 1e-4));
+  let dx = x * p.r2 - p.a[0] - BREAST.lean * f;
+  let dy = y - p.a[1] + BREAST.droop * f;
+  if (dy > 0) {
+    // (above, it narrows, and draws toward the armpit)
+    const t = Math.min(1, dy / p.r1);
+    dx = (dx - BREAST.tail * dy * t) * (1 + BREAST.narrow * t * t);
+    dy *= p.b[1] / p.r1;
+  }
+  return sdEllipsoid(dx, dy, dz, p.b[0], p.b[1], p.b[2]);
 }
 
 const core: Prim[] = [];
@@ -182,17 +209,17 @@ const X: V3 = [1, 0, 0], Y: V3 = [0, 1, 0], Z: V3 = [0, 0, 1];
     waist,
     low((H.waist + H.top) / 2),
     low(H.top),
-    [y.underbust, 0, 0.0030, 0.1265 * W, 0.1265 * W, 0.0920 * W, 0.0930 * W, 2.25, 2.3],
+    [y.underbust, 0, 0.0030, 0.1265 * W, 0.1265 * W, 0.0920 * W, 0.0890 * W, 2.25, 2.3],
     [y.bust, 0, -0.0060, 0.1310 * W, 0.1310 * W, 0.0900 * W, 0.0960 * W, 2.3, 2.3],
     [y.axilla, 0, -0.0120, 0.1370 * W, 0.1370 * W, 0.0840 * W, 0.0970 * W, 2.3, 2.3],
     [y.axilla + 0.045 * LEN, 0, -0.0150, 0.1560 * W, 0.1560 * W, 0.0730 * W, 0.0900 * W, 2.2, 2.25],
     [y.acromion - 0.018 * LEN, 0, -0.0170, 0.1700 * W, 0.1700 * W, 0.0600 * W, 0.0750 * W, 2.1, 2.15],
-    [y.acromion, 0, -0.0190, 0.1650 * W, 0.1650 * W, 0.0500 * W, 0.0610 * W, 2, 2],
-    [y.acromion + 0.4 * (y.neckSide - y.acromion), 0, -0.0200, 0.1200 * W, 0.1200 * W, 0.0500 * W, 0.0570 * W, 2, 2],
-    [y.acromion + 0.75 * (y.neckSide - y.acromion), 0, -0.0200, 0.0820 * W, 0.0820 * W, 0.0500 * W, 0.0540 * W, 2, 2],
+    [y.acromion, 0, -0.0190, 0.1650 * W, 0.1650 * W, 0.0500 * W, 0.0670 * W, 2, 2],
+    [y.acromion + 0.4 * (y.neckSide - y.acromion), 0, -0.0200, 0.1200 * W, 0.1200 * W, 0.0500 * W, 0.0600 * W, 2, 2],
+    [y.acromion + 0.75 * (y.neckSide - y.acromion), 0, -0.0200, 0.0820 * W, 0.0820 * W, 0.0500 * W, 0.0555 * W, 2, 2],
     [y.neckSide, 0, -0.0200, 0.0615 * W, 0.0615 * W, 0.0500 * W, 0.0520 * W, 2, 2],
     // the neck: it leans forward as it rises, and ends inside the head
-    [y.neckSide + 0.025 * LEN, 0, -0.0170, 0.0510 * W, 0.0510 * W, 0.0490 * W, 0.0500 * W, 2, 2],
+    [y.neckSide + 0.025 * LEN, 0, -0.0170, 0.0535 * W, 0.0535 * W, 0.0490 * W, 0.0500 * W, 2, 2],
     [y.neckSide + 0.055 * LEN, 0, -0.0120, 0.0480 * W, 0.0480 * W, 0.0488 * W, 0.0498 * W, 2, 2],
     [y.chin + 0.050 * LEN, 0, -0.0060, 0.0480 * W, 0.0480 * W, 0.0488 * W, 0.0498 * W, 2, 2],
     [y.chin + 0.110 * LEN, 0, -0.0040, 0.0480 * W, 0.0480 * W, 0.0488 * W, 0.0498 * W, 2, 2],
@@ -204,14 +231,25 @@ const X: V3 = [1, 0, 0], Y: V3 = [0, 1, 0], Z: V3 = [0, 0, 1];
   // the head (headShape.ts)
   core.push({ type: 3, k: 0.018, a: [0, 0, 0], b: [0, 0, 0], r1: 0, r2: 0, ball: HEAD_BALL });
 
-  // the breasts: fuller below than above
+  // The breasts. Their base lies on the ribs from beside the breastbone to the front of the
+  // armpit and from the second rib to the fold under them, which is at the underbust line;
+  // they stand some 45 mm off the chest at their fullest, a little below the middle.
   // (both of them: where they melt into each other across the breastbone, the +X half of
   // the shape has to know of the other one, or the two halves would meet in a crease)
   for (const m of [1, -1]) {
-    const bx = 0.083 * W * m;
-    core.push(ball([bx, y.bust + 0.006 * LEN, 0.044 * W], [0.060 * W, 0.070 * LEN, 0.062 * W], 0.05));
-    core.push(ball([bx, y.bust - 0.011 * LEN, 0.058 * W], [0.046 * W, 0.038 * LEN, 0.046 * W], 0.04));
+    const c: V3 = [0.070 * W, y.bust + 0.005 * LEN, 0.060 * W];
+    core.push({ type: 4, k: 0.048, a: c, b: [0.055 * W, 0.053 * LEN, 0.062 * W], r1: 0.095 * LEN, r2: m, ball: [c[0] * m, c[1] + 0.02, c[2], 0.105 * LEN] });
   }
+}
+
+// The fold in front of the armpit: the great muscle of the chest runs out from the ribs over
+// the breast to the arm, and the skin goes with it, so that chest and shoulder are one
+// surface in front and the hollow of the armpit lies behind it.
+{
+  const s = JOINT.shoulder;
+  const a: V3 = [0.104 * W, UP.axilla + 0.034 * LEN, 0.040 * W];
+  const b = add(add(s, ARM_A, 0.055 * LEN), ARM_F, 0.014 * W);
+  core.push(cone(a, 0.019 * W, b, 0.017 * W, 0.035));
 }
 
 // ---- the arm -------------------------------------------------------------------
@@ -276,7 +314,7 @@ const JOINT_K = 0.0016 * HS;
  * of the chest: a ridge from the pit of the throat out toward the tip of the shoulder, proud
  * by a few millimetres at its inner end and running out to nothing at the outer one.
  */
-const CLAV = { x0: 0.017 * W, x1: 0.150 * W, y0: UP.suprasternale + 0.006, y1: UP.acromion + 0.004, bow: 0.003, rise: 0.0036, half: 0.0065 };
+const CLAV = { x0: 0.017 * W, x1: 0.150 * W, y0: UP.suprasternale + 0.006, y1: UP.acromion + 0.004, bow: 0.005, rise: 0.0030, half: 0.0072 };
 function collar(x: number, y: number, z: number): number {
   if (y < CLAV.y0 - 0.05 || y > CLAV.y0 + 0.05 || z < -0.02 || x > CLAV.x1 + 0.03) return 0;
   const front = Math.min(1, Math.max(0, (z + 0.015) / 0.02));
@@ -293,6 +331,23 @@ function collar(x: number, y: number, z: number): number {
   return (ridge - pit) * front;
 }
 
+/**
+ * The back, as a rise and a hollow of its skin: the furrow over the spine from the small of
+ * the back up to between the shoulders, and the shoulder blades to either side of it.
+ */
+const BACK = { blade: [0.078 * W, UP.axilla + 0.030 * LEN], bladeR: [0.036 * W, 0.052 * LEN], rise: 0.0030, furrow: 0.0024, furrowHalf: 0.013 * W };
+function back(x: number, y: number, z: number): number {
+  if (z > -0.02 || y < H.top || y > UP.cervicale) return 0;
+  const behind = Math.min(1, (-0.02 - z) / 0.03);
+  // (the furrow fades in above where the trunk is sdf.ts's, and out below the nape)
+  const span = Math.min(1, (y - H.top) / 0.05) * Math.min(1, (UP.cervicale - y) / 0.08);
+  const q = x / BACK.furrowHalf;
+  const furrow = BACK.furrow * span * Math.exp(-q * q);
+  const bx = (x - BACK.blade[0]) / BACK.bladeR[0], by = (y - BACK.blade[1]) / BACK.bladeR[1];
+  const blade = BACK.rise * Math.exp(-(bx * bx + by * by));
+  return (blade - furrow) * behind;
+}
+
 /** nothing of the pelvis and legs at rest reaches out past the first of these; from the second on they are not asked */
 const HIP_X = 0.180 * W, FAR_X = HIP_X + 0.085;
 /** the trunk passes from sdf.ts to this between these two heights */
@@ -301,7 +356,7 @@ const JOIN0 = H.top - 0.030, JOIN1 = H.top + 0.004;
 /**
  * Distance to the skin of the figure above the waist at rest, for x >= 0 (ask with |x|).
  * `bridge`: everything melts together this much more widely (cloth on the skin does not go
- * down into what is narrow).
+ * down into what is narrow, and it spans the fold under the breast).
  */
 export function sdfUpper(x: number, y: number, z: number, bridge = 0): number {
   let d = 1e9;
@@ -313,13 +368,13 @@ export function sdfUpper(x: number, y: number, z: number, bridge = 0): number {
       const t = Math.min(1, Math.max(0, (y - JOIN0) / (JOIN1 - JOIN0)));
       d = low + (d - low) * t * t * (3 - 2 * t);
     }
-    const p = core[i], b = p.ball, k = p.k + bridge;
+    const p = core[i], b = p.ball, k = (p.type === 4 && bridge === 0 ? breastK(p, y) : p.k) + bridge;
     // (nothing of it within reach of what is there already)
     const far = Math.hypot(x - b[0], y - b[1], z - b[2]) - b[3];
     if (far > d + k) continue;
     d = i === 0 ? evalPrim(p, x, y, z) : smin(d, evalPrim(p, x, y, z), k);
   }
-  d -= collar(x, y, z);
+  d -= collar(x, y, z) + back(x, y, z);
   // the fingers melt into the hand each on its own, not into one another
   let out = d;
   for (let f = 0; f < fingerPrims.length; f++) {
