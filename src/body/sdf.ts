@@ -6,7 +6,7 @@
 // through ry() and their widths through the figure's scale factors, so another set of knobs
 // gives another body without touching the tables.
 
-import { FOOT, H, H0, SLIM, STANCE, WAIST, leanAt, ry, waistShare } from './figure';
+import { FOOT, H, H0, SLIM, STANCE, WAIST, buildAt, leanAt, ry, waistShare } from './figure';
 
 export const B = {
   PELVIS: 0,
@@ -257,10 +257,13 @@ const LEG: number[][] = [
 ];
 const LEG_K = LEG.map((r) => {
   const w = SLIM * (1 + (WAIST - 1) * waistShare(r[0]));
-  const c = (r[1] + r[2]) / 2, m = r[3] + r[5] * (r[4] - r[3]);
+  // the build first (figure.ts): narrower about a line of its own across the leg, shallower about the widest point
+  const b = buildAt(r[0]), pin = r[1] + b.pin * (r[2] - r[1]);
+  const xi = pin + (r[1] - pin) * b.x, xo = pin + (r[2] - pin) * b.x;
+  const c = (xi + xo) / 2, m = r[3] + r[5] * (r[4] - r[3]), wz = w * b.z;
   // the table is drawn on a plumb line; the leg leans back from the hip (figure.ts)
   const y = ry(r[0]), dz = leanAt(y);
-  return [y, c + (r[1] - c) * w, c + (r[2] - c) * w, m + (r[3] - m) * w + dz, m + (r[4] - m) * w + dz, r[5], r[6] ?? 2, r[7] ?? 2];
+  return [y, c + (xi - c) * w, c + (xo - c) * w, m + (r[3] - m) * wz + dz, m + (r[4] - m) * wz + dz, r[5], r[6] ?? 2, r[7] ?? 2];
 });
 const LEG_TOP = LEG_K[LEG_K.length - 1][0];
 const KNEE_DOME = 0.05, ANKLE_DOME = 0.04, ANKLE_TOP = H.ankleJoint - 0.009 * FOOT;
@@ -337,8 +340,8 @@ const MOUND: number[][] = [
 ];
 {
   const K = MOUND.map((r) => {
-    const mid = r[2] + r[4] * (r[3] - r[2]);
-    return [ry(r[0]), r[1] * SLIM, mid + (r[2] - mid) * SLIM, mid + (r[3] - mid) * SLIM, r[4], r[5], r[6]];
+    const mid = r[2] + r[4] * (r[3] - r[2]), b = buildAt(r[0]), wz = SLIM * b.z;
+    return [ry(r[0]), r[1] * SLIM * b.x, mid + (r[2] - mid) * wz, mid + (r[3] - mid) * wz, r[4], r[5], r[6]];
   });
   const loft = makeLoft(0, K[0][0], K[K.length - 1][0], (y) => {
     const [hw, zb, zf, wz, nb, nf] = curve(K, y);
@@ -372,11 +375,14 @@ const BUTT: number[][] = [
 ];
 {
   const yb = ry(0.834);
-  const K = BUTT.map((r) => [
-    // below its fullest point the buttock keeps its own height, whatever the legs do
-    r[0] < 0.834 ? yb - (0.834 - r[0]) * ((H.buttock - H.furrow) / (H0.buttock - H0.furrow)) : ry(r[0]),
-    r[1] * SLIM, r[2] * SLIM, r[3] * SLIM, r[4] * SLIM,
-  ]);
+  const K = BUTT.map((r) => {
+    const b = buildAt(r[0]);
+    return [
+      // below its fullest point the buttock keeps its own height, whatever the legs do
+      r[0] < 0.834 ? yb - (0.834 - r[0]) * ((H.buttock - H.furrow) / (H0.buttock - H0.furrow)) : ry(r[0]),
+      r[1] * SLIM, r[2] * SLIM * b.x, r[3] * SLIM * b.x, r[4] * SLIM * b.z,
+    ];
+  });
   const loft = makeLoft(0, K[0][0], K[K.length - 1][0], (y) => {
     const [cx, ri, ro, zb] = curve(K, y);
     return [cx, 0, ro, ri, 0.03, -zb, 0, 2, 2];

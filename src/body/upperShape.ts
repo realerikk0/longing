@@ -11,7 +11,7 @@
 // Sizes: heights from the landmarks of figure.ts (UP), lengths in metres of the mean figure
 // times LEN, breadths, depths and radii times SLIM.
 
-import { H, KNOBS, SLIM, UP } from './figure';
+import { H, KNOBS, SLIM, UP, built } from './figure';
 import { sdfRest } from './sdf';
 import { sdfHead, HEAD_BALL } from './headShape';
 import { type Loft, LS, type V3, add, cross, makeLoft, sdEllipsoid, sdLoft, sdRoundCone, smin, turn, unit } from './shapeKit';
@@ -143,9 +143,13 @@ function evalPrim(p: Prim, x: number, y: number, z: number): number {
  */
 const BREAST = { lean: 0.22, droop: 0.12, fold: 0.010, tail: 0.12, narrow: 0.3 };
 /** how widely it melts into the chest: widely above and at its sides, where it rises out of the chest; hardly at the fold under it */
-function breastK(p: Prim, y: number): number {
+function breastK(p: Prim, y: number, x: number): number {
   const t = Math.min(1, Math.max(0, (y - (p.a[1] - 0.055 * LEN)) / (0.040 * LEN)));
-  return BREAST.fold + (p.k - BREAST.fold) * t * t * (3 - 2 * t);
+  // (on the slim build less widely toward the breastbone as well, up to its fullest point:
+  // small breasts leave the breastbone bare between them, and no fold runs across it)
+  const u = Math.min(1, x / 0.055), v = Math.min(1, Math.max(0, (y - p.a[1] + 0.02 * LEN) / (0.05 * LEN)));
+  const mid = built(1, 1 - 0.5 * (1 - u * u * (3 - 2 * u)) * (1 - v * v * (3 - 2 * v)));
+  return BREAST.fold + (p.k * mid - BREAST.fold) * t * t * (3 - 2 * t);
 }
 function sdBreast(p: Prim, x: number, y: number, z: number): number {
   // (forward of its middle only, and coming in smoothly there)
@@ -209,9 +213,10 @@ const X: V3 = [1, 0, 0], Y: V3 = [0, 1, 0], Z: V3 = [0, 0, 1];
     waist,
     low((H.waist + H.top) / 2),
     low(H.top),
-    [y.underbust, 0, 0.0030, 0.1265 * W, 0.1265 * W, 0.0920 * W, 0.0890 * W, 2.25, 2.3],
-    [y.bust, 0, -0.0060, 0.1310 * W, 0.1310 * W, 0.0900 * W, 0.0960 * W, 2.3, 2.3],
-    [y.axilla, 0, -0.0120, 0.1370 * W, 0.1370 * W, 0.0840 * W, 0.0970 * W, 2.3, 2.3],
+    // (the ribs of the slim build are as wide and a little shallower: figure.ts, BUILD)
+    [y.underbust, 0, 0.0030, 0.1265 * W, 0.1265 * W, built(0.0920, 0.0905) * W, built(0.0890, 0.0880) * W, 2.25, 2.3],
+    [y.bust, 0, -0.0060, 0.1310 * W, 0.1310 * W, built(0.0900, 0.0885) * W, built(0.0960, 0.0945) * W, 2.3, 2.3],
+    [y.axilla, 0, -0.0120, 0.1370 * W, 0.1370 * W, built(0.0840, 0.0830) * W, built(0.0970, 0.0955) * W, 2.3, 2.3],
     [y.axilla + 0.045 * LEN, 0, -0.0150, 0.1560 * W, 0.1560 * W, 0.0730 * W, 0.0900 * W, 2.2, 2.25],
     [y.acromion - 0.018 * LEN, 0, -0.0170, 0.1700 * W, 0.1700 * W, 0.0600 * W, 0.0750 * W, 2.1, 2.15],
     [y.acromion, 0, -0.0190, 0.1650 * W, 0.1650 * W, 0.0500 * W, 0.0670 * W, 2, 2],
@@ -237,8 +242,10 @@ const X: V3 = [1, 0, 0], Y: V3 = [0, 1, 0], Z: V3 = [0, 0, 1];
   // (both of them: where they melt into each other across the breastbone, the +X half of
   // the shape has to know of the other one, or the two halves would meet in a crease)
   for (const m of [1, -1]) {
-    const c: V3 = [0.070 * W, y.bust + 0.005 * LEN, 0.060 * W];
-    core.push({ type: 4, k: 0.048, a: c, b: [0.055 * W, 0.053 * LEN, 0.062 * W], r1: 0.095 * LEN, r2: m, ball: [c[0] * m, c[1] + 0.02, c[2], 0.105 * LEN] });
+    // (smaller on the slim build: the bust is some 11 cm more than the underbust there, 14 on the other)
+    const c: V3 = [built(0.070, 0.074) * W, y.bust + built(0.005, 0.004) * LEN, built(0.060, 0.052) * W];
+    const r: V3 = [built(0.055, 0.056) * W, built(0.053, 0.046) * LEN, built(0.062, 0.052) * W];
+    core.push({ type: 4, k: 0.048, a: c, b: r, r1: built(0.095, 0.074) * LEN, r2: m, ball: [c[0] * m, c[1] + 0.02, c[2], 0.105 * LEN] });
   }
 }
 
@@ -247,9 +254,10 @@ const X: V3 = [1, 0, 0], Y: V3 = [0, 1, 0], Z: V3 = [0, 0, 1];
 // surface in front and the hollow of the armpit lies behind it.
 {
   const s = JOINT.shoulder;
-  const a: V3 = [0.104 * W, UP.axilla + 0.034 * LEN, 0.040 * W];
-  const b = add(add(s, ARM_A, 0.055 * LEN), ARM_F, 0.014 * W);
-  core.push(cone(a, 0.019 * W, b, 0.017 * W, 0.035));
+  // (slighter on the slim build, and lying further back: there it is a strand under the skin, not a pad)
+  const a: V3 = [0.104 * W, UP.axilla + 0.034 * LEN, built(0.040, 0.034) * W];
+  const b = add(add(s, ARM_A, 0.055 * LEN), ARM_F, built(0.014, 0.011) * W);
+  core.push(cone(a, built(0.019, 0.016) * W, b, built(0.017, 0.015) * W, 0.035));
 }
 
 // ---- the arm -------------------------------------------------------------------
@@ -263,13 +271,15 @@ const ARM0 = core.length;
   // back. One shape for the whole of it: it is straight at rest, and what bends it is the
   // skinning. Round below the elbow, flat and turned on edge at the wrist.
   const U = UPPER_ARM;
+  // (the slim build: the upper arm gives the most, the elbow next to nothing, the forearm and the wrist nothing)
+  const A1 = built(1, 0.915) * W, A2 = built(1, 0.95) * W, A3 = built(1, 0.985) * W;
   const arm = [
     [-0.040 * LEN, 0, 0, 0.044 * W, 0.040 * W, 0.044 * W, 0.044 * W],
     [0.000 * LEN, 0, 0, 0.046 * W, 0.040 * W, 0.045 * W, 0.045 * W],
-    [0.074 * LEN, 0, 0, 0.0415 * W, 0.0385 * W, 0.0435 * W, 0.0440 * W],
-    [0.138 * LEN, 0, 0.001, 0.0375 * W, 0.0370 * W, 0.0420 * W, 0.0425 * W],
-    [0.198 * LEN, 0, 0, 0.0345 * W, 0.0345 * W, 0.0355 * W, 0.0365 * W],
-    [U, 0, -0.001, 0.0360 * W, 0.0360 * W, 0.0305 * W, 0.0330 * W],
+    [0.074 * LEN, 0, 0, 0.0415 * A1, 0.0385 * A1, 0.0435 * A1, 0.0440 * A1],
+    [0.138 * LEN, 0, 0.001, 0.0375 * A1, 0.0370 * A1, 0.0420 * A1, 0.0425 * A1],
+    [0.198 * LEN, 0, 0, 0.0345 * A2, 0.0345 * A2, 0.0355 * A2, 0.0365 * A2],
+    [U, 0, -0.001, 0.0360 * A3, 0.0360 * A3, 0.0305 * A3, 0.0330 * A3],
     [U + 0.050 * LEN, 0, 0, 0.0372 * W, 0.0368 * W, 0.0345 * W, 0.0355 * W],
     [U + 0.130 * LEN, 0, 0, 0.0295 * W, 0.0290 * W, 0.0295 * W, 0.0295 * W],
     [U + 0.200 * LEN, 0, 0, 0.0205 * W, 0.0200 * W, 0.0262 * W, 0.0262 * W, 2.3],
@@ -368,7 +378,7 @@ export function sdfUpper(x: number, y: number, z: number, bridge = 0): number {
       const t = Math.min(1, Math.max(0, (y - JOIN0) / (JOIN1 - JOIN0)));
       d = low + (d - low) * t * t * (3 - 2 * t);
     }
-    const p = core[i], b = p.ball, k = (p.type === 4 && bridge === 0 ? breastK(p, y) : p.k) + bridge;
+    const p = core[i], b = p.ball, k = (p.type === 4 && bridge === 0 ? breastK(p, y, x) : p.k) + bridge;
     // (nothing of it within reach of what is there already)
     const far = Math.hypot(x - b[0], y - b[1], z - b[2]) - b[3];
     if (far > d + k) continue;

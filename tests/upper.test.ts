@@ -1,7 +1,8 @@
 // Holds the figure above the waist to what it is meant to be.
 //
 // 1. Its measures against the women of the AIST/HQL 2003 survey (see docs/optimization-plan.md),
-//    lengths scaled to the stature of the figure.
+//    lengths scaled to the stature of the figure; where the slim build of the default figure
+//    departs from the survey's mean (bust, breasts, upper arm), against Size Korea's slim group.
 // 2. The meshes: closed where they should be, on their surfaces, the same on both sides.
 // 3. The bones: nothing moves at rest, bones keep their lengths, the two sides mirror each other,
 //    the head stays up over a pelvis that tips.
@@ -56,8 +57,10 @@ describe('upper body: measures (AIST/HQL 2003, women, lengths x stature)', () =>
   // (the girths of the trunk are not scaled by stature: the figure is taller than the survey's mean but no heavier)
   it('bust girth and depth', () => {
     const p = trunk(UP.bust);
-    within(girth(hull(p)), 0.8687, 0.05, 'bust girth');
-    within(extent(p, 1), 0.2207, 0.06, 'bust depth');
+    // (the slim build: Size Korea's women under a body mass index of 18.5, Lim & Park 2011:
+    // 791 and 197 mm at 1633 mm of stature, brought to this figure's)
+    within(girth(hull(p)), 0.791 * (UP.vertex / 1.633), 0.05, 'bust girth');
+    within(extent(p, 1), 0.197 * (UP.vertex / 1.633), 0.06, 'bust depth');
   });
   it('underbust girth and depth', () => {
     const p = trunk(UP.underbust);
@@ -77,9 +80,9 @@ describe('upper body: measures (AIST/HQL 2003, women, lengths x stature)', () =>
     expect(Math.abs(bp[1] - UP.bust)).toBeLessThan(0.015);
     expect(2 * bp[0]).toBeGreaterThan(0.15);
     expect(2 * bp[0]).toBeLessThan(0.19);
-    // they stand some 30 mm before the chest between them at that height
-    expect(bp[2] - front(0, bp[1])).toBeGreaterThan(0.022);
-    expect(bp[2] - front(0, bp[1])).toBeLessThan(0.045);
+    // they stand some 20 mm before the chest between them at that height (30 on a fuller build)
+    expect(bp[2] - front(0, bp[1])).toBeGreaterThan(0.015);
+    expect(bp[2] - front(0, bp[1])).toBeLessThan(0.035);
     // seen from the front they do not widen the trunk: at the bust line it is no wider than under the arms
     expect(extent(trunk(UP.bust), 0)).toBeLessThan(extent(trunk(UP.axilla - 0.012), 0) + 0.004);
     // under them the chest comes back in: from the fullest point down to the underbust line by 15 mm and more
@@ -97,7 +100,8 @@ describe('upper body: measures (AIST/HQL 2003, women, lengths x stature)', () =>
   it('upper arm girth, at its fullest', () => {
     let most = 0;
     for (let t = 0.07; t < 0.2; t += 0.01) most = Math.max(most, girth(arm(t * LEN)));
-    within(most, 0.258 * LEN, 0.06, 'upper arm girth');
+    // (the slim build: the survey's mean less 8 %)
+    within(most, 0.258 * 0.92 * LEN, 0.06, 'upper arm girth');
   });
   it('forearm girth, at its fullest', () => {
     let most = 0;

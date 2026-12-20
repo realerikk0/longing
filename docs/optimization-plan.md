@@ -458,6 +458,71 @@ Apple M1 Max，每个 1/60 s 物理步：
 - 头发披在背上，离皮肤有针织衫那 2.4 mm 的空隙（看不出来）；头发上的遮蔽仍是按穿着上衣烘焙的。
 - 没有在真显卡上量帧率。
 
+**苗条体型（2026-12-20）**
+
+要求：身材状态不对，找参考继续修正，目标是东亚年轻成年女性、苗条的体型。
+
+用的参考（照片只留量出的比例，不保存）：
+
+- 尺寸：Lim Hosun、Park Changkyu《Analysis of Body Measurement and Type using 3D Body Scan Data》（Journal of Fashion Business 15(6)，2011；第 6 次 Size Korea 三维扫描，20–39 岁女性 410 人），按体质指数分组的均值。“偏瘦组”（< 18.5，41 人，身高 1633 mm、46.8 kg）对“普通组”（18.5–23，321 人，1608 mm、54.2 kg），单位 mm：
+
+  | | 偏瘦 | 普通 | 偏瘦 ÷ 普通 |
+  |---|---|---|---|
+  | 胸围 / 宽 / 厚 | 791 / 269 / 197 | 857 / 287 / 219 | 0.92 / 0.94 / 0.90 |
+  | 下胸围 | 688 | 742 | 0.93 |
+  | 腰围 / 宽 / 厚 | 635 / 235 / 164 | 699 / 253 / 186 | 0.91 / 0.93 / 0.88 |
+  | 腹围 / 厚 | 739 / 185 | 807 / 209 | 0.92 / 0.89 |
+  | 臀围 / 宽 / 厚 | 867 / 327 / 202 | 917 / 339 / 223 | 0.95 / 0.96 / 0.91 |
+  | 膝围 / 小腿围 / 踝围 | 328 / 316 / 234 | 346 / 341 / 241 | 0.95 / 0.93 / 0.97 |
+
+  要点：瘦下来的主要是厚度（−9% 到 −12%），宽度只少 3.5%–7%；骨头决定的地方（踝、腕、颈根）几乎不变。所以“苗条”不是把人台整体缩小。
+- 旁证：Park S.《Comparison of body composition between fashion models and women in general》（J Exerc Nutrition Biochem 21(4)，2017）：首尔 20–30 岁普通女性 100 人，161.2 cm、53.5 kg、腰 663、臀 905、腰臀比 0.73；时装模特 90 人，177.9 cm、54.3 kg（体质指数 17.1）、腰 622、臀 897、腰臀比 0.69。
+- 照片：Wikimedia Commons “Miss Korea 2012” 分类里三张正面站姿（成年参赛者，合身礼服；编号 064、148、162），只量宽度比：腰宽 ÷ 臀宽 0.72，腋下胸廓宽 ÷ 臀宽 0.83，肩宽（叉腰，三角肌外缘）÷ 臀宽 1.04；另两张腰宽 ÷ 肩宽 0.72 和 0.66（后一张身体转了约 45°，只作参考）。
+
+改之前的人台对照这些数据（括号里是偏瘦组 / 普通组）：
+
+- 腰已经是偏瘦组的：腰围 636（635 / 699），腰宽 228（235 / 253），腰厚 166（164 / 186）。
+- 臀和腿却是普通组的：臀围 917（867 / 917），臀宽 346、臀厚 211，膝围 349（328 / 346），小腿围 339（316 / 341）。
+- 胸厚比普通组还大：胸围 843、胸厚 223（197 / 219），胸围减下胸围 141 mm（偏瘦组 103，普通组 115）。
+- 体积 53.7 升，按 1.04 kg/L 是 55.8 kg，体质指数 19.8。
+- 合起来是“细腰配普通的臀和腿、偏重的胸”：腰宽 ÷ 臀宽 0.66，比照片和数据（0.72）都小，轮廓偏梨形、腰臀的弧线过头。
+
+目标：把偏瘦组按身高换算到这个人台（等效身高 1678 mm，约 ×1.03），腰不再收。改后量得（mm，括号里是改之前）：
+
+| | 围 | 宽 | 厚 |
+|---|---|---|---|
+| 胸 | 817（843） | 275（269） | 205（223） |
+| 下胸 | 699（702） | 253 | 178（180） |
+| 腰 | 642（636） | 235（228） | 162（166） |
+| 腹 | 764（798） | | |
+| 臀 | 887（917） | 335.5（346） | 203（211） |
+| 大腿根 | 500（528） | 156（164） | 162.5（172） |
+| 大腿中部 | 441（466） | | |
+| 膝 | 336（349） | 103（107） | 111（116） |
+| 膝下 | 304（318） | | |
+| 小腿肚 | 322（339） | 100.5（106） | 105（111） |
+| 踝上最细处 | 192（195） | 53（54） | 70（71） |
+| 上臂 | 249（270） | | |
+| 前臂 / 腕 | 226 / 163（不变） | | |
+
+腰臀比 0.723（0.693），腰宽 ÷ 臀宽 0.70（0.66），腋下胸廓宽 ÷ 臀宽 0.83；胸围减下胸围 118 mm；体积 50.3 升、52.4 kg、体质指数 18.6（19.8）。两腿根部的缝 4.8 mm（2.8），膝间 22 mm、小腿间 18.6 mm。身高、腿长、各地标高度、肩宽、颈、手、脚都没有动。
+
+做法：
+
+- `src/body/figure.ts`：新参数 `build`（0 是数据库均值的体型，1 是苗条体型；默认 1，网址参数 `?build=`）和一张表 `BUILD`：按高度给出宽度系数、厚度系数、以及宽度是绕腿截面上哪条线收的。小腿、膝绕腿的中线收（两侧各一半）；大腿主要收外侧（外侧约 70%，内侧 30%），所以臀和大腿的外轮廓每侧进去 5–6 mm，腿缝只宽了 2 mm；腹部和它下面的侧腰收得最多（宽 0.955、厚 0.94）；腰加宽 3%、减薄 2.5%。各项目标值写成“均值体型的数、苗条体型的数”两个，按 `build` 取。`mean`、`ideal` 两个预设的 `build` 是 0，形状和目标和以前完全一样。
+- `src/body/sdf.ts`：腿和躯干的轮廓表、腹股沟上方的隆起、臀部三处都乘上这张表（原表的数字没有改）。
+- `src/body/upperShape.ts`：胸廓在下胸围、胸围、腋下三个截面各减薄 2.5–3 mm（宽度不变）；乳房改小（前后半径 62 → 52 mm，中心靠后 8 mm，上方的缓坡 95 → 74 mm，两乳点相距 160 mm、比胸骨处的胸壁高出约 21 mm）；乳房和胸廓的融合在靠近胸骨、乳点以下的地方减半，胸骨上不再有一道横贯的褶；腋前的胸肌褶减细并靠后（上一节留下的那道亮线的原因）；上臂两个截面 ×0.915、肘上 ×0.95、肘 ×0.985，前臂和腕不变。
+- 裙子、连裤袜、针织衫都是从身体的距离场取的，跟着变，没有单独改。
+
+测试：`tests/figure.test.ts` 的 38 项对的是新目标，三个预设全过；照片轮廓的回归（`tests/refs`）仍在 0.03 臀宽以内。`tests/upper.test.ts` 里默认人台的胸围、胸厚目标从 AIST 均值（869、221）改成偏瘦组换算到本人台身高的值（813、202）；“乳点高出胸骨处胸壁”从 22–45 mm 改成 15–35 mm；上臂围目标改成均值的 0.92。共 198 条全过。
+
+没做的：
+
+- 肩宽没有加。照片上肩宽略大于臀宽（叉腰时 1.04），人台的肩是有意偏窄的（见上），现在臀窄了 1 cm，比例比以前接近，但没有专门去对。
+- 大腿围、上臂围在那篇论文的分组表里没有，这两项的目标是按小腿、膝的比例估的（大腿 −5%，上臂 −8%）。
+- 素模图上腰两侧、腰线附近各有一个很小的凹痕（下半身的截面和上半身放样曲面交接处，改之前就有），没有动。
+- 头和脸没有动。
+
 ## 四、里程碑与验收
 
 | 阶段 | 内容 | 验收 |
@@ -541,6 +606,7 @@ Apple M1 Max，每个 1/60 s 物理步：
 - [女大学生腿部三维扫描测量（纺织学报 2020, 41(11)）](http://www.fzxb.org.cn/article/2020/0253-9721/0253-9721-41-11-136.shtml)
 - 肤色：[Spectrophotometric measurement of human skin colour（Color Research & Application）](https://eprints.whiterose.ac.uk/116965/3/CRA-WYZ-fullpaper-Luo.pdf)、[Yun 等 2010](https://pubmed.ncbi.nlm.nih.gov/20637000/)、[Wei 等 2007](https://pubmed.ncbi.nlm.nih.gov/17651167/)、[Lee 等 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11084701/)
 - [ANSUR II 数据浏览器](https://ergoassessment.cam/ansur-2-data-explorer/)（只用于早期对照）
+- 苗条体型：[Lim & Park 2011，Analysis of Body Measurement and Type using 3D Body Scan Data（Journal of Fashion Business 15(6)）](https://koreascience.kr/article/JAKO201111436238087.pdf)、[Park 2017，Comparison of body composition between fashion models and women in general（PMC5772072）](https://pmc.ncbi.nlm.nih.gov/articles/PMC5772072/)、照片比例取自 [Commons：Category:Miss Korea 2012](https://commons.wikimedia.org/wiki/Category:Miss_Korea_2012)
 - 上半身、手和头：AIST/HQL 2003 统计量（同上；胸、肩、颈、臂的各项）、[AIST 日本人头部寸法データベース 2001](https://www.airc.aist.go.jp/dhrt/head/index.html)、[AIST 日本人の手の寸法データ（河内 2012）](https://www.airc.aist.go.jp/dhrt/hand/data/all.pdf)（女性 N=203）、[Size Korea 第 8 次调查的上肢与手部尺寸（Kim & Kim 2022）](https://koreascience.kr/article/JAKO202229454824186.pdf)；胸骨上缘高度取自 AIST 1991–92（同上）
 - 照片：[Miss Korea 2012 (361)](https://commons.wikimedia.org/wiki/File:Miss_Korea_2012_(361).jpg)、[黑色薄丝袜正面](https://commons.wikimedia.org/wiki/File:Sheer_Tights_or_Pantyhose_with_low_waist_top_in_the_colour_black_-_front_view.jpg)、[背面](https://commons.wikimedia.org/wiki/File:Sheer_Tights_or_Pantyhose_with_low_waist_top_in_the_colour_black_-_rear_view.jpg)（Wikimedia Commons）
 - 足部扫描数据：[ZOZOMAT 100 万人计测的平均足型（ZOZO，2020）](https://corp.zozo.com/news/20200611-10522/)、[Footwear（欧码 38 女性足部尺寸）](https://www.researchgate.net/publication/383010115_Footwear)、[Foot shape in women with and without hallux valgus（三维足部扫描）](https://pmc.ncbi.nlm.nih.gov/articles/PMC13687573)
