@@ -669,9 +669,10 @@ const NAVEL = { z: 0, ready: false };
 
 /**
  * Rest-pose body distance. mask bit 1 includes the +X leg, bit 2 the -X leg;
- * pelvis primitives are always included.
+ * pelvis primitives are always included. noNavel: the belly without the dimple of the navel
+ * (what cloth lies on).
  */
-export function sdfRest(x: number, y: number, z: number, mask: number, noToes = false): number {
+export function sdfRest(x: number, y: number, z: number, mask: number, noToes = false, noNavel = false): number {
   let d = 1e9;
   for (let p = 0, o = 0; p < NPRIM; p++, o += STRIDE) {
     const g = P[o + 11];
@@ -686,7 +687,7 @@ export function sdfRest(x: number, y: number, z: number, mask: number, noToes = 
     }
     d = meet(d, sdfPrim(o, x, y, z), kOf(o, x, y, z), o);
   }
-  if (NAVEL.ready && y > DIM.NAVEL_Y - 0.04 && y < DIM.NAVEL_Y + 0.04 && z > 0.04 && x > -0.05 && x < 0.05) {
+  if (NAVEL.ready && !noNavel && y > DIM.NAVEL_Y - 0.04 && y < DIM.NAVEL_Y + 0.04 && z > 0.04 && x > -0.05 && x < 0.05) {
     const dx = x, dy = (y - DIM.NAVEL_Y) * 0.8, dz = z - NAVEL.z;
     // (a shallow dimple: the navel itself is finer than the mesh and is drawn by the skin shader, bellyH)
     const dn = Math.sqrt(dx * dx + dy * dy + dz * dz) - 0.011;

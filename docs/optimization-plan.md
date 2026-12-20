@@ -300,6 +300,60 @@ Apple M1 Max，每个 1/60 s 物理步：
 
 ---
 
+### G. 上半身、手臂和头（2026-12-20 起，分两阶段）
+
+要求：把人台从腰往上补全——躯干、双臂、手、颈和头，风格参考一段半写实的角色展示视频（只取大的比例和气质：小脸、锁骨清楚、手臂纤细、手有表情；不照搬那个角色的脸、发饰和服装）。定下来的范围：头和脸全部用代码生成，不引入模型文件；上身穿贴身长袖针织衫；长直发做成整体造型。分两阶段，每阶段做完给你看一次。
+
+**第一阶段（2026-12-20 完成）：躯干、双臂、手和针织衫。头暂时是一个光滑的占位椭球，脸和头发在第二阶段。**
+
+做法：
+
+- 形体（`src/body/upperShape.ts`）：和腿一样是有符号距离场。躯干是一条放样曲面，下端的截面直接从下半身的距离场里取，在腰上方 3 cm 内和下半身接上；往上依次是下胸围、胸围、腋窝、肩带，再收成颈。胸是每侧两个椭球，两侧都参与融合，胸骨处不留折线。整条手臂连同手掌是一条放样曲面（上臂、肘、前臂、腕、掌，到指根），肘尖、尺骨茎突、大小鱼际另加；每根手指是三段圆锥。锁骨和胸骨上窝是在表面上加减的一道棱和一个坑。静止姿势是手臂外展 40°、掌心朝身体、拇指朝前。
+- 网格（`src/body/surfaceNets.ts`、`src/body/upperMesh.ts`）：启动时用 surface nets 从距离场取网格（左右对称只算一半），顶点再沿梯度落到表面上，法线取梯度。皮肤只取露出来的部分：头、颈、领口内的胸口（往布下多留 3 cm）和两只手；手用 2 mm 的格子，其余 3 mm。针织衫是另一张网格：距离场往外 2.4 mm，凹处（乳沟、腋下）多跨过一些，4 mm 的格子。
+- 骨骼和蒙皮（`src/body/upperBody.ts`）：45 根骨头——骨盆、腰、胸、颈、头，每侧锁骨、上臂、前臂、前臂旋转、手和 15 节手指。权重按"离躯干近还是离手臂近"和高度分段解析地算，每个顶点最多 4 根骨头，对偶四元数蒙皮，和腿一致。躯干跟着骨盆走，但骨盆倾斜时腰、胸、颈、头各往回摆一份，头基本保持竖直。手臂默认姿势是自然下垂略弯、手指略屈。
+- 针织衫（`src/render/topMaterial.ts`）：平针的 V 形线圈（纵行 1.5 mm、横列 1.1 mm）、领口和袖口的 1×1 罗纹、袖窿和罗纹接缝的线迹，都按静止位置在着色器里算；领口、袖口、下摆的边是按静止位置裁掉的。凹处的环境光遮蔽按距离场烘焙到顶点。下摆塞在裙腰里。
+- 皮肤：上半身的皮肤顶点接在腿的皮肤后面，同一种皮肤材质、同一套逐顶点光线（`src/render/upperSkin.ts` 给手加了指节和指尖的血色、手背静脉、掌纹）。被针织衫盖住的肚子不画（腹部呼吸时鼓起 3.4 mm，会穿出 2.4 mm 厚的布）。
+- 镜头和阴影：默认视角拉远到能看见全身；阴影范围把上半身包进去。
+
+尺寸核对（`tests/upper.test.ts`；AIST/HQL 2003 女性均值，长度按身高比例换算到本人台的 167.8 cm，躯干围度不换算——人台比均值高但不更重）：
+
+| 项目 | 模型 | 目标 |
+| --- | --- | --- |
+| 胸围（皮尺） | 856 mm | 869 mm |
+| 胸厚 | 217 mm | 221 mm |
+| 下胸围 | 759 mm | 753 mm（716 × 身高比） |
+| 颈围（最细处） | 326 mm | 322 mm |
+| 上臂围（最粗处） | 265 mm | 271 mm |
+| 前臂围（最粗处） | 226 mm | 240 mm |
+| 腕围 | 163 mm | 158 mm |
+| 手长（手指伸直） | 184 mm | 182 mm |
+| 手宽（指根处） | 77 mm | 78 mm |
+| 肩峰到腕 | 544 mm | 546 mm |
+| 头全高 | 228 mm | 235 mm |
+
+肩宽有意比均值窄：两侧三角肌最外点之间约 395 mm（均值 408 mm，按身高换算 429 mm），取的是参考风格里偏窄的肩。第一版手臂比数据长了约 25 mm（肩关节到腕 528 mm，手自然下垂时指尖比数据低 4 cm），测试写出来后才发现，已经改短。
+
+这一阶段里查出并修掉的：
+
+- 浏览器里针织衫在肚子上缺一块：网格是对的，是腿那张皮肤网格的腹部呼吸时鼓出来盖住了布。改成被布盖住的那段肚子不画。
+- 相邻手指在静止姿势里只隔 1–2 mm，比网格的格子还小，取出的网格在指间粘连（一条边上挂四个三角面）。把四指的并拢角度放开到指间至少隔 2 mm（指根的蹼处除外）。
+- 手指的权重：原来按拇指到小指的顺序分，排在前面的手指把后面手指上的顶点也拿走了（小指尖上的顶点跟着无名指的骨头），手指一屈，指间的三角面被拉长到 5 倍。改成一个顶点只归离它最近的那根手指。
+- 手肘和手腕处的一圈鼓起（两条放样曲面在同一处融合）：整条手臂改成一条放样曲面。
+
+耗时（无头 Chromium、软件渲染下量的，只能看相对大小）：启动多约 5 秒（取网格约 3 秒，其余是权重、光线和着色器）；身体在动的每一步里上半身蒙皮约 5.6 ms（皮肤 6.0 万顶点 2.7 ms，针织衫 5.5 万顶点 2.9 ms，都在 CPU 上），骨头没动的步里不算。
+
+没做的：
+
+- 头、脸、头发（第二阶段）。现在的头是占位的椭球。
+- 指甲。
+- 手和裙子、手和腿之间没有碰撞；手臂姿势是固定的，界面上不能摆。
+- 针织衫不是布料模拟：它贴着身体走，没有褶皱，手臂放下时腋下的布不会堆起来；针织衫上的环境光遮蔽是按静止姿势烘焙的，不知道手臂放下后挨着躯干。
+- 上半身蒙皮没有搬到显卡上；身体持续晃动时每步都要算一遍。
+- 袖口边缘在远处看略有毛边（按静止位置逐像素裁出来的边，落在 4 mm 的三角面上）。
+- 这一阶段没有重跑裙褶细缝的逐像素计数（裙子和丝袜的代码没有动，只是光线里多了针织衫这个遮挡物）。
+
+**第二阶段（未开始）：颈、头、脸（半写实、程序化生成）和长直发。**
+
 ## 四、里程碑与验收
 
 | 阶段 | 内容 | 验收 |
@@ -383,6 +437,7 @@ Apple M1 Max，每个 1/60 s 物理步：
 - [女大学生腿部三维扫描测量（纺织学报 2020, 41(11)）](http://www.fzxb.org.cn/article/2020/0253-9721/0253-9721-41-11-136.shtml)
 - 肤色：[Spectrophotometric measurement of human skin colour（Color Research & Application）](https://eprints.whiterose.ac.uk/116965/3/CRA-WYZ-fullpaper-Luo.pdf)、[Yun 等 2010](https://pubmed.ncbi.nlm.nih.gov/20637000/)、[Wei 等 2007](https://pubmed.ncbi.nlm.nih.gov/17651167/)、[Lee 等 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11084701/)
 - [ANSUR II 数据浏览器](https://ergoassessment.cam/ansur-2-data-explorer/)（只用于早期对照）
+- 上半身、手和头：AIST/HQL 2003 统计量（同上；胸、肩、颈、臂的各项）、[AIST 日本人头部寸法データベース 2001](https://www.airc.aist.go.jp/dhrt/head/index.html)、[AIST 日本人の手の寸法データ（河内 2012）](https://www.airc.aist.go.jp/dhrt/hand/data/all.pdf)（女性 N=203）、[Size Korea 第 8 次调查的上肢与手部尺寸（Kim & Kim 2022）](https://koreascience.kr/article/JAKO202229454824186.pdf)；胸骨上缘高度取自 AIST 1991–92（同上）
 - 照片：[Miss Korea 2012 (361)](https://commons.wikimedia.org/wiki/File:Miss_Korea_2012_(361).jpg)、[黑色薄丝袜正面](https://commons.wikimedia.org/wiki/File:Sheer_Tights_or_Pantyhose_with_low_waist_top_in_the_colour_black_-_front_view.jpg)、[背面](https://commons.wikimedia.org/wiki/File:Sheer_Tights_or_Pantyhose_with_low_waist_top_in_the_colour_black_-_rear_view.jpg)（Wikimedia Commons）
 - 足部扫描数据：[ZOZOMAT 100 万人计测的平均足型（ZOZO，2020）](https://corp.zozo.com/news/20200611-10522/)、[Footwear（欧码 38 女性足部尺寸）](https://www.researchgate.net/publication/383010115_Footwear)、[Foot shape in women with and without hallux valgus（三维足部扫描）](https://pmc.ncbi.nlm.nih.gov/articles/PMC13687573)
 - 丝袜织造：[How pantyhose is made（MadeHow）](https://www.madehow.com/Volume-1/Pantyhose.html)、[二手袜机规格（Wotol）](https://www.wotol.com/cat/pantyhose-knitting-machines/knitting-machinery/textile-and-leather-machinery/297)、[Kitmondo](https://www.kitmondo.com/textile-knitting-machines-for-socks-tights/)

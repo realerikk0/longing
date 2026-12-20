@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Skeleton } from '../body/skeleton';
 import { DIM } from '../body/sdf';
+import { UP } from '../body/figure';
 import type { Stage } from './renderer';
 
 // The light of a photo studio: softboxes in a dark room, baked into the environment the
@@ -224,6 +225,10 @@ export class Studio {
     // trunk and skirt, then the joints of both legs and the toes
     add(0, DIM.Y_TOP - 0.1, 0, 0.3);
     add(0, DIM.HIP[1] - 0.05, 0, 0.36);
+    // the chest with the arms as they hang, and the head (above the waist the figure keeps to itself)
+    add(0, UP.axilla - 0.05, 0, 0.4);
+    add(0, DIM.HIP[1] - 0.03, 0, 0.42);
+    add(0, UP.vertex - 0.11, 0, 0.16);
     const o = skel.o, R = skel.R;
     for (let s = 0; s < 2; s++) {
       const k = (2 + s * 3) * 3, a = (3 + s * 3) * 3, f = (3 + s * 3) * 9;

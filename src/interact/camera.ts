@@ -1,12 +1,12 @@
 import * as THREE from 'three';
-import { H } from '../body/figure';
+import { UP } from '../body/figure';
 
-/** the view the app opens with: the whole figure, from the waist to the toes */
+/** the view the app opens with: the whole figure, from the top of the head to the toes */
 export const HOME = {
   pol: 1.535,
-  /** the figure fills four fifths of the height of the picture (the lens is 30 degrees) */
-  dist: H.top / 0.8 / (2 * Math.tan((15 * Math.PI) / 180)),
-  y: H.top * 0.5,
+  /** the figure fills six sevenths of the height of the picture (the lens is 30 degrees) */
+  dist: UP.vertex / 0.86 / (2 * Math.tan((15 * Math.PI) / 180)),
+  y: UP.vertex * 0.5,
 };
 
 /** damped orbit camera with clamped pitch and zoom */
@@ -34,7 +34,7 @@ export class OrbitCam {
   }
 
   pan(dy: number) {
-    this.tY = Math.min(H.top + 0.04, Math.max(0.06, this.tY + dy * this.tDist * 0.0011));
+    this.tY = Math.min(UP.vertex + 0.02, Math.max(0.06, this.tY + dy * this.tDist * 0.0011));
   }
 
   reset() {

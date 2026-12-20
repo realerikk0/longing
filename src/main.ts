@@ -7,6 +7,10 @@ import { Balance } from './body/balance';
 import { Flesh } from './body/flesh';
 import { BodyCollider, DIM } from './body/sdf';
 import { PoseController } from './body/ik';
+import { Skinned, UpperRig } from './body/upperBody';
+import { skinNet } from './body/upperMesh';
+import { upperRegions, upperTissue } from './render/upperSkin';
+import { Top } from './render/topMaterial';
 import { SU, Skirt, type SkirtSnapshot } from './sim/skirt';
 import { Hosiery, type HosSnapshot } from './sim/hosiery';
 import { Studio } from './render/studio';
@@ -51,31 +55,66 @@ let onFoot = -1;
 /** the vertex a finger came down on to take a leg, while it holds it (-1: none) */
 let pressed = -1;
 
-const rPos = new Float32Array(body.nRender * 3);
-const rNrm = new Float32Array(body.nRender * 3);
-const rRest = new Float32Array(body.nRender * 3);
+// ------------------------------------------------------- above the waist
+// The trunk, the arms and the head hang on bones of their own over the pelvis. Their skin (what
+// of it the top leaves bare) is drawn as part of the one skin of the figure: its vertices come
+// after those of the legs in everything the renderer is given.
+const rig = new UpperRig(skel);
+const upper = new Skinned(skinNet());
+upper.skin(rig, true);
+const top = new Top(rig);
+stage.scene.add(top.mesh);
+/** vertices of the skin as it is drawn: the legs', then those above the waist */
+const N_LEGS = body.nRender, N_SKIN = N_LEGS + upper.n;
+const skinIndex = new Uint32Array(body.indices.length + upper.indices.length);
+skinIndex.set(body.indices);
+for (let i = 0; i < upper.indices.length; i++) skinIndex[body.indices.length + i] = upper.indices[i] + N_LEGS;
+/** the bones above the waist are moved to where the pelvis and the arms have them, and what hangs on them with them */
+function skinUpper() {
+  rig.update(skel);
+  let same = true;
+  for (let k = 0; k < rigWas.length && same; k++) if (rigWas[k] !== rig.dq[k]) same = false;
+  // (once more after they have come to rest: what is kept of the step before then stands where they do)
+  if (same) { if (upperStill++ > 0) return; } else upperStill = 0;
+  rigWas.set(rig.dq);
+  upper.skin(rig);
+  top.sk.skin(rig);
+  upperNew = true;
+}
+const rigWas = new Float64Array(rig.dq.length);
+/** it is not yet with the graphics card as the last step left it; steps since its bones last moved */
+let upperNew = true, upperStill = 0;
+
+const rPos = new Float32Array(N_SKIN * 3);
+const rNrm = new Float32Array(N_SKIN * 3);
+const rRest = new Float32Array(N_SKIN * 3);
+rRest.set(upper.rest, N_LEGS * 3);
 for (let r = 0; r < body.nRender; r++) {
   const v = body.rMap[r] * 3;
   rRest[r * 3] = body.rest[v]; rRest[r * 3 + 1] = body.rest[v + 1]; rRest[r * 3 + 2] = body.rest[v + 2];
 }
 // where a vertex of the skin is in the grid, and where it lies at rest
-const aUV = new THREE.BufferAttribute(body.rUV, 2);
+const aUV = new THREE.BufferAttribute((() => { const uv = new Float32Array(N_SKIN * 2); uv.set(body.rUV); return uv; })(), 2);
 const aRest = new THREE.BufferAttribute(rRest, 3);
 // the tone and polish of the skin from place to place
 const regions = skinRegions(body);
-const rRegion = toRender(body, regions, 4);
+const rRegion = toRender(body, regions, 4, new Float32Array(N_SKIN * 4));
+rRegion.set(upperRegions(upper), N_LEGS * 4);
 const aRegion = new THREE.BufferAttribute(rRegion, 4);
 const skinGeo = new THREE.BufferGeometry();
 skinGeo.setAttribute('position', new THREE.BufferAttribute(rPos, 3).setUsage(THREE.DynamicDrawUsage));
 skinGeo.setAttribute('normal', new THREE.BufferAttribute(rNrm, 3).setUsage(THREE.DynamicDrawUsage));
 skinGeo.setAttribute('uv', aUV);
 skinGeo.setAttribute('aRest', aRest);
-const rRestN = toRender(body, body.restN, 3);
+const rRestN = toRender(body, body.restN, 3, new Float32Array(N_SKIN * 3));
+rRestN.set(upper.restN, N_LEGS * 3);
 skinGeo.setAttribute('aRestN', new THREE.BufferAttribute(rRestN, 3));
 skinGeo.setAttribute('aRegion', aRegion);
 // what lies under it, and how it is made
-skinGeo.setAttribute('aTissue', new THREE.BufferAttribute(toRender(body, skinTissue(body), 4), 4));
-skinGeo.setIndex(new THREE.BufferAttribute(body.indices, 1));
+const rTissue = toRender(body, skinTissue(body), 4, new Float32Array(N_SKIN * 4));
+rTissue.set(upperTissue(upper), N_LEGS * 4);
+skinGeo.setAttribute('aTissue', new THREE.BufferAttribute(rTissue, 4));
+skinGeo.setIndex(new THREE.BufferAttribute(skinIndex, 1));
 const skinMat = makeSkinMaterial(flatSkinDetail(), flatSkinPigment());
 /** the down of the body (render/bodyHair.ts): grown once the first frame is out */
 let hair: BodyHair | null = null;
@@ -179,7 +218,7 @@ const bandRest = { pos: (bandPos.array as Float32Array).slice(), nrm: (bandNrm.a
 // skirt and its waistband while they are worn (render/rays.ts). The tights lie on the skin: they keep
 // light from it, but no ray from it runs into them.
 const rays = new Rays(stage.renderer, rPos, rNrm, () => {
-  const parts: RayPart[] = [{ pos: rPos, index: body.indices, count: body.indices.length }];
+  const parts: RayPart[] = [{ pos: rPos, index: skinIndex, count: skinIndex.length }, { pos: top.shown, index: top.sk.indices, count: top.sk.indices.length }];
   if (skirtMesh.visible) parts.push({ pos: skirt.rPos, index: skirt.index, count: skirt.indexCount });
   if (waistband.visible) {
     const idx = waistband.geometry.index!;
@@ -213,6 +252,8 @@ const shown = {
   /** how far from the step before (0) to the last one (1) each stands in what the card has; and the picture as a whole */
   skirtAt: 1, bandAt: 1, at: 1,
 };
+/** how far from the step before to the last one the skin above the waist stands in what the card has */
+let upperAt = -1;
 /** no step has been taken yet: there is nothing before the figure as it stands */
 let unstepped = true;
 
@@ -299,6 +340,18 @@ function present(at = 1) {
     rNrm[o] = bn[v]; rNrm[o + 1] = bn[v + 1]; rNrm[o + 2] = bn[v + 2];
     if (hi < 0) lo = r;
     hi = r;
+  }
+  if (upperNew || (at !== upperAt && upperStill === 0)) {
+    // (above the waist everything moves together or not at all)
+    const up = upper.pos, uw = upper.prevPos, o = N_LEGS * 3;
+    if (whole) rPos.set(up, o);
+    else for (let k = 0; k < up.length; k++) rPos[o + k] = uw[k] + (up[k] - uw[k]) * at;
+    rNrm.set(upper.nrm, o);
+    if (hi < 0) lo = N_LEGS;
+    hi = N_SKIN - 1;
+    top.sync(at, upperNew);
+    upperNew = false;
+    upperAt = at;
   }
   if (hi >= 0) {
     for (const a of [skinGeo.attributes.position, skinGeo.attributes.normal] as THREE.BufferAttribute[]) {
@@ -600,6 +653,7 @@ function simulate() {
   skel.update();
   let t = performance.now();
   body.skin(skel);
+  skinUpper();
   let maxMove = 0;
   const bp = body.pos, pp = body.prevPos;
   for (let v = 0; v < body.n * 3; v += 15) {
@@ -730,6 +784,7 @@ if (debugOn) ui.setDebug('');
 // deterministic hooks for verification and scripting
 (window as any).__lab = {
   stage, studio, cam, body, skel, pose, balance, flesh, collider, skirt, hos, knit, knitBuf, rays, audio, pointer, timing, ui, skinMat, hosMat, shared: SHARED,
+  rig, upper, top,
   life, wake, stir, gpu, fringe,
   get hair() { return hair; },
   /** whether the loop is going, and how many steps in a row have found nothing moving */
@@ -781,6 +836,7 @@ if (debugOn) ui.setDebug('');
       flesh.breath = balance.breath;
       skel.update();
       body.skin(skel);
+      skinUpper();
     }
   },
   /** send all the rays that are wanted now, and draw (for pictures that should not depend on how long the page has stood) */

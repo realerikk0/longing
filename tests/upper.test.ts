@@ -1,0 +1,313 @@
+// Holds the figure above the waist to what it is meant to be.
+//
+// 1. Its measures against the women of the AIST/HQL 2003 survey (see docs/optimization-plan.md),
+//    lengths scaled to the stature of the figure.
+// 2. The meshes: closed where they should be, on their surfaces, the same on both sides.
+// 3. The bones: nothing moves at rest, bones keep their lengths, the two sides mirror each other,
+//    the head stays up over a pelvis that tips.
+
+import { describe, expect, it, vi } from 'vitest';
+import { H, UP } from '../src/body/figure';
+import { Skeleton } from '../src/body/skeleton';
+import { type NetMesh } from '../src/body/surfaceNets';
+import { ARM_BONES, type ArmPose, NUB, Skinned, UB, UpperRig, easyArm } from '../src/body/upperBody';
+import { TOP, pastWrist, skinNet, topCovers, topNet } from '../src/body/upperMesh';
+import { ARM_A, ARM_F, ARM_P, FINGERS, FORE, JOINT, LEN, UPPER_ARM, sdfUpper } from '../src/body/upperShape';
+import { Y_WAIST } from '../src/sim/skirt';
+
+type Shape = typeof import('../src/body/upperShape');
+
+/** the outline of the figure in a plane through o spanned by e1 and e2, found outward from o */
+function ring(sdf: Shape['sdfUpper'], o: number[], e1: number[], e2: number[], rmax: number, n = 180): number[][] {
+  const pts: number[][] = [];
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
+    const at = (r: number) => sdf(Math.abs(o[0] + (e1[0] * c + e2[0] * s) * r), o[1] + (e1[1] * c + e2[1] * s) * r, o[2] + (e1[2] * c + e2[2] * s) * r);
+    let r = 0.002;
+    while (r < rmax && at(r) < 0) r += 0.002;
+    let lo = r - 0.002, hi = r;
+    for (let k = 0; k < 20; k++) { const m = (lo + hi) / 2; if (at(m) < 0) lo = m; else hi = m; }
+    pts.push([c * lo, s * lo]);
+  }
+  return pts;
+}
+const girth = (p: number[][]) => p.reduce((s, q, i) => s + Math.hypot(q[0] - p[(i + 1) % p.length][0], q[1] - p[(i + 1) % p.length][1]), 0);
+/** what a tape measures: it spans the hollows */
+function hull(p: number[][]): number[][] {
+  const s = [...p].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cr = (o: number[], a: number[], b: number[]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo: number[][] = [], up: number[][] = [];
+  for (const q of s) { while (lo.length > 1 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (const q of s.reverse()) { while (up.length > 1 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+const extent = (p: number[][], c: number) => Math.max(...p.map((q) => q[c])) - Math.min(...p.map((q) => q[c]));
+const X = [1, 0, 0], Z = [0, 0, 1];
+const within = (value: number, target: number, tol: number, what: string) =>
+  expect(Math.abs(value / target - 1), `${what}: ${(value * 1000).toFixed(1)} mm, target ${(target * 1000).toFixed(1)} mm (allowed ±${tol * 100}%)`).toBeLessThanOrEqual(tol);
+
+describe('upper body: measures (AIST/HQL 2003, women, lengths x stature)', () => {
+  const trunk = (y: number) => ring(sdfUpper, [0, y, -0.01], X, Z, 0.2);
+  const arm = (t: number) => {
+    const s = JOINT.shoulder;
+    return ring(sdfUpper, [s[0] + ARM_A[0] * t, s[1] + ARM_A[1] * t, s[2] + ARM_A[2] * t], ARM_P, ARM_F, 0.08);
+  };
+  // (the girths of the trunk are not scaled by stature: the figure is taller than the survey's mean but no heavier)
+  it('bust girth and depth', () => {
+    const p = trunk(UP.bust);
+    within(girth(hull(p)), 0.8687, 0.05, 'bust girth');
+    within(extent(p, 1), 0.2207, 0.06, 'bust depth');
+  });
+  it('underbust girth and depth', () => {
+    const p = trunk(UP.underbust);
+    within(girth(hull(p)), 0.7158 * LEN, 0.05, 'underbust girth');
+    within(extent(p, 1), 0.1849, 0.06, 'underbust depth');
+  });
+  it('the bust stands out from the chest under it by a cup or so (10 to 16 cm of girth)', () => {
+    const d = girth(hull(trunk(UP.bust))) - girth(hull(trunk(UP.underbust)));
+    expect(d).toBeGreaterThan(0.075);
+    expect(d).toBeLessThan(0.16);
+  });
+  it('neck girth, at its narrowest', () => {
+    let least = 1;
+    const t = (20 * Math.PI) / 180;
+    for (let y = UP.neckSide; y < UP.chin + 0.01; y += 0.004) least = Math.min(least, girth(ring(sdfUpper, [0, y, -0.012], X, [0, -Math.sin(t), Math.cos(t)], 0.12)));
+    within(least, 0.3065 * LEN, 0.05, 'neck girth');
+  });
+  it('upper arm girth, at its fullest', () => {
+    let most = 0;
+    for (let t = 0.07; t < 0.2; t += 0.01) most = Math.max(most, girth(arm(t * LEN)));
+    within(most, 0.258 * LEN, 0.06, 'upper arm girth');
+  });
+  it('forearm girth, at its fullest', () => {
+    let most = 0;
+    for (let t = 0.02; t < 0.12; t += 0.01) most = Math.max(most, girth(arm(UPPER_ARM + t * LEN)));
+    within(most, 0.2281 * LEN, 0.07, 'forearm girth');
+  });
+  it('wrist girth, breadth and thickness', () => {
+    const p = arm(UPPER_ARM + FORE);
+    within(girth(p), 0.1505 * LEN, 0.06, 'wrist girth');
+    within(extent(p, 1), 0.0513 * LEN, 0.12, 'wrist breadth');
+    within(extent(p, 0), 0.0357 * LEN, 0.12, 'wrist thickness');
+  });
+  it('hand: length with the fingers out straight, breadth and thickness at the knuckles', () => {
+    const f = FINGERS[2];
+    let len = f.r[3];
+    for (let k = 0; k < 3; k++) len += Math.hypot(f.joint[k + 1][0] - f.joint[k][0], f.joint[k + 1][1] - f.joint[k][1], f.joint[k + 1][2] - f.joint[k][2]);
+    len += pastWrist(f.joint[0][0], f.joint[0][1], f.joint[0][2]);
+    within(len, 0.173 * LEN, 0.05, 'hand length');
+    const p = arm(UPPER_ARM + FORE + 0.075 * LEN);
+    within(extent(p, 1), 0.074 * LEN, 0.07, 'hand breadth');
+    within(extent(p, 0), 0.026 * LEN, 0.12, 'hand thickness');
+  });
+  it('the arm from the acromion to the wrist', () => {
+    // (taken between landmarks on the skin: the shoulder joint lies below the acromion)
+    const s = JOINT.shoulder, w = JOINT.wrist;
+    within(Math.hypot(w[0] - s[0], w[1] - s[1]) + (UP.acromion - s[1]), (0.2924 + 0.2269) * LEN, 0.04, 'acromion to wrist');
+  });
+  it('head height', () => within(UP.vertex - UP.chin, 0.2235 * LEN, 0.04, 'vertex to chin'));
+});
+
+for (const preset of ['default', 'mean', 'ideal']) {
+  describe(`upper body on figure "${preset}"`, async () => {
+    vi.resetModules();
+    (globalThis as { __LONGING_FIGURE__?: string }).__LONGING_FIGURE__ = preset;
+    const shape: Shape = await import('../src/body/upperShape');
+    const fig = await import('../src/body/figure');
+    it('joins the hips without a step, all the way round', () => {
+      // the outline every 2 mm of height across the join: its slope changes by less than half a
+      // millimetre from one height to the next, in every direction
+      let was: number[] | null = null, was2: number[] | null = null, worst = 0;
+      for (let y = fig.H.top - 0.06; y < fig.H.top + 0.06; y += 0.002) {
+        const p = ring(shape.sdfUpper, [0, y, -0.01], X, Z, 0.25, 72).map((q) => Math.hypot(q[0], q[1]));
+        if (was && was2) for (let i = 0; i < p.length; i++) worst = Math.max(worst, Math.abs(p[i] - 2 * was[i] + was2[i]));
+        was2 = was; was = p;
+      }
+      expect(worst).toBeLessThan(0.0005);
+    });
+    it('is solid from the waist to the crown and out to the fingertips', () => {
+      for (let y = fig.H.top; y < fig.UP.vertex - 0.005; y += 0.01) expect(shape.sdfUpper(0, y, y > fig.UP.chin ? 0.01 : -0.01), `y = ${y.toFixed(3)}`).toBeLessThan(0);
+      const s = shape.JOINT.shoulder;
+      for (let t = 0; t < shape.UPPER_ARM + shape.FORE + 0.09 * shape.LEN; t += 0.01) {
+        expect(shape.sdfUpper(s[0] + shape.ARM_A[0] * t, s[1] + shape.ARM_A[1] * t, s[2] + shape.ARM_A[2] * t), `${t.toFixed(2)} m along the arm`).toBeLessThan(0);
+      }
+      for (const f of shape.FINGERS) for (const j of f.joint) expect(shape.sdfUpper(j[0], j[1], j[2])).toBeLessThan(0);
+    });
+  });
+}
+
+function sound(net: NetMesh) {
+  for (let i = 0; i < net.n * 3; i++) if (!Number.isFinite(net.pos[i]) || !Number.isFinite(net.nrm[i])) return false;
+  for (let i = 0; i < net.indices.length; i++) if (net.indices[i] >= net.n) return false;
+  return true;
+}
+/** how many edges belong to one triangle only, and to more than two */
+function edges(net: NetMesh) {
+  const count = new Map<number, number>();
+  for (let t = 0; t < net.indices.length; t += 3) for (let k = 0; k < 3; k++) {
+    const a = net.indices[t + k], b = net.indices[t + (k + 1) % 3], key = a < b ? a * net.n + b : b * net.n + a;
+    count.set(key, (count.get(key) ?? 0) + 1);
+  }
+  let open = 0, many = 0;
+  for (const c of count.values()) { if (c === 1) open++; else if (c > 2) many++; }
+  return { open, many, all: count.size };
+}
+
+describe('upper body: meshes', () => {
+  const skin = skinNet(), top = topNet();
+  it('are whole', () => {
+    expect(sound(skin)).toBe(true);
+    expect(sound(top)).toBe(true);
+    expect(skin.n).toBeGreaterThan(20000);
+    expect(top.n).toBeGreaterThan(20000);
+    // open only along where they are cut off, and nowhere three sheets on an edge
+    for (const net of [skin, top]) {
+      const e = edges(net);
+      expect(e.many).toBe(0);
+      expect(e.open / e.all).toBeLessThan(0.02);
+    }
+  });
+  it('lie on their surfaces, normals outward', () => {
+    let worst = 0, inward = 0;
+    for (let v = 0; v < skin.n; v++) {
+      const x = skin.pos[v * 3], y = skin.pos[v * 3 + 1], z = skin.pos[v * 3 + 2];
+      worst = Math.max(worst, Math.abs(sdfUpper(Math.abs(x), y, z)));
+      const e = 0.002;
+      if (sdfUpper(Math.abs(x + skin.nrm[v * 3] * e), y + skin.nrm[v * 3 + 1] * e, z + skin.nrm[v * 3 + 2] * e) < 0) inward++;
+    }
+    expect(worst).toBeLessThan(0.0004);
+    expect(inward / skin.n).toBeLessThan(0.002);
+    worst = 0;
+    let under = 1;
+    for (let v = 0; v < top.n; v++) {
+      const x = Math.abs(top.pos[v * 3]), y = top.pos[v * 3 + 1], z = top.pos[v * 3 + 2];
+      worst = Math.max(worst, Math.abs(sdfUpper(x, y, z, TOP.bridge) - TOP.thick));
+      under = Math.min(under, sdfUpper(x, y, z));
+    }
+    expect(worst).toBeLessThan(0.0004);
+    // the cloth is nowhere nearer the skin than its own thickness
+    expect(under).toBeGreaterThan(TOP.thick - 0.0005);
+  });
+  it('are the same on both sides', () => {
+    for (const net of [skin, top]) {
+      let left = 0, right = 0, sum = 0;
+      for (let v = 0; v < net.n; v++) {
+        const x = net.pos[v * 3];
+        if (x > 1e-6) right++; else if (x < -1e-6) left++;
+        sum += x;
+      }
+      expect(left).toBe(right);
+      expect(Math.abs(sum)).toBeLessThan(1e-3);
+    }
+  });
+  it('the skin goes on under the edges of the top, and the top stops where it should', () => {
+    // every vertex of the top is the top's to cover (give or take the margin it is cut with)
+    let out = 0;
+    for (let v = 0; v < top.n; v++) {
+      const x = top.pos[v * 3], y = top.pos[v * 3 + 1], z = top.pos[v * 3 + 2];
+      if (!topCovers(x, Math.min(y, TOP.neckTop - 1e-6), z, -0.012) || y > TOP.neckTop + 0.004) out++;
+    }
+    expect(out).toBe(0);
+    // skin is there at the edges: just inside the neckline at the front, and at the cuff
+    const near = (x: number, y: number, z: number) => {
+      let best = 1;
+      for (let v = 0; v < skin.n; v++) best = Math.min(best, Math.hypot(skin.pos[v * 3] - x, skin.pos[v * 3 + 1] - y, skin.pos[v * 3 + 2] - z));
+      return best;
+    };
+    const w = JOINT.wrist;
+    expect(near(w[0] - ARM_A[0] * 0.02, w[1] - ARM_A[1] * 0.02, w[2])).toBeLessThan(0.04);
+    expect(near(0, UP.suprasternale - 0.03, 0.08)).toBeLessThan(0.05);
+  });
+  it('the hem is inside the waistband of the skirt, the neckline below the chin', () => {
+    expect(TOP.hem).toBeGreaterThan(Y_WAIST - 0.004);
+    expect(TOP.hem).toBeLessThan(Y_WAIST + 0.032);
+    expect(TOP.hem).toBeLessThan(H.top);
+    expect(TOP.neckTop).toBeLessThan(UP.chin);
+  });
+});
+
+const ZERO: ArmPose = { down: 0, fwd: 0, twist: 0, elbow: 0, turn: 0, wrist: 0, curl: [0, 0, 0, 0, 0] };
+
+describe('upper body: bones', () => {
+  const skel = new Skeleton();
+  const rig = new UpperRig(skel);
+  const sk = new Skinned(skinNet());
+  const boneLengths = () => {
+    const out: number[] = [];
+    for (let s = 0; s < 2; s++) {
+      const a = s * ARM_BONES;
+      const pairs = [[UB.UPPER + a, UB.FORE + a], [UB.FORE + a, UB.HAND + a]];
+      for (let f = 0; f < 5; f++) {
+        const b = UB.FINGER + a + f * 3;
+        pairs.push([UB.HAND + a, b], [b, b + 1], [b + 1, b + 2]);
+      }
+      for (const [i, j] of pairs) {
+        const p = i * 3, q = j * 3;
+        out.push(Math.hypot(rig.o[p] - rig.o[q], rig.o[p + 1] - rig.o[q + 1], rig.o[p + 2] - rig.o[q + 2]));
+      }
+    }
+    return out;
+  };
+
+  it('every vertex has weights that add up to one', () => {
+    for (let v = 0; v < sk.n; v++) {
+      const s = sk.wVal[v * 4] + sk.wVal[v * 4 + 1] + sk.wVal[v * 4 + 2] + sk.wVal[v * 4 + 3];
+      expect(Math.abs(s - 1)).toBeLessThan(1e-5);
+      for (let k = 0; k < 4; k++) expect(sk.wIdx[v * 4 + k]).toBeLessThan(NUB);
+    }
+  });
+  it('nothing moves with the arms as they were made and the pelvis at rest', () => {
+    rig.arm = [{ ...ZERO }, { ...ZERO }];
+    rig.update(skel);
+    sk.skin(rig, true);
+    let worst = 0;
+    for (let i = 0; i < sk.n * 3; i++) worst = Math.max(worst, Math.abs(sk.pos[i] - sk.rest[i]));
+    expect(worst).toBeLessThan(2e-5);
+  });
+  it('the arms hang lower and keep their lengths; the two sides mirror each other', () => {
+    rig.arm = [{ ...ZERO }, { ...ZERO }];
+    rig.update(skel);
+    const was = boneLengths();
+    const tipWas = rig.o[UB.HAND * 3];
+    rig.arm = [easyArm(), easyArm()];
+    rig.update(skel);
+    const now = boneLengths();
+    for (let i = 0; i < was.length; i++) expect(Math.abs(now[i] - was[i])).toBeLessThan(1e-9);
+    expect(rig.o[UB.HAND * 3]).toBeLessThan(tipWas - 0.05);
+    for (let b = UB.CLAV; b < UB.CLAV + ARM_BONES; b++) {
+      const m = b + ARM_BONES;
+      expect(rig.o[m * 3]).toBeCloseTo(-rig.o[b * 3], 9);
+      expect(rig.o[m * 3 + 1]).toBeCloseTo(rig.o[b * 3 + 1], 9);
+      expect(rig.o[m * 3 + 2]).toBeCloseTo(rig.o[b * 3 + 2], 9);
+    }
+    // and the hands hang clear of the hips
+    expect(rig.o[UB.HAND * 3]).toBeGreaterThan(0.24);
+  });
+  it('the skin stays whole where the arms bend: no edge stretches to twice its length', () => {
+    rig.arm = [easyArm(), easyArm()];
+    rig.update(skel);
+    sk.skin(rig, true);
+    let most = 0, least = 9;
+    for (let t = 0; t < sk.indices.length; t += 3) for (let k = 0; k < 3; k++) {
+      const a = sk.indices[t + k] * 3, b = sk.indices[t + (k + 1) % 3] * 3;
+      const r = Math.hypot(sk.rest[a] - sk.rest[b], sk.rest[a + 1] - sk.rest[b + 1], sk.rest[a + 2] - sk.rest[b + 2]);
+      if (r < 0.0008) continue;
+      const p = Math.hypot(sk.pos[a] - sk.pos[b], sk.pos[a + 1] - sk.pos[b + 1], sk.pos[a + 2] - sk.pos[b + 2]);
+      most = Math.max(most, p / r); least = Math.min(least, p / r);
+    }
+    expect(most).toBeLessThan(2);
+    expect(least).toBeGreaterThan(0.4);
+  });
+  it('the head stays up over a pelvis that tips', () => {
+    skel.pelvis.roll = 0.12;
+    skel.update();
+    rig.update(skel);
+    const h = UB.HEAD * 4;
+    const lean = 2 * Math.acos(Math.min(1, Math.abs(rig.q[h + 3])));
+    expect(lean).toBeLessThan(0.12 * 0.25);
+    // while the top of the hips goes with the pelvis
+    expect(2 * Math.acos(Math.min(1, Math.abs(rig.q[3])))).toBeCloseTo(0.12, 6);
+    skel.pelvis.roll = 0;
+    skel.update();
+  });
+});

@@ -5,7 +5,7 @@
 // shape to (tests/figure.test.ts).
 //
 // Baseline: young adult East Asian women. Heights, breadths, depths and girths start from the
-// means of the AIST/HQL body dimension database 2003 (women 18-29, N = 48, stature 1578 mm);
+// means of the AIST/HQL body dimension database 2003 (young women, N = 48, stature 1578 mm);
 // the navel height uses the ratio from Size Korea (0.587 of stature) and the mid-thigh and
 // below-knee girths are Size Korea's too. Sources and reasoning: docs/optimization-plan.md, 2.2-2.3.
 //
@@ -113,6 +113,42 @@ function heights(k: Knobs) {
 
 /** landmark heights of this figure */
 export const H = heights(KNOBS);
+
+/**
+ * Landmarks above the waist. AIST/HQL 2003 (the women of the heights above) for the neck, the
+ * shoulder, the armpit and the bust; the pit of the throat is from AIST 1991-92 (women 18-29,
+ * N = 204, stature 1591.3 mm: 1285.7 mm), brought to the stature of the 2003 figures; the chin
+ * is the stature less the height of the head (Japanese head database 2001, women, N = 61: 218 mm).
+ * Sources: docs/optimization-plan.md.
+ */
+const AIST_UP = {
+  cervicale: 1332.3,
+  neckSide: 1324.8,
+  acromion: 1268.1,
+  /** between the front fold of the armpit (1181.6) and the back one (1155.7) */
+  axilla: 1168.7,
+  bust: 1129.1,
+  underbust: 1072.2,
+  suprasternale: 1285.7 * (1578.3 / 1591.3),
+  chin: 1578.3 - 218.0 * (1578.3 / 1584.9),
+};
+function upper(k: Knobs) {
+  const S = k.stature / (AIST.stature / 1000), crotch = (AIST.crotch / 1000) * S * k.leg;
+  const above = (mm: number) => crotch + ((mm - AIST.crotch) / 1000) * S;
+  return {
+    vertex: above(AIST.stature),
+    chin: above(AIST_UP.chin),
+    cervicale: above(AIST_UP.cervicale),
+    neckSide: above(AIST_UP.neckSide),
+    suprasternale: above(AIST_UP.suprasternale),
+    acromion: above(AIST_UP.acromion),
+    axilla: above(AIST_UP.axilla),
+    bust: above(AIST_UP.bust),
+    underbust: above(AIST_UP.underbust),
+  };
+}
+/** landmark heights of this figure above the waist */
+export const UP = upper(KNOBS);
 /** the same landmarks on the default figure: the shape tables are written in these */
 export const H0 = heights(D);
 

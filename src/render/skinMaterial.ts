@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { DIM, TOES, toeAt } from '../body/sdf';
 import { H, STANCE } from '../body/figure';
+import { TOP } from '../body/upperMesh';
 import { DETAIL_TILE } from './skinDetail';
 import { LIGHT_SIN, SCATTER_PARS, flatScatterLUT } from './skinScatter';
 import { RAY_W } from './rays';
@@ -520,7 +521,11 @@ float skinUnderKnit(vec3 l) { return skKnit > 0.0 ? knitPass(skKnit, dot(skN, l)
 // how much of light i reaches here: the rays' answer, or until they are in, the guess g
 // (the lights in the order three.js takes them: the key, the fill card, the rim, the left rim)
 float skinRay(int i, float g) { return mix(g, i == 0 ? vRt0.g : i == 1 ? vRt1.r : i == 2 ? vRt0.b : vRt0.a, uRtW); }`);
-    frag('#include <color_fragment>', '#include <color_fragment>\n' + SKIN_COLOR);
+    // What the top covers of the belly is not drawn: under the cloth the belly breathes, and
+    // would come through it. (Above the waist the skin's mesh leaves out what is covered.)
+    frag('#include <color_fragment>', `#include <color_fragment>
+if (vRest.y > ${f(TOP.hem + 0.006)} && vRest.y < ${f(H.top + 0.01)} && abs(vRest.x) < 0.26) discard;
+` + SKIN_COLOR);
     frag('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor + roughnessMod, 0.2, 1.0);');
     frag('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + SKIN_NORMAL);
     frag('#include <clearcoat_normal_fragment_maps>', `#include <clearcoat_normal_fragment_maps>
