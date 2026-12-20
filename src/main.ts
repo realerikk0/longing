@@ -9,7 +9,9 @@ import { BodyCollider, DIM } from './body/sdf';
 import { PoseController } from './body/ik';
 import { Skinned, UpperRig } from './body/upperBody';
 import { skinNet } from './body/upperMesh';
-import { upperRegions, upperTissue } from './render/upperSkin';
+import { upperFace, upperRegions, upperTissue } from './render/upperSkin';
+import { Eyes } from './render/eyes';
+import { HeadHair } from './render/headHair';
 import { Top } from './render/topMaterial';
 import { SU, Skirt, type SkirtSnapshot } from './sim/skirt';
 import { Hosiery, type HosSnapshot } from './sim/hosiery';
@@ -114,8 +116,22 @@ skinGeo.setAttribute('aRegion', aRegion);
 const rTissue = toRender(body, skinTissue(body), 4, new Float32Array(N_SKIN * 4));
 rTissue.set(upperTissue(upper), N_LEGS * 4);
 skinGeo.setAttribute('aTissue', new THREE.BufferAttribute(rTissue, 4));
+// what is painted on the face (the legs have none of it)
+const rFace = new Float32Array(N_SKIN * 4);
+for (let v = 0; v < N_LEGS; v++) rFace.set([-4, -4, 4, 0], v * 4);
+rFace.set(upperFace(upper), N_LEGS * 4);
+skinGeo.setAttribute('aFace', new THREE.BufferAttribute(rFace, 4));
 skinGeo.setIndex(new THREE.BufferAttribute(skinIndex, 1));
 const skinMat = makeSkinMaterial(flatSkinDetail(), flatSkinPigment());
+// the eyes: set in the head, they look at whoever looks, and blink while the figure stirs
+const eyes = new Eyes();
+skinMat.uniforms.uBlink = eyes.uniforms.uBlink;
+stage.scene.add(eyes.group);
+// the hair of the head: it goes with the head and the back, and what hangs swings a little
+const headHair = new HeadHair(rig);
+stage.scene.add(headHair.mesh);
+/** the time the eyes and the hair have not yet been told of, seconds; whether the figure stirs */
+const eyeClock = { dt: 0, lively: false };
 /** the down of the body (render/bodyHair.ts): grown once the first frame is out */
 let hair: BodyHair | null = null;
 let hairOn = true;
@@ -171,6 +187,9 @@ stage.scene.add(hosMesh);
 const knitBuf = new KnitBuffer(hosGeo);
 /** the picture: first the rays, and what the tights keep from the skin, then everything */
 function draw() {
+  eyes.update(rig, stage.camera.position, eyeClock.dt, eyeClock.lively);
+  if (headHair.update(rig, Math.min(eyeClock.dt, 0.05), eyeClock.lively)) stage.renderer.shadowMap.needsUpdate = true;
+  eyeClock.dt = 0;
   if (hair) hair.range = cam.dist;
   rays.update(stage.renderer);
   knitBuf.render(stage.renderer, stage.camera);
@@ -218,7 +237,7 @@ const bandRest = { pos: (bandPos.array as Float32Array).slice(), nrm: (bandNrm.a
 // skirt and its waistband while they are worn (render/rays.ts). The tights lie on the skin: they keep
 // light from it, but no ray from it runs into them.
 const rays = new Rays(stage.renderer, rPos, rNrm, () => {
-  const parts: RayPart[] = [{ pos: rPos, index: skinIndex, count: skinIndex.length }, { pos: top.shown, index: top.sk.indices, count: top.sk.indices.length }];
+  const parts: RayPart[] = [{ pos: rPos, index: skinIndex, count: skinIndex.length }, { pos: top.shown, index: top.sk.indices, count: top.sk.indices.length }, { pos: headHair.pos, index: headHair.indices, count: headHair.indices.length }];
   if (skirtMesh.visible) parts.push({ pos: skirt.rPos, index: skirt.index, count: skirt.indexCount });
   if (waistband.visible) {
     const idx = waistband.geometry.index!;
@@ -712,6 +731,7 @@ function frame(now: number) {
   }
   // (a figure that stirs, or is about to, is moving)
   if (lively) calm = 0;
+  eyeClock.dt += dt; eyeClock.lively = lively;
   // The display's own pace, as far as it can be told from the pictures that came in good time.
   if (raw > 0.004 && raw < 0.05) pace += (raw - pace) * 0.1;
   // A display that keeps the pace of the steps gets a step to every picture, whatever the clock
@@ -737,7 +757,7 @@ function frame(now: number) {
   const at = even || calm >= CALM ? 1 : acc / STEP;
   const fresh = steps > 0 || redraw || at !== shown.at;
   // (and while the skin wants more rays, pictures go on being drawn although nothing moves)
-  if (fresh || turned || rays.pending) {
+  if (fresh || turned || eyes.busy || headHair.busy || rays.pending) {
     if (fresh) {
       // (something may have been changed without a step: a tear undone, cloth mended)
       if (steps === 0) taken();
@@ -753,7 +773,7 @@ function frame(now: number) {
   }
   gpu.poll();
   if (!refined) setTimeout(refineSkin, 0);
-  const more = calm < CALM || turned || pointer.busy || rays.pending;
+  const more = calm < CALM || turned || pointer.busy || eyes.busy || headHair.busy || rays.pending;
   if (debugOn && (++frames % 12 === 0 || !more)) {
     timing.fps = 1000 / Math.max(1, timing.frame);
     ui.setDebug(
@@ -784,7 +804,7 @@ if (debugOn) ui.setDebug('');
 // deterministic hooks for verification and scripting
 (window as any).__lab = {
   stage, studio, cam, body, skel, pose, balance, flesh, collider, skirt, hos, knit, knitBuf, rays, audio, pointer, timing, ui, skinMat, hosMat, shared: SHARED,
-  rig, upper, top,
+  rig, upper, top, eyes, headHair,
   life, wake, stir, gpu, fringe,
   get hair() { return hair; },
   /** whether the loop is going, and how many steps in a row have found nothing moving */

@@ -56,20 +56,32 @@ function join(a: NetMesh, b: NetMesh): NetMesh {
 /** the skin goes on this far under the edges of the cloth */
 const UNDER = 0.03;
 
+/**
+ * Behind this the head, the neck and the shoulders are meshed coarsely: the hair hangs over all
+ * of it. (The two meshes lap over each other there by a cell.)
+ */
+const SEAM_Z = -0.040;
+/** the cells of the mesh of the face, the neck and the chest; of what is behind them; of the hands */
+export const CELL = { face: 0.002, back: 0.003, hand: 0.002 };
+
 /** the skin that shows: head, neck and chest down into the neckline, and the two hands */
 export function skinNet(): NetMesh {
   const f = (x: number, y: number, z: number) => sdfUpper(x, y, z);
-  const n = TOP.neck;
-  const head = surfaceNet(f, {
-    box: [0, n.c[1] - n.r[1] - 0.03, -0.14, n.r[0] + 0.04, UP.vertex + 0.012, 0.14], h: 0.003, mirror: true,
-    keep: (x, y, z) => !topCovers(x, y, z, UNDER),
+  const n = TOP.neck, y0 = n.c[1] - n.r[1] - 0.03, y1 = UP.vertex + 0.012, x1 = n.r[0] + 0.04;
+  const face = surfaceNet(f, {
+    box: [0, y0, SEAM_Z - 0.004, x1, y1, 0.14], h: CELL.face, mirror: true,
+    keep: (x, y, z) => z > SEAM_Z && !topCovers(x, y, z, UNDER),
+  });
+  const back = surfaceNet(f, {
+    box: [0, y0, -0.14, x1, y1, SEAM_Z + 0.008], h: CELL.back, mirror: true,
+    keep: (x, y, z) => z < SEAM_Z + CELL.back && !topCovers(x, y, z, UNDER),
   });
   const w = JOINT.wrist, reach = 0.21 * LEN;
   const hands = surfaceNet(f, {
-    box: [w[0] - 0.05, w[1] + ARM_A[1] * reach - 0.02, -0.075, w[0] + ARM_A[0] * reach + 0.04, w[1] + 0.05, 0.095], h: 0.002, mirror: true,
+    box: [w[0] - 0.05, w[1] + ARM_A[1] * reach - 0.02, -0.075, w[0] + ARM_A[0] * reach + 0.04, w[1] + 0.05, 0.095], h: CELL.hand, mirror: true,
     keep: (x, y, z) => pastWrist(x, y, z) > TOP.cuff - UNDER,
   });
-  return join(head, hands);
+  return join(join(face, back), hands);
 }
 
 /** the top: the figure a little way out from its skin, cut off a little past the top's edges (the material cuts it to the line) */

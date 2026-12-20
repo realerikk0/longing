@@ -1,4 +1,5 @@
 import type { Skinned } from '../body/upperBody';
+import { FACE, HEAD, browInside, lipInside } from '../body/headShape';
 import { ARM_P, sdfUpper } from '../body/upperShape';
 import { pastWrist } from '../body/upperMesh';
 
@@ -27,6 +28,15 @@ export function upperRegions(s: Skinned): Float32Array {
       flush = 0.32 * palm + 0.25 * tip * (1 - palm) + 0.12 * ss(0.085, 0.1, w) * (1 - ss(0.1, 0.115, w)) * (1 - palm);
       pallor = 0.12 * (1 - palm);
     }
+    const hy = (y - HEAD.y0) / HEAD.s;
+    if (hy > -0.01 && w < -0.03) {
+      // the face: the cheeks, the tip of the nose, the chin and the ears are flushed; the lids are thin and a little dark
+      const hx = Math.abs(x) / HEAD.s, hz = (z - HEAD.z0) / HEAD.s, front = ss(0.03, 0.06, hz);
+      flush += front * (0.30 * bell((hx - 0.040) / 0.020, (hy - 0.066) / 0.017) + 0.22 * bell(hx / 0.010, (hy - 0.066) / 0.010) + 0.10 * bell(hx / 0.016, (hy - 0.010) / 0.012));
+      flush += 0.30 * ss(0.062, 0.072, hx) * (1 - ss(0.02, 0.035, hz)) * bell((hy - FACE.ear[1]) / 0.035);
+      flush += 0.16 * front * bell((hx - FACE.eye[0]) / 0.020, (hy - FACE.eye[1]) / 0.012);
+      pallor += 0.10 * front * bell(hx / 0.030, (hy - 0.150) / 0.030);
+    }
     // How open: what stands over the skin within a finger's breadth shuts the sky out (between
     // the fingers, under the chin, in the pit of the throat).
     const d1 = sdfUpper(Math.abs(x) + Math.sign(x || 1) * nx * 0.012, y + ny * 0.012, z + nz * 0.012), d2 = sdfUpper(Math.abs(x) + Math.sign(x || 1) * nx * 0.03, y + ny * 0.03, z + nz * 0.03);
@@ -34,6 +44,27 @@ export function upperRegions(s: Skinned): Float32Array {
     reg[v * 4] = flush; reg[v * 4 + 1] = pallor; reg[v * 4 + 2] = 0; reg[v * 4 + 3] = open;
   }
   return reg;
+}
+
+const bell = (...d: number[]) => { let q = 0; for (const v of d) q += v * v; return Math.exp(-q); };
+
+/**
+ * What is painted on the face, per vertex, in millimetres inside (+) or outside (-) of it, as
+ * seen from the front: the red of the lips, an eyebrow, and how far above the line the lips
+ * close on; and whether the vertex is of the front of the face at all (0 or 1).
+ */
+export function upperFace(s: Skinned): Float32Array {
+  const out = new Float32Array(s.n * 4);
+  for (let v = 0; v < s.n; v++) {
+    const x = Math.abs(s.rest[v * 3]) / HEAD.s, y = (s.rest[v * 3 + 1] - HEAD.y0) / HEAD.s, z = (s.rest[v * 3 + 2] - HEAD.z0) / HEAD.s;
+    const face = y > 0 && y < 0.16 && z > 0.05 && x < 0.07;
+    out[v * 4] = face ? Math.max(-4, lipInside(x, y) * 1000) : -4;
+    out[v * 4 + 1] = face ? Math.max(-4, browInside(x, y) * 1000) : -4;
+    const m = FACE.mouthY + FACE.mouthRise * (x / FACE.mouthHalf) ** 2;
+    out[v * 4 + 2] = face ? Math.max(-4, Math.min(4, (y - m) * 1000)) : 4;
+    out[v * 4 + 3] = face ? 1 : 0;
+  }
+  return out;
 }
 
 /** veins, marbling, creased and ridged skin, per vertex */

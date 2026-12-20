@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { DIM, TOES, toeAt } from '../body/sdf';
 import { H, STANCE } from '../body/figure';
+import { FACE, HEAD, LID } from '../body/headShape';
 import { TOP } from '../body/upperMesh';
 import { DETAIL_TILE } from './skinDetail';
 import { LIGHT_SIN, SCATTER_PARS, flatScatterLUT } from './skinScatter';
@@ -8,6 +9,7 @@ import { RAY_W } from './rays';
 import { GLSL_NOISE, KNIT_PARS, SHARED, SURROUND_FRAG_PARS, SURROUND_VERT, SURROUND_VERT_PARS, TILT_PARS, lightsBegin, swap } from './shade';
 
 const f = (v: number) => v.toFixed(4);
+const f5 = (v: number) => v.toFixed(5);
 // A toenail is a small plate, wider than long and squarer than an ellipse. It ends a little short
 // of the tip of the toe and reaches back about half way to the toe's last joint.
 const NAILS = TOES.map((t) => {
@@ -145,6 +147,24 @@ float backH(vec2 p) {
 /** the fine relief is laid on twice: as it is, and coarser and turned, so the tile does not show */
 const COARSE = 0.37, COARSE_SHARE = 0.3;
 
+/** the middle of the +X eyeball on the figure at rest */
+const EYE_AT = HEAD.at(FACE.eye);
+// (where the nostrils open on the under side of the nose, as the skin there lies)
+const NOSTRIL_AT = HEAD.at([0.0060, 0.0597, 0.1000]);
+/**
+ * The edges of the lids, as headShape.ts has them (eyeOpening): how far inside the upper lid's
+ * edge and the lower one's a point of the skin at rest is, seen from the front. `shut` lowers
+ * the upper one.
+ */
+export const EYE_PARS = /* glsl */ `
+void eyeLidsAt(vec2 e, float shut, out float up, out float down) {
+  up = ${f5(LID.up.R * HEAD.s)} - length(e - vec2(${f5(LID.up.cx * HEAD.s)}, ${f5(LID.up.cy * HEAD.s)})) - shut * ${f5((FACE.lidUp + FACE.lidDown) * 1.02 * HEAD.s)};
+  down = ${f5(LID.down.R * HEAD.s)} - length(e - vec2(${f5(LID.down.cx * HEAD.s)}, ${f5(LID.down.cy * HEAD.s)}));
+}
+void eyeLids(vec3 r, float shut, out float up, out float down) {
+  eyeLidsAt(vec2(abs(r.x) - ${f5(EYE_AT[0])}, r.y - ${f5(EYE_AT[1])}), shut, up, down);
+}`;
+
 const SKIN_COLOR = /* glsl */ `
 {
   vec3 rp = vRest;
@@ -220,8 +240,45 @@ ${NAILS}
   c = mix(c, c * 1.05 + 0.05, nailMoon * 0.55);
   c = mix(c, vec3(0.93, 0.86, 0.82), nail * nailEdge * 0.55);
   c *= mix(vec3(1.0), vec3(0.86, 0.72, 0.7), nailFold);
+  // The face. The red of the lips is thin skin over blood, deeper toward the line they close
+  // on; the brows are short hairs that lie along them; the edge of the upper lid carries the
+  // lashes, and is dark with their roots.
+  if (vFace.w > 0.01) {
+    float lip = smoothstep(-0.45, 0.55, vFace.x) * vFace.w;
+    skLip = lip;
+    vec3 lipC = c * vec3(0.90, 0.50, 0.52);
+    lipC = mix(lipC, lipC * vec3(0.80, 0.66, 0.70), smoothstep(2.6, 0.0, abs(vFace.z)));
+    // (the fine upright lines of the lips)
+    lipC *= 1.0 - 0.10 * smoothstep(0.45, 0.8, vnoise(vec3(rp.x * 2600.0, rp.y * 300.0, 3.0)));
+    c = mix(c, lipC, lip * 0.86);
+    float seam = (1.0 - smoothstep(0.10, 0.5, abs(vFace.z))) * smoothstep(-0.5, 0.4, vFace.x) * vFace.w;
+    c *= 1.0 - 0.5 * seam;
+    float brow = smoothstep(-0.9, 0.6, vFace.y) * vFace.w;
+    if (brow > 0.0) {
+      // (the hairs slant up and outward at the inner end, and lie flat along the brow toward its tail)
+      vec2 bp = vec2(abs(rp.x), rp.y) * 1000.0;
+      float lean = mix(1.3, 0.2, smoothstep(${f((FACE.brow[0][0]) * HEAD.s * 1000)}, ${f((FACE.brow[1][0]) * HEAD.s * 1000)}, bp.x));
+      vec2 dir = normalize(vec2(1.0, lean));
+      float across = dot(bp, vec2(-dir.y, dir.x)), down = dot(bp, dir);
+      float hairs = smoothstep(0.42, 0.6, vnoise(vec3(across * 5.5, down * 0.32, 7.0))) * 0.7 + smoothstep(0.4, 0.62, vnoise(vec3(across * 9.0 + 20.0, down * 0.5, 2.0))) * 0.5;
+      c = mix(c, vec3(0.062, 0.046, 0.040), min(1.0, brow * (0.40 + 0.60 * hairs)));
+    }
+    // little light gets into a nostril
+    vec3 np = (vec3(abs(rp.x), rp.yz) - vec3(${f5(NOSTRIL_AT[0])}, ${f5(NOSTRIL_AT[1])}, ${f5(NOSTRIL_AT[2])})) / vec3(${f5(0.0030 * HEAD.s)}, ${f5(0.0021 * HEAD.s)}, ${f5(0.0042 * HEAD.s)});
+    float nostril = exp(-dot(np, np)) * vFace.w;
+    c *= mix(vec3(1.0), vec3(0.30, 0.19, 0.17), min(1.0, 1.3 * nostril));
+    if (eyeNear) {
+      float along = smoothstep(-0.0022, -0.0004, eyeDown);
+      float liner = smoothstep(-0.0019, -0.0005, eyeUp) * along;
+      c *= 1.0 - 0.84 * liner;
+      c *= 1.0 - 0.30 * smoothstep(-0.0009, -0.0002, eyeDown) * smoothstep(-0.003, -0.0005, eyeUp);
+      // the fold of the lid, and the thin, darker skin of the lid under it
+      float fold = exp(-pow((eyeUp + ${f5(0.0028 * HEAD.s)}) / 0.0006, 2.0)) * along;
+      c *= 1.0 - 0.32 * fold;
+    }
+  }
   diffuseColor.rgb = c;
-  roughnessMod = (mott - 0.5) * 0.08 - 0.13 * vRegion.z - 0.24 * nail - 0.03 * oil + 0.06 * mole.x;
+  roughnessMod = (mott - 0.5) * 0.08 - 0.13 * vRegion.z - 0.24 * nail - 0.03 * oil + 0.06 * mole.x - 0.17 * skLip;
   skOil = 1.0 + 0.5 * oil + 0.8 * (mott - 0.5);
   // (what hides the sky in the small, which the rays from the vertices do not find: render/rays.ts)
   skinFine = (1.0 - 0.5 * crease * step(rp.y, 0.034)) * (1.0 - 0.35 * nailFold);
@@ -382,6 +439,8 @@ export interface SkinUniforms {
   uRtShow: { value: number };
   /** how much of the light the skin gives back to itself is added (1: as reckoned) */
   uBounce: { value: number };
+  /** how far the upper lids are down over the eyes (0 open, 1 shut) */
+  uBlink: { value: number };
 }
 
 /**
@@ -395,7 +454,7 @@ export function makeSkinMaterial(detail: THREE.Texture, pigment: THREE.Texture) 
   const uniforms: SkinUniforms = {
     uDetail: { value: detail }, uPigment: { value: pigment }, uRelief: { value: 1 }, uScatter: { value: flatScatterLUT() },
     uLightSize: { value: (LIGHT_SIN / 2) ** 2 }, uDiffDetail: { value: 0.2 }, uChroma: { value: 1 }, uCavity: { value: 0.7 },
-    uRt0: { value: null }, uRt1: { value: null }, uRtW: { value: 0 }, uRtShow: { value: 0 }, uBounce: { value: 1 },
+    uRt0: { value: null }, uRt1: { value: null }, uRtW: { value: 0 }, uRtShow: { value: 0 }, uBounce: { value: 1 }, uBlink: { value: 0 },
   };
   const m = new THREE.MeshPhysicalMaterial({
     // L* 73.5, a* 7.5, b* 13.5: fair skin, a little lighter and less yellow than the inside of the
@@ -420,6 +479,8 @@ attribute vec3 aRest;
 attribute vec3 aRestN;
 attribute vec4 aRegion;
 attribute vec4 aTissue;
+attribute vec4 aFace;
+varying vec4 vFace;
 varying vec3 vRest;
 varying vec3 vRestN;
 varying vec4 vRegion;
@@ -436,7 +497,7 @@ varying vec3 vWob;
 ${GLSL_NOISE}
 ${SURROUND_VERT_PARS}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-vRest = aRest; vRestN = aRestN; vRegion = aRegion; vTissue = aTissue;
+vRest = aRest; vRestN = aRestN; vRegion = aRegion; vTissue = aTissue; vFace = aFace;
 vLow = vec3(fbm3(aRest * 9.0 + 4.0), fbm3(aRest * 6.0 + 11.0), vnoise(aRest * 10.0 + 31.0));
 vWob = vec3(vnoise(aRest * 23.0 + 3.1), vnoise(aRest * 23.0 + 7.7), vnoise(aRest * 23.0 + 12.3)) - 0.5;
 ivec2 rtAt = ivec2(gl_VertexID % ${RAY_W}, gl_VertexID / ${RAY_W});
@@ -482,6 +543,9 @@ varying vec3 vRest;
 varying vec3 vRestN;
 varying vec4 vRegion;
 varying vec4 vTissue;
+varying vec4 vFace;
+uniform float uBlink;
+${EYE_PARS}
 varying vec3 vLow;
 varying vec3 vWob;
 uniform float uRtW;
@@ -525,6 +589,13 @@ float skinRay(int i, float g) { return mix(g, i == 0 ? vRt0.g : i == 1 ? vRt1.r 
     // would come through it. (Above the waist the skin's mesh leaves out what is covered.)
     frag('#include <color_fragment>', `#include <color_fragment>
 if (vRest.y > ${f(TOP.hem + 0.006)} && vRest.y < ${f(H.top + 0.01)} && abs(vRest.x) < 0.26) discard;
+// between the lids the eye shows: the skin of the lids is not drawn there
+float eyeUp = -1.0, eyeDown = -1.0, skLip = 0.0;
+bool eyeNear = vFace.w > 0.5 && abs(abs(vRest.x) - ${f5(EYE_AT[0])}) < ${f5(0.024 * HEAD.s)} && abs(vRest.y - ${f5(EYE_AT[1])}) < ${f5(0.018 * HEAD.s)};
+if (eyeNear) {
+  eyeLids(vRest, uBlink, eyeUp, eyeDown);
+  if (min(eyeUp, eyeDown) > 0.0) discard;
+}
 ` + SKIN_COLOR);
     frag('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor + roughnessMod, 0.2, 1.0);');
     frag('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + SKIN_NORMAL);
@@ -551,6 +622,6 @@ if (vRest.y > ${f(TOP.hem + 0.006)} && vRest.y < ${f(H.top + 0.01)} && abs(vRest
     frag('#include <dithering_fragment>', `#include <dithering_fragment>
 if (uRtShow > 0) gl_FragColor = vec4(vec3(uRtShow == 1 ? vRt0.r : uRtShow == 2 ? vRt0.g : uRtShow == 3 ? vRt0.b : uRtShow == 4 ? vRt0.a : vRt1.r), 1.0);`);
   };
-  m.customProgramCacheKey = () => 'skin-v30';
+  m.customProgramCacheKey = () => 'skin-v31';
   return { material: m, uniforms };
 }
