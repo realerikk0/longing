@@ -1,12 +1,20 @@
 import type { Skinned } from '../body/upperBody';
 import { FACE, HEAD, browInside, lipInside } from '../body/headShape';
+import { UP } from '../body/figure';
 import { ARM_P, sdfUpper } from '../body/upperShape';
 import { pastWrist } from '../body/upperMesh';
 
 // The look of the skin above the waist from place to place: what skinRegions.ts says of the
-// legs, said of the hands, the neck and the head. (See there for what the numbers mean.)
+// legs, said of the trunk, the arms, the hands, the neck and the head. (See there for what the
+// numbers mean.) Where the skin of the trunk goes on from that of the legs (H.top) the two say
+// the same.
 
 const ss = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+/** how much a height has of the skin of the body below the neck (the neck and the face have their own) */
+const bodyShare = (y: number) => 1 - ss(UP.suprasternale - 0.02, UP.suprasternale + 0.04, y);
+/** how much a point so far past the wrist has of the skin of the hand */
+const handShare = (w: number) => ss(-0.06, -0.02, w);
 
 /** how much of a vertex of a hand faces the way the palm does (0: the back of the hand) */
 function palmSide(s: Skinned, v: number): number {
@@ -22,12 +30,15 @@ export function upperRegions(s: Skinned): Float32Array {
     const nx = s.restN[v * 3], ny = s.restN[v * 3 + 1], nz = s.restN[v * 3 + 2];
     const w = pastWrist(x, y, z);
     let flush = 0, pallor = 0;
-    if (w > -0.03) {
+    const hand = handShare(w);
+    if (hand > 0) {
       // the hand: the palm and the tips of the fingers are flushed, the back of the hand is pale
       const palm = palmSide(s, v), tip = ss(0.14, 0.18, w);
-      flush = 0.32 * palm + 0.25 * tip * (1 - palm) + 0.12 * ss(0.085, 0.1, w) * (1 - ss(0.1, 0.115, w)) * (1 - palm);
-      pallor = 0.12 * (1 - palm);
+      flush = hand * (0.32 * palm + 0.25 * tip * (1 - palm) + 0.12 * ss(0.085, 0.1, w) * (1 - ss(0.1, 0.115, w)) * (1 - palm));
+      pallor = hand * 0.12 * (1 - palm);
     }
+    // the back of the trunk is pale, as the seat under it is
+    pallor += 0.2 * bodyShare(y) * (1 - s.arm[v]) * ss(0.2, 0.8, -nz);
     const hy = (y - HEAD.y0) / HEAD.s;
     if (hy > -0.01 && w < -0.03) {
       // the face: the cheeks, the tip of the nose, the chin and the ears are flushed; the lids are thin and a little dark
@@ -73,13 +84,18 @@ export function upperTissue(s: Skinned): Float32Array {
   for (let v = 0; v < s.n; v++) {
     const x = s.rest[v * 3], y = s.rest[v * 3 + 1], z = s.rest[v * 3 + 2];
     const w = pastWrist(x, y, z);
-    if (w < -0.03) continue;
-    const palm = palmSide(s, v), fingers = ss(0.09, 0.105, w);
-    // veins on the back of the hand and inside the wrist; the palm is thick, ridged skin
-    t[v * 4] = 0.55 * (1 - palm) * (1 - fingers) + 0.3 * palm * (1 - ss(0.0, 0.02, w));
-    t[v * 4 + 1] = 0.15;
-    t[v * 4 + 2] = 0.5 * palm + 0.25 * (1 - palm) * fingers;
-    t[v * 4 + 3] = 0.45 * palm * ss(-0.005, 0.015, w);
+    // the trunk and the arms: as the belly has it (skinTissue)
+    const body = bodyShare(y), hand = handShare(w);
+    let veins = 0.1 * body, marbling = 0.25 * body, creased = 0, ridged = 0;
+    if (hand > 0) {
+      const palm = palmSide(s, v), fingers = ss(0.09, 0.105, w);
+      // veins on the back of the hand and inside the wrist; the palm is thick, ridged skin
+      veins += (0.55 * (1 - palm) * (1 - fingers) + 0.3 * palm * (1 - ss(0.0, 0.02, w)) - veins) * hand;
+      marbling += (0.15 - marbling) * hand;
+      creased = hand * (0.5 * palm + 0.25 * (1 - palm) * fingers);
+      ridged = hand * 0.45 * palm * ss(-0.005, 0.015, w);
+    }
+    t[v * 4] = veins; t[v * 4 + 1] = marbling; t[v * 4 + 2] = creased; t[v * 4 + 3] = ridged;
   }
   return t;
 }

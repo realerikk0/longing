@@ -262,6 +262,8 @@ class Probe {
   private seq = 0;
   private flip = 0;
   private readonly targets: THREE.WebGLRenderTarget[];
+  /** how many of the points are in use (the first so many): the others send no rays */
+  live: number;
 
   constructor(readonly kind: number, readonly width: number, readonly count: number, type: THREE.TextureDataType, readonly skyFar: number) {
     const h = Math.ceil(count / width);
@@ -280,6 +282,7 @@ class Probe {
     };
     this.pos = data();
     this.nrm = data();
+    this.live = count;
   }
 
   get pending() {
@@ -299,7 +302,7 @@ class Probe {
     u.uPrev0.value = prev.textures[0];
     u.uPrev1.value = prev.textures[1];
     u.uWidth.value = this.width;
-    u.uCount.value = this.count;
+    u.uCount.value = this.live;
     u.uKind.value = this.kind;
     u.uSkyFar.value = this.skyFar;
     u.uRounds.value = rounds;
@@ -444,6 +447,18 @@ export class Rays {
   /** whether any point wants more rays */
   get pending() {
     return this.on && (this.skin.pending || this.floor.pending);
+  }
+
+  /** how many of the skin's vertices are drawn now (the first so many): only they send rays */
+  get skinLive(): number {
+    return this.skin.live;
+  }
+  set skinLive(n: number) {
+    if (n === this.skin.live) return;
+    this.skin.live = n;
+    // (those that come in have no rays yet, and the others see something else now: all start over)
+    this.skin.n = 0;
+    this.stale = true;
   }
 
   /** the meshes have been cut or joined anew: build the tree again before the next rays */
@@ -608,7 +623,7 @@ export class Rays {
   private syncSkin() {
     const P = this.skin.pos.image.data as Float32Array, N = this.skin.nrm.image.data as Float32Array;
     const p = this.skinPos, n = this.skinNrm;
-    for (let v = 0, c = this.skin.count; v < c; v++) {
+    for (let v = 0, c = this.skin.live; v < c; v++) {
       P[v * 4] = p[v * 3]; P[v * 4 + 1] = p[v * 3 + 1]; P[v * 4 + 2] = p[v * 3 + 2];
       N[v * 4] = n[v * 3]; N[v * 4 + 1] = n[v * 3 + 1]; N[v * 4 + 2] = n[v * 3 + 2];
     }

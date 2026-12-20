@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { DIM, TOES, toeAt } from '../body/sdf';
 import { H, STANCE } from '../body/figure';
 import { FACE, HEAD, LID } from '../body/headShape';
-import { TOP } from '../body/upperMesh';
+import { SLEEVE_X, TOP, WAIST_SEAM } from '../body/upperMesh';
 import { DETAIL_TILE } from './skinDetail';
 import { LIGHT_SIN, SCATTER_PARS, flatScatterLUT } from './skinScatter';
 import { RAY_W } from './rays';
@@ -174,7 +174,10 @@ ${CREASES}
   // toenails: a smoother, paler plate on top of every toe tip, in a fold of skin, with a pale
   // half-moon at its root
   float nail = 0.0, nailEdge = 0.0, nailMoon = 0.0, nailFold = 0.0;
+  // (they are found by where a point lies over the floor: only the feet are asked)
+  if (rp.y < 0.08) {
 ${NAILS}
+  }
   skNail = nail;
 
   // fine relief, and what colours the skin in the small, projected along the three axes of the rest pose
@@ -441,6 +444,8 @@ export interface SkinUniforms {
   uBounce: { value: number };
   /** how far the upper lids are down over the eyes (0 open, 1 shut) */
   uBlink: { value: number };
+  /** the top is worn (1) or off (0) */
+  uTopOn: { value: number };
 }
 
 /**
@@ -454,7 +459,7 @@ export function makeSkinMaterial(detail: THREE.Texture, pigment: THREE.Texture) 
   const uniforms: SkinUniforms = {
     uDetail: { value: detail }, uPigment: { value: pigment }, uRelief: { value: 1 }, uScatter: { value: flatScatterLUT() },
     uLightSize: { value: (LIGHT_SIN / 2) ** 2 }, uDiffDetail: { value: 0.2 }, uChroma: { value: 1 }, uCavity: { value: 0.7 },
-    uRt0: { value: null }, uRt1: { value: null }, uRtW: { value: 0 }, uRtShow: { value: 0 }, uBounce: { value: 1 }, uBlink: { value: 0 },
+    uRt0: { value: null }, uRt1: { value: null }, uRtW: { value: 0 }, uRtShow: { value: 0 }, uBounce: { value: 1 }, uBlink: { value: 0 }, uTopOn: { value: 1 },
   };
   const m = new THREE.MeshPhysicalMaterial({
     // L* 73.5, a* 7.5, b* 13.5: fair skin, a little lighter and less yellow than the inside of the
@@ -545,6 +550,7 @@ varying vec4 vRegion;
 varying vec4 vTissue;
 varying vec4 vFace;
 uniform float uBlink;
+uniform float uTopOn;
 ${EYE_PARS}
 varying vec3 vLow;
 varying vec3 vWob;
@@ -585,10 +591,15 @@ float skinUnderKnit(vec3 l) { return skKnit > 0.0 ? knitPass(skKnit, dot(skN, l)
 // how much of light i reaches here: the rays' answer, or until they are in, the guess g
 // (the lights in the order three.js takes them: the key, the fill card, the rim, the left rim)
 float skinRay(int i, float g) { return mix(g, i == 0 ? vRt0.g : i == 1 ? vRt1.r : i == 2 ? vRt0.b : vRt0.a, uRtW); }`);
-    // What the top covers of the belly is not drawn: under the cloth the belly breathes, and
-    // would come through it. (Above the waist the skin's mesh leaves out what is covered.)
+    // What the top covers of the belly is not drawn while it is worn: under the cloth the belly
+    // breathes, and would come through it. (Above the waist what is covered is not drawn at all then.)
     frag('#include <color_fragment>', `#include <color_fragment>
-if (vRest.y > ${f(TOP.hem + 0.006)} && vRest.y < ${f(H.top + 0.01)} && abs(vRest.x) < 0.26) discard;
+if (uTopOn > 0.5) {
+  if (vRest.y > ${f(TOP.hem + 0.006)} && vRest.y < ${f(H.top + 0.01)} && abs(vRest.x) < ${f(SLEEVE_X)}) discard;
+} else if (abs(vRest.x) < ${f(SLEEVE_X)} && (vFace.w < -0.5 ? vRest.y > ${f(WAIST_SEAM)} : vRest.y < ${f(WAIST_SEAM)})) {
+  // with the top off, the skin of the legs (vFace.w: -1) ends at the seam above the waist and that of the trunk begins there
+  discard;
+}
 // between the lids the eye shows: the skin of the lids is not drawn there
 float eyeUp = -1.0, eyeDown = -1.0, skLip = 0.0;
 bool eyeNear = vFace.w > 0.5 && abs(abs(vRest.x) - ${f5(EYE_AT[0])}) < ${f5(0.024 * HEAD.s)} && abs(vRest.y - ${f5(EYE_AT[1])}) < ${f5(0.018 * HEAD.s)};

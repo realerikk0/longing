@@ -35,6 +35,12 @@ const MEET_FROM = 0.5, MEET_FULL = 1.2, MEET_NEAR = 0.006, MEET_GAP = 0.0004;
 const SAG = 0.15;
 /** the belly breathes from here up (just over the waistband), and so far out at its front (m) */
 const BELLY_FROM = H.abdomen + 0.004, BREATH = 0.0034;
+/**
+ * How much of the belly's own motion is left at a height: none from 3 cm under the end of this
+ * mesh (H.top) on, for with the top off the skin of the trunk goes on from there, and it has
+ * none of it (WAIST_SEAM of upperMesh.ts).
+ */
+const bellyRim = (y: number) => 1 - ss(H.top - 0.075, H.top - 0.036, y);
 /** a dent under a finger: how wide (m, to where it turns into its rim), how far it reaches in those, how deep in the softest flesh (m) */
 const DENT = 0.017, DENT_REACH = 2.6, PRESS = 0.005;
 /** what the flesh gives over bone, as a share of what it gives where it is softest */
@@ -208,9 +214,9 @@ export class Flesh {
         }
         // the belly over the waistband: its front most, its sides a little, its back not
         if (wp > 0.5 && y > BELLY_FROM) {
-          const k = ss(BELLY_FROM, BELLY_FROM + 0.06, y) * (Math.pow(Math.max(0, nz), 1.2) + 0.22 * (1 - Math.abs(nz)) * ss(-0.3, 0.3, nz));
+          const k = ss(BELLY_FROM, BELLY_FROM + 0.06, y) * bellyRim(y) * (Math.pow(Math.max(0, nz), 1.2) + 0.22 * (1 - Math.abs(nz)) * ss(-0.3, 0.3, nz));
           if (k > 0.01) { be.push(v); bew.push(BREATH * k); }
-          give[v] = Math.max(give[v], 0.75 * ss(-0.2, 0.5, nz));
+          give[v] = Math.max(give[v], 0.75 * bellyRim(y) * ss(-0.2, 0.5, nz));
         }
         // the seat: behind the hip, where the skin goes over from the pelvis to the thigh
         if (wp > 0 && wp < 1 && z < zH + 0.03) {
@@ -298,9 +304,9 @@ export class Flesh {
     // (the middle line of the belly, which the loop above leaves out as it belongs to neither leg)
     for (let v = 0; v < body.n; v++) {
       if (Math.abs(R[v * 3]) >= 1e-6 || R[v * 3 + 1] <= BELLY_FROM) continue;
-      const nz = N[v * 3 + 2], k = ss(BELLY_FROM, BELLY_FROM + 0.06, R[v * 3 + 1]) * Math.pow(Math.max(0, nz), 1.2);
+      const y = R[v * 3 + 1], nz = N[v * 3 + 2], k = ss(BELLY_FROM, BELLY_FROM + 0.06, y) * bellyRim(y) * Math.pow(Math.max(0, nz), 1.2);
       if (k > 0.01) { be.push(v); bew.push(BREATH * k); }
-      give[v] = Math.max(give[v], 0.75 * ss(-0.2, 0.5, nz));
+      give[v] = Math.max(give[v], 0.75 * bellyRim(y) * ss(-0.2, 0.5, nz));
     }
     this.belly = part(be, bew);
   }

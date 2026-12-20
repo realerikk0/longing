@@ -351,7 +351,7 @@ function back(x: number, y: number, z: number): number {
 /** nothing of the pelvis and legs at rest reaches out past the first of these; from the second on they are not asked */
 const HIP_X = 0.180 * W, FAR_X = HIP_X + 0.085;
 /** the trunk passes from sdf.ts to this between these two heights */
-const JOIN0 = H.top - 0.030, JOIN1 = H.top + 0.004;
+export const JOIN0 = H.top - 0.030, JOIN1 = H.top + 0.004;
 
 /**
  * Distance to the skin of the figure above the waist at rest, for x >= 0 (ask with |x|).

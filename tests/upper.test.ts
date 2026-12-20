@@ -11,7 +11,8 @@ import { H, UP } from '../src/body/figure';
 import { Skeleton } from '../src/body/skeleton';
 import { type NetMesh } from '../src/body/surfaceNets';
 import { ARM_BONES, type ArmPose, NUB, Skinned, UB, UpperRig, easyArm } from '../src/body/upperBody';
-import { TOP, pastWrist, skinNet, topCovers, topNet } from '../src/body/upperMesh';
+import { BodyMesh } from '../src/body/bodyMesh';
+import { TOP, WAIST_SEAM, pastWrist, skinNet, topCovers, topNet, underNet } from '../src/body/upperMesh';
 import { ARM_A, ARM_F, ARM_P, FINGERS, FORE, JOINT, LEN, UPPER_ARM, sdfUpper } from '../src/body/upperShape';
 import { Y_WAIST } from '../src/sim/skirt';
 
@@ -237,6 +238,59 @@ describe('upper body: meshes', () => {
     const w = JOINT.wrist;
     expect(near(w[0] - ARM_A[0] * 0.02, w[1] - ARM_A[1] * 0.02, w[2])).toBeLessThan(0.04);
     expect(near(0, UP.suprasternale - 0.03, 0.08)).toBeLessThan(0.05);
+  });
+  it('the skin under the top: whole, on the surface, and with the skin that shows it leaves nothing bare', () => {
+    const under = underNet();
+    expect(sound(under)).toBe(true);
+    const e = edges(under);
+    expect(e.many).toBe(0);
+    expect(e.open / e.all).toBeLessThan(0.02);
+    let worst = 0, low = 9, high = 0;
+    for (let v = 0; v < under.n; v++) {
+      const x = under.pos[v * 3], y = under.pos[v * 3 + 1], z = under.pos[v * 3 + 2];
+      worst = Math.max(worst, Math.abs(sdfUpper(Math.abs(x), y, z)));
+      if (Math.abs(x) < 0.2) { low = Math.min(low, y); high = Math.max(high, y); }
+    }
+    expect(worst).toBeLessThan(0.0004);
+    // it reaches down past the seam above the waist, and up to the skin inside the neckline
+    expect(low).toBeLessThan(WAIST_SEAM - 0.002);
+    expect(high).toBeGreaterThan(UP.suprasternale);
+    // any point of the trunk and the arms above the seam is near a vertex of one mesh or the other
+    const all = [under, skin];
+    const near = (x: number, y: number, z: number) => {
+      let best = 1;
+      for (const m of all) for (let v = 0; v < m.n; v++) best = Math.min(best, Math.hypot(m.pos[v * 3] - x, m.pos[v * 3 + 1] - y, m.pos[v * 3 + 2] - z));
+      return best;
+    };
+    const front = (x: number, y: number) => { let a = 0.25, b = -0.05; for (let i = 0; i < 30; i++) { const m = (a + b) / 2; if (sdfUpper(x, y, m) > 0) a = m; else b = m; } return a; };
+    for (const [x, y] of [[0, WAIST_SEAM + 0.004], [0.05, UP.underbust], [0.08, UP.bust], [0, UP.axilla], [0.06, UP.suprasternale - 0.04], [0.1, UP.suprasternale - 0.02]]) {
+      expect(near(x, y, front(x, y)), `(${x}, ${y.toFixed(3)})`).toBeLessThan(0.004);
+    }
+    const s = JOINT.shoulder;
+    for (const t of [0.1, UPPER_ARM, UPPER_ARM + FORE - 0.01]) {
+      const p = [s[0] + ARM_A[0] * t + ARM_F[0] * 0.03, s[1] + ARM_A[1] * t + ARM_F[1] * 0.03, s[2] + ARM_A[2] * t + ARM_F[2] * 0.03];
+      expect(near(p[0], p[1], p[2]), `arm ${t.toFixed(2)}`).toBeLessThan(0.03);
+    }
+  });
+  it('at the seam above the waist the skin of the legs and that of the trunk are one surface', () => {
+    const body = new BodyMesh();
+    let n = 0, off = 0, turn = 0;
+    for (let v = 0; v < body.n; v++) {
+      const x = body.rest[v * 3], y = body.rest[v * 3 + 1], z = body.rest[v * 3 + 2];
+      if (Math.abs(y - WAIST_SEAM) > 0.003) continue;
+      const f = (a: number, b: number, c: number) => sdfUpper(Math.abs(a), b, c);
+      const e = 1e-4, g = [f(x + e, y, z) - f(x - e, y, z), f(x, y + e, z) - f(x, y - e, z), f(x, y, z + e) - f(x, y, z - e)], l = Math.hypot(g[0], g[1], g[2]);
+      off = Math.max(off, Math.abs(f(x, y, z)));
+      turn = Math.max(turn, Math.acos(Math.min(1, (g[0] * body.restN[v * 3] + g[1] * body.restN[v * 3 + 1] + g[2] * body.restN[v * 3 + 2]) / l)));
+      n++;
+    }
+    expect(n).toBeGreaterThan(50);
+    expect(off).toBeLessThan(0.0002);
+    expect((turn * 180) / Math.PI).toBeLessThan(1);
+    // and the mesh of the legs goes on above it, so that there is something to cut
+    let top = 0;
+    for (let v = 0; v < body.n; v++) top = Math.max(top, body.rest[v * 3 + 1]);
+    expect(top).toBeGreaterThan(WAIST_SEAM + 0.02);
   });
   it('the hem is inside the waistband of the skirt, the neckline below the chin', () => {
     expect(TOP.hem).toBeGreaterThan(Y_WAIST - 0.004);

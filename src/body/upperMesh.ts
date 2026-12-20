@@ -1,12 +1,13 @@
 // The meshes of the figure above the waist: the skin that shows, and the knitted top over the rest.
 //
-// The top is a fitted one with long sleeves and a wide round neck. What it covers is not drawn
-// as skin at all: the skin is the head, the neck and the chest inside the neckline, and the
-// hands from the cuffs on.
+// The top is a fitted one with long sleeves and a wide round neck. While it is worn, what it
+// covers is not drawn as skin at all: the skin is the head, the neck and the chest inside the
+// neckline, and the hands from the cuffs on. The skin under it (underNet) is drawn when it is
+// taken off.
 
 import { H, UP } from './figure';
 import { type NetMesh, surfaceNet } from './surfaceNets';
-import { ARM_A, FORE, JOINT, LEN, UPPER_ARM, sdfUpper } from './upperShape';
+import { ARM_A, FORE, JOIN0, JOINT, LEN, UPPER_ARM, sdfUpper } from './upperShape';
 
 export const TOP = {
   /** how far off the skin the cloth lies, metres */
@@ -26,7 +27,7 @@ export const TOP = {
 };
 
 /** at rest, what lies further out than this is arm, whatever its height */
-const SLEEVE_X = 0.26;
+export const SLEEVE_X = 0.26;
 
 /** how far along the arm, past the wrist, a point at rest lies (before it: negative) */
 export function pastWrist(x: number, y: number, z: number): number {
@@ -61,8 +62,8 @@ const UNDER = 0.03;
  * of it. (The two meshes lap over each other there by a cell.)
  */
 const SEAM_Z = -0.040;
-/** the cells of the mesh of the face, the neck and the chest; of what is behind them; of the hands */
-export const CELL = { face: 0.002, back: 0.003, hand: 0.002 };
+/** the cells of the mesh of the face, the neck and the chest; of what is behind them; of the hands; of what the top covers */
+export const CELL = { face: 0.002, back: 0.003, hand: 0.002, under: 0.003 };
 
 /** the skin that shows: head, neck and chest down into the neckline, and the two hands */
 export function skinNet(): NetMesh {
@@ -82,6 +83,26 @@ export function skinNet(): NetMesh {
     keep: (x, y, z) => pastWrist(x, y, z) > TOP.cuff - UNDER,
   });
   return join(join(face, back), hands);
+}
+
+/**
+ * With the top off, the skin of the trunk goes over from the mesh of the legs to the one here
+ * at this height: the highest at which the two are the same surface (above it the trunk turns
+ * into the one upperShape.ts has, and the mesh of the legs knows nothing of that).
+ */
+export const WAIST_SEAM = JOIN0;
+
+/**
+ * The skin the top covers: the trunk from the seam above the waist to the neckline, and the
+ * arms to the cuffs. It laps over the skin that always shows by a cell; at the waist the
+ * shader cuts both meshes along the seam (skinMaterial.ts).
+ */
+export function underNet(): NetMesh {
+  const s = JOINT.shoulder, far = s[0] + ARM_A[0] * (UPPER_ARM + FORE) + 0.06;
+  return surfaceNet((x, y, z) => sdfUpper(x, y, z), {
+    box: [0, JOINT.wrist[1] - 0.04, -0.16, far, TOP.neckTop + 0.008, 0.16], h: CELL.under, mirror: true,
+    keep: (x, y, z) => (y > WAIST_SEAM - 2 * CELL.under || Math.abs(x) > SLEEVE_X) && topCovers(x, y, z, UNDER - CELL.under),
+  });
 }
 
 /** the top: the figure a little way out from its skin, cut off a little past the top's edges (the material cuts it to the line) */
