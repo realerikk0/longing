@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FACE, HEAD, LID } from '../body/headShape';
+import { FACE, HEAD, LID, eyeBulge } from '../body/headShape';
 import { UB, type UpperRig } from '../body/upperBody';
 import { EYE_PARS } from './skinMaterial';
 import { GLSL_NOISE } from './shade';
@@ -67,9 +67,9 @@ ${EYE_PARS}`)
   // the lids shade it: the upper one, with its lashes, further in than the lower
   float up, down;
   eyeLidsAt(vEye.xy, uBlink, up, down);
-  float shade = mix(0.20, 1.0, smoothstep(0.0, ${f5(0.0050 * S)}, up)) * mix(0.5, 1.0, smoothstep(0.0, ${f5(0.0024 * S)}, down));
+  float shade = mix(0.20, 1.0, smoothstep(0.0, ${f5(0.0050 * S)}, up)) * mix(0.72, 1.0, smoothstep(0.0, ${f5(0.0020 * S)}, down));
   // the pink fold in the inner corner
-  c = mix(c, vec3(0.80, 0.52, 0.50), smoothstep(${f5(-0.0105 * S)}, ${f5(-0.0140 * S)}, vEye.x));
+  c = mix(c, vec3(0.80, 0.52, 0.50), smoothstep(${f5(-0.0098 * S)}, ${f5(-0.0128 * S)}, vEye.x));
   diffuseColor.rgb = c * shade;
 }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
@@ -180,6 +180,9 @@ export class Eyes {
   constructor() {
     const rad = FACE.eyeRad, ball = new THREE.SphereGeometry(1, 48, 32);
     ball.scale(rad[0] * S, rad[1] * S, rad[2] * S);
+    // (the flesh of the inner corner: headShape.ts)
+    const bp = ball.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < bp.count; i++) if (bp.getZ(i) > 0) bp.setZ(i, bp.getZ(i) + eyeBulge(bp.getX(i) / S, bp.getY(i) / S) * S * Math.min(1, bp.getZ(i) / (0.004 * S)));
     ball.computeVertexNormals();
     const lash = lashGeometry(), lm = lashMaterial();
     for (let s = 0; s < 2; s++) {

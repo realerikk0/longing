@@ -1,5 +1,5 @@
 import type { Skinned } from '../body/upperBody';
-import { FACE, HEAD, browInside, lipInside } from '../body/headShape';
+import { FACE, HEAD, browInside } from '../body/headShape';
 import { UP } from '../body/figure';
 import { ARM_P, sdfUpper } from '../body/upperShape';
 import { pastWrist } from '../body/upperMesh';
@@ -60,19 +60,17 @@ export function upperRegions(s: Skinned): Float32Array {
 const bell = (...d: number[]) => { let q = 0; for (const v of d) q += v * v; return Math.exp(-q); };
 
 /**
- * What is painted on the face, per vertex, in millimetres inside (+) or outside (-) of it, as
- * seen from the front: the red of the lips, an eyebrow, and how far above the line the lips
- * close on; and whether the vertex is of the front of the face at all (0 or 1).
+ * What is painted on the face, per vertex: how far inside (+) or outside (-) an eyebrow it is,
+ * in millimetres, as seen from the front (y), and whether the vertex is of the front of the
+ * face at all (w: 0 or 1). The lips are worked out in the shader from the place itself (x and
+ * z are not used).
  */
 export function upperFace(s: Skinned): Float32Array {
   const out = new Float32Array(s.n * 4);
   for (let v = 0; v < s.n; v++) {
     const x = Math.abs(s.rest[v * 3]) / HEAD.s, y = (s.rest[v * 3 + 1] - HEAD.y0) / HEAD.s, z = (s.rest[v * 3 + 2] - HEAD.z0) / HEAD.s;
     const face = y > 0 && y < 0.16 && z > 0.05 && x < 0.07;
-    out[v * 4] = face ? Math.max(-4, lipInside(x, y) * 1000) : -4;
     out[v * 4 + 1] = face ? Math.max(-4, browInside(x, y) * 1000) : -4;
-    const m = FACE.mouthY + FACE.mouthRise * (x / FACE.mouthHalf) ** 2;
-    out[v * 4 + 2] = face ? Math.max(-4, Math.min(4, (y - m) * 1000)) : 4;
     out[v * 4 + 3] = face ? 1 : 0;
   }
   return out;

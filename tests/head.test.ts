@@ -10,7 +10,7 @@
 import { describe, expect, it } from 'vitest';
 import { UP } from '../src/body/figure';
 import { HAIR, hairFree, hairTip, sdfHair } from '../src/body/hairShape';
-import { FACE, HEAD, eyeOpening, lipInside, sdfHead } from '../src/body/headShape';
+import { FACE, HEAD, eyeBulge, eyeOpening, lipInside, sdfHead } from '../src/body/headShape';
 import { Skeleton } from '../src/body/skeleton';
 import { UB, UpperRig } from '../src/body/upperBody';
 import { sdfUpper } from '../src/body/upperShape';
@@ -149,11 +149,11 @@ describe('eyes and mouth', () => {
     for (const [x, y] of cells) {
       const q = 1 - (x / r[0]) ** 2 - (y / r[1]) ** 2;
       expect(q).toBeGreaterThan(0);
-      const d = sdfHead(...at([FACE.eye[0] + x, FACE.eye[1] + y, FACE.eye[2] + r[2] * Math.sqrt(q)]));
+      const d = sdfHead(...at([FACE.eye[0] + x, FACE.eye[1] + y, FACE.eye[2] + r[2] * Math.sqrt(q) + eyeBulge(x, y)]));
       near = Math.max(near, d); far = Math.min(far, d);
     }
     expect(near).toBeLessThan(-0.0005);
-    expect(far).toBeGreaterThan(-0.0075);
+    expect(far).toBeGreaterThan(-0.0045);
   });
   it('the red of the lips is on the mouth and nowhere else', () => {
     expect(lipInside(0, FACE.mouthY + 0.003)).toBeGreaterThan(0);

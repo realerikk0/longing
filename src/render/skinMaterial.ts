@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { DIM, TOES, toeAt } from '../body/sdf';
 import { H, STANCE } from '../body/figure';
-import { FACE, HEAD, LID } from '../body/headShape';
+import { FACE, HEAD, LID, LIP_BOW, NOSTRIL_TURN } from '../body/headShape';
 import { SLEEVE_X, TOP, WAIST_SEAM } from '../body/upperMesh';
 import { DETAIL_TILE } from './skinDetail';
 import { LIGHT_SIN, SCATTER_PARS, flatScatterLUT } from './skinScatter';
@@ -247,15 +247,24 @@ ${NAILS}
   // on; the brows are short hairs that lie along them; the edge of the upper lid carries the
   // lashes, and is dark with their roots.
   if (vFace.w > 0.01) {
-    float lip = smoothstep(-0.45, 0.55, vFace.x) * vFace.w;
+    // (the outline of the lips and the line they close on, as headShape.ts has them, in
+    // millimetres: worked out here, since the vertices are too few to carry the corners)
+    vec2 hp = vec2(abs(rp.x), rp.y - ${f5(HEAD.y0)}) / ${f5(HEAD.s)};
+    float lipT = min(1.0, hp.x / ${f5(FACE.mouthHalf)});
+    float lipTaper = pow(max(1.0 - lipT * lipT, 0.0), 0.75);
+    float lipLine = ${f5(FACE.mouthY)} + ${f5(FACE.mouthRise)} * pow(hp.x / ${f5(FACE.mouthHalf)}, 2.0);
+    float lipBow = 1.0 - ${f5(LIP_BOW.dip)} * exp(-pow(hp.x / ${f5(LIP_BOW.dipWide)}, 2.0)) + ${f5(LIP_BOW.peak)} * exp(-pow((hp.x - ${f5(LIP_BOW.peakAt)}) / ${f5(LIP_BOW.peakWide)}, 2.0));
+    float lipIn = 1000.0 * min(min(lipLine + ${f5(FACE.lipUp)} * lipBow * pow(lipTaper, 0.9) - hp.y, hp.y - lipLine + ${f5(FACE.lipDown)} * pow(lipTaper, 1.25)), (${f5(FACE.mouthHalf)} - hp.x) * 0.6);
+    float lipSeam = 1000.0 * (hp.y - lipLine);
+    float lip = smoothstep(-0.45, 0.55, lipIn) * vFace.w;
     skLip = lip;
     vec3 lipC = c * vec3(0.90, 0.50, 0.52);
-    lipC = mix(lipC, lipC * vec3(0.80, 0.66, 0.70), smoothstep(2.6, 0.0, abs(vFace.z)));
+    lipC = mix(lipC, lipC * vec3(0.80, 0.66, 0.70), smoothstep(2.6, 0.0, abs(lipSeam)));
     // (the fine upright lines of the lips)
     lipC *= 1.0 - 0.10 * smoothstep(0.45, 0.8, vnoise(vec3(rp.x * 2600.0, rp.y * 300.0, 3.0)));
     c = mix(c, lipC, lip * 0.86);
-    float seam = (1.0 - smoothstep(0.10, 0.5, abs(vFace.z))) * smoothstep(-0.5, 0.4, vFace.x) * vFace.w;
-    c *= 1.0 - 0.5 * seam;
+    float seam = (1.0 - smoothstep(0.12, 0.75, abs(lipSeam))) * smoothstep(-0.5, 0.4, lipIn) * vFace.w;
+    c *= 1.0 - 0.62 * seam;
     float brow = smoothstep(-1.5, 0.9, vFace.y) * vFace.w;
     if (brow > 0.0) {
       // (the hairs slant up and outward at the inner end, and lie flat along the brow toward its tail)
@@ -267,24 +276,32 @@ ${NAILS}
       c = mix(c, vec3(0.050, 0.036, 0.030), min(1.0, brow * (0.66 + 0.34 * hairs)));
     }
     // little light gets into a nostril
-    vec3 np = (vec3(abs(rp.x), rp.yz) - vec3(${f5(NOSTRIL_AT[0])}, ${f5(NOSTRIL_AT[1])}, ${f5(NOSTRIL_AT[2])})) / vec3(${f5(0.0030 * HEAD.s)}, ${f5(0.0021 * HEAD.s)}, ${f5(0.0042 * HEAD.s)});
-    float nostril = exp(-dot(np, np)) * vFace.w;
-    c *= mix(vec3(1.0), vec3(0.30, 0.19, 0.17), min(1.0, 1.3 * nostril));
+    // (dark inside, and the dark falls off over the rim; the hollow is turned as headShape.ts has it)
+    vec3 nq = vec3(abs(rp.x), rp.yz) - vec3(${f5(NOSTRIL_AT[0])}, ${f5(NOSTRIL_AT[1])}, ${f5(NOSTRIL_AT[2])});
+    vec3 np = vec3(nq.x * ${f5(Math.cos(NOSTRIL_TURN))} + nq.z * ${f5(Math.sin(NOSTRIL_TURN))}, nq.y, nq.z * ${f5(Math.cos(NOSTRIL_TURN))} - nq.x * ${f5(Math.sin(NOSTRIL_TURN))}) / vec3(${f5(0.0034 * HEAD.s)}, nq.y < 0.0 ? ${f5(0.0050 * HEAD.s)} : ${f5(0.0036 * HEAD.s)}, ${f5(0.0056 * HEAD.s)});
+    // (under it the dark reaches further: the sill of the nostril lies in the shade of the nose)
+    float nostril = exp(-dot(np, np) * 0.8) * vFace.w;
+    skHole = min(1.0, 1.7 * nostril);
+    c *= mix(vec3(1.0), vec3(0.16, 0.09, 0.08), skHole);
     if (eyeNear) {
       float along = smoothstep(-0.0022, -0.0004, eyeDown);
       float liner = smoothstep(-0.0019, -0.0005, eyeUp) * along;
       c *= 1.0 - 0.84 * liner;
-      c *= 1.0 - 0.30 * smoothstep(-0.0009, -0.0002, eyeDown) * smoothstep(-0.003, -0.0005, eyeUp);
+      // the edge of the lower lid is wet and a little pink, with a thin dark line of lash roots outside it
+      float lower = smoothstep(-0.003, -0.0005, eyeUp);
+      c = mix(c, c * vec3(1.0, 0.80, 0.80), 0.55 * smoothstep(-0.0012, -0.0002, eyeDown) * lower);
+      c *= 1.0 - 0.22 * exp(-pow((eyeDown + 0.0013) / 0.0005, 2.0)) * lower * smoothstep(${f5(-0.008 * HEAD.s)}, ${f5(0.004 * HEAD.s)}, abs(rp.x) - ${f5(EYE_AT[0])});
       // the fold of the lid, and the thin, darker skin of the lid under it
       float fold = exp(-pow((eyeUp + ${f5(0.0028 * HEAD.s)}) / 0.0006, 2.0)) * along;
-      c *= 1.0 - 0.32 * fold;
+      c *= 1.0 - 0.40 * fold;
     }
   }
   diffuseColor.rgb = c;
-  roughnessMod = (mott - 0.5) * 0.08 - 0.13 * vRegion.z - 0.24 * nail - 0.03 * oil + 0.06 * mole.x - 0.17 * skLip;
-  skOil = 1.0 + 0.5 * oil + 0.8 * (mott - 0.5);
+  roughnessMod = (mott - 0.5) * 0.08 - 0.13 * vRegion.z - 0.24 * nail - 0.03 * oil + 0.06 * mole.x - 0.17 * skLip + 0.45 * skHole;
+  // (no shine from inside a nostril)
+  skOil = (1.0 + 0.5 * oil + 0.8 * (mott - 0.5)) * (1.0 - skHole);
   // (what hides the sky in the small, which the rays from the vertices do not find: render/rays.ts)
-  skinFine = (1.0 - 0.5 * crease * step(rp.y, 0.034)) * (1.0 - 0.35 * nailFold);
+  skinFine = (1.0 - 0.5 * crease * step(rp.y, 0.034)) * (1.0 - 0.35 * nailFold) * (1.0 - 0.75 * skHole);
   // how much of the rest pose a pixel spans: what is finer than that is left out
   float span = length(fwidth(rp));
   // the belly (bellyH)
@@ -601,7 +618,7 @@ if (uTopOn > 0.5) {
   discard;
 }
 // between the lids the eye shows: the skin of the lids is not drawn there
-float eyeUp = -1.0, eyeDown = -1.0, skLip = 0.0;
+float eyeUp = -1.0, eyeDown = -1.0, skLip = 0.0, skHole = 0.0;
 bool eyeNear = vFace.w > 0.5 && abs(abs(vRest.x) - ${f5(EYE_AT[0])}) < ${f5(0.024 * HEAD.s)} && abs(vRest.y - ${f5(EYE_AT[1])}) < ${f5(0.018 * HEAD.s)};
 if (eyeNear) {
   eyeLids(vRest, uBlink, eyeUp, eyeDown);
