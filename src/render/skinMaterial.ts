@@ -463,6 +463,8 @@ export interface SkinUniforms {
   uBounce: { value: number };
   /** how far the upper lids are down over the eyes (0 open, 1 shut) */
   uBlink: { value: number };
+  /** above this height of the figure at rest (x), which changes front to back by y for each metre, the head is left out: a picture of a head stands there (render/headSplat.ts) */
+  uHeadCut: { value: THREE.Vector2 };
   /** the top is worn (1) or off (0) */
   uTopOn: { value: number };
 }
@@ -478,7 +480,7 @@ export function makeSkinMaterial(detail: THREE.Texture, pigment: THREE.Texture) 
   const uniforms: SkinUniforms = {
     uDetail: { value: detail }, uPigment: { value: pigment }, uRelief: { value: 1 }, uScatter: { value: flatScatterLUT() },
     uLightSize: { value: (LIGHT_SIN / 2) ** 2 }, uDiffDetail: { value: 0.2 }, uChroma: { value: 1 }, uCavity: { value: 0.7 },
-    uRt0: { value: null }, uRt1: { value: null }, uRtW: { value: 0 }, uRtShow: { value: 0 }, uBounce: { value: 1 }, uBlink: { value: 0 }, uTopOn: { value: 1 },
+    uRt0: { value: null }, uRt1: { value: null }, uRtW: { value: 0 }, uRtShow: { value: 0 }, uBounce: { value: 1 }, uBlink: { value: 0 }, uTopOn: { value: 1 }, uHeadCut: { value: new THREE.Vector2(1e3, 0) },
   };
   const m = new THREE.MeshPhysicalMaterial({
     // L* 73.5, a* 7.5, b* 13.5: fair skin, a little lighter and less yellow than the inside of the
@@ -569,6 +571,7 @@ varying vec4 vRegion;
 varying vec4 vTissue;
 varying vec4 vFace;
 uniform float uBlink;
+uniform vec2 uHeadCut;
 uniform float uTopOn;
 ${EYE_PARS}
 varying vec3 vLow;
@@ -622,6 +625,7 @@ if (uTopOn > 0.5) {
 // between the lids the eye shows: the skin of the lids is not drawn there
 float eyeUp = -1.0, eyeDown = -1.0, skLip = 0.0, skHole = 0.0;
 bool eyeNear = vFace.w > 0.5 && abs(abs(vRest.x) - ${f5(EYE_AT[0])}) < ${f5(0.024 * HEAD.s)} && abs(vRest.y - ${f5(EYE_AT[1])}) < ${f5(0.018 * HEAD.s)};
+if (vFace.w > -0.5 && abs(vRest.x) < 0.14 && vRest.y > uHeadCut.x + uHeadCut.y * (vRest.z - ${f5(HEAD.z0)})) discard;
 if (eyeNear) {
   eyeLids(vRest, uBlink, eyeUp, eyeDown);
   if (min(eyeUp, eyeDown) > 0.0) discard;

@@ -11,6 +11,7 @@ import { Skinned, UpperRig } from './body/upperBody';
 import { skinNet, underNet } from './body/upperMesh';
 import { upperFace, upperRegions, upperTissue } from './render/upperSkin';
 import { Eyes } from './render/eyes';
+import { HeadSplat, loadHeadSplatConfig } from './render/headSplat';
 import { HeadHair } from './render/headHair';
 import { Top } from './render/topMaterial';
 import { SU, Skirt, type SkirtSnapshot } from './sim/skirt';
@@ -147,6 +148,20 @@ stage.scene.add(eyes.group);
 // the hair of the head: it goes with the head and the back, and what hangs swings a little
 const headHair = new HeadHair(rig);
 stage.scene.add(headHair.mesh);
+// The head as a picture taken of a head, where a file for one is named (public/head-splat.json):
+// the head, hair and eyes made by rule are then left out.
+let headSplat: HeadSplat | null = null;
+loadHeadSplatConfig().then((config) => {
+  if (!config) return;
+  const h = new HeadSplat(config, stage.renderer, stage.scene, () => wake());
+  h.ready.then(() => {
+    headSplat = h;
+    eyes.group.visible = false;
+    headHair.mesh.visible = false;
+    skinMat.uniforms.uHeadCut.value = h.skinCut;
+    wake();
+  }, (e) => console.error('head splat:', e));
+});
 /** the time the eyes and the hair have not yet been told of, seconds; whether the figure stirs */
 const eyeClock = { dt: 0, lively: false };
 /** the down of the body (render/bodyHair.ts): grown once the first frame is out */
@@ -205,6 +220,7 @@ const knitBuf = new KnitBuffer(hosGeo);
 /** the picture: first the rays, and what the tights keep from the skin, then everything */
 function draw() {
   eyes.update(rig, stage.camera.position, eyeClock.dt, eyeClock.lively);
+  headSplat?.update(rig);
   if (headHair.update(rig, Math.min(eyeClock.dt, 0.05), eyeClock.lively)) stage.renderer.shadowMap.needsUpdate = true;
   eyeClock.dt = 0;
   if (hair) hair.range = cam.dist;
@@ -853,6 +869,7 @@ if (debugOn) ui.setDebug('');
 (window as any).__lab = {
   stage, studio, cam, body, skel, pose, balance, flesh, collider, skirt, hos, knit, knitBuf, rays, audio, pointer, timing, ui, skinMat, hosMat, shared: SHARED,
   rig, upper, covered, top, eyes, headHair, setTop,
+  get headSplat() { return headSplat; },
   life, wake, stir, gpu, fringe,
   get hair() { return hair; },
   /** whether the loop is going, and how many steps in a row have found nothing moving */
@@ -909,6 +926,7 @@ if (debugOn) ui.setDebug('');
   },
   /** send all the rays that are wanted now, and draw (for pictures that should not depend on how long the page has stood) */
   settle() {
+    headSplat?.update(rig);
     rays.settle(stage.renderer);
     knitBuf.render(stage.renderer, stage.camera);
     stage.render();

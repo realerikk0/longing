@@ -13,6 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@sparkjsdev/spark": "^2.4.0",
     "three": "^0.187.0",
     "three-mesh-bvh": "^0.10.0"
   },
