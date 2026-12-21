@@ -26,7 +26,7 @@ export const HAIR = {
   /** how thick it lies on the skull; the fringe where it leaves the skull, and on the forehead */
   thick: 0.013, fringe: 0.0080, brow: 0.0045,
   /** the window for the face, in the head's frame: an ellipsoid, carried on straight down below its middle */
-  window: { c: [0, 0.045, 0.105], r: [0.078, 0.087, 0.085] },
+  window: { c: [0, 0.050, 0.105], r: [0.078, 0.087, 0.085] },
   /** by this height what hangs from the head has come to lie on the shoulders */
   shoulders: UP.neckSide - 0.020,
   /** the ends down the back */
@@ -82,14 +82,15 @@ export function sdfHair(x: number, y: number, z: number): number {
     // the cap; below its rim, the same outline carried straight down
     const tc = HAIR.thick + (HAIR.fringe - HAIR.thick) * ss(0.02, 0.06, hz) * ss(0.178, 0.150, hy);
     // (over the crown the skull is a plain round: its own top, made thicker, would come to a point)
-    const skull = Math.min(sdSkull(hx, Math.max(hy, HAIR.rim), hz), sdEllipsoid(hx, Math.max(hy, HAIR.rim) - 0.140, hz + 0.0075, 0.0745, 0.088, 0.0918));
+    const skull = Math.min(sdSkull(hx, Math.max(hy, HAIR.rim), hz), sdEllipsoid(hx, Math.max(hy, HAIR.rim) - 0.140, hz + 0.0060, 0.0760, 0.088, 0.0880));
     d = (skull - tc) * S;
     // (it lies over the ears)
-    d = smin(d, sdEllipsoid(hx - 0.074, Math.max(hy, 0.098) - 0.098, hz + 0.004, 0.016, 0.038, 0.026) * S, 0.02);
+    d = smin(d, sdEllipsoid(hx - 0.076, Math.max(hy, 0.098) - 0.098, hz + 0.010, 0.016, 0.038, 0.026) * S, 0.02);
     // At the sides and in front it ends on the shoulders. Behind it hangs on as it is, plumb
     // from the back of the head, till the back comes out to meet it at the shoulder blades;
     // from there down it is no thicker than hair lying on a back is, and narrows to its ends.
-    const behind = ss(-0.005, -0.05, z);
+    // (how far behind the ears a place is: 0 beside them, 1 at the back of the head)
+    const behind = ss(HEAD.z0 - 0.001, HEAD.z0 - 0.046, z);
     d = smax(d, HAIR.shoulders - (HAIR.shoulders - HAIR.backTip + 0.03) * behind - y, 0.012);
     if (y < HAIR.shoulders + 0.03) {
       const lie = t + 0.006 + 0.09 * ss(HAIR.backTip + 0.03, HAIR.shoulders + 0.03, y);
@@ -104,8 +105,23 @@ export function sdfHair(x: number, y: number, z: number): number {
     d = smin(d, smax(body - t, back, 0.008), 0.03);
   }
   // the fringe lies on the forehead (which stands further forward than the rim it hangs from)
-  if (hz > 0.02 && hy > 0.09 && hy < 0.175) d = smin(d, smax(body - HAIR.off - HAIR.brow, Math.max((0.022 - hz) * S, (hy - 0.170) * S), 0.012), 0.010);
+  // (thinning away toward the cheeks, and reaching less far forward there, so that its edge runs
+  // on into the edge of what hangs beside the face; and thinning away upward into the cap, which
+  // it would swell where it stopped short)
+  if (hz > 0.02 && hy > 0.09 && hy < 0.175) {
+    const th = HAIR.brow * (0.15 + 0.85 * ss(0.092, 0.118, hy)) * ss(0.174, 0.150, hy);
+    const fore = 0.062 + 0.06 * ss(0.092, 0.125, hy);
+    d = smin(d, smax(body - HAIR.off - th, Math.max((0.022 - hz) * S, (hy - 0.172) * S, (hz - fore) * S), 0.010), 0.008);
+  }
   d = smax(d, -faceWindow(hx, hy, hz) * S, 0.006);
+  // Below the chin none of it is beside the neck, between the locks at the sides, forward of
+  // the middle of the neck: the window is the face's and does not reach back to the throat of
+  // a head carried before its neck, and what it left there lay on the neck in slivers.
+  // (the cut runs back from under the jaw to there, and out from beside the chin to the locks)
+  if (hy < 0.012) {
+    const wall = -0.030 + 0.065 * ss(-0.035, 0.012, hy), side = 0.050 + 0.022 * ss(0.0, -0.05, hy);
+    d = smax(d, -Math.max((hx - side) * S, (wall - hz) * S), 0.008);
+  }
   // (the fringe is finer than the rest)
   d -= locks(x, y, z) * (1 - 0.6 * ss(0.04, 0.07, hz) * ss(0.175, 0.15, hy));
   return smax(d, -(body - HAIR.off), 0.003);
@@ -131,11 +147,11 @@ export function hairTip(x: number, y: number, z: number): number {
   const ax = Math.abs(x), hx = ax / S, hy = (y - HEAD.y0) / S, hz = (z - HEAD.z0) / S;
   let t = 4;
   // (at the sides it ends on the shoulders, behind down the back)
-  const behind = ss(-0.005, -0.05, z), end = HAIR.shoulders - 0.012 - (HAIR.shoulders - 0.012 - HAIR.backTip) * behind;
+  const behind = ss(HEAD.z0 - 0.001, HEAD.z0 - 0.046, z), end = HAIR.shoulders - 0.012 - (HAIR.shoulders - 0.012 - HAIR.backTip) * behind;
   t = Math.min(t, (y - end) / (0.03 + 0.015 * behind));
   if (hz > 0.0) {
     const w = faceWindow(hx, hy, hz) * S;
-    t = Math.min(t, w / (hy > 0.095 ? 0.007 : 0.003));
+    t = Math.min(t, w / (hy > 0.095 ? 0.004 : 0.003));
   }
   return Math.max(0, t);
 }

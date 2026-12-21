@@ -55,11 +55,11 @@ ${EYE_PARS}`)
   float r = length(q), ri = r / ${f5(FACE.iris)}, phi = atan(q.y, q.x);
   // the white: not white, and redder toward the corners, where the small vessels are
   float side = smoothstep(0.004, 0.016, abs(vEye.x) / ${f5(S)});
-  vec3 white = mix(vec3(0.84, 0.825, 0.81), vec3(0.80, 0.69, 0.66), 0.75 * side * side);
+  vec3 white = mix(vec3(0.76, 0.745, 0.73), vec3(0.72, 0.62, 0.59), 0.75 * side * side);
   white *= 1.0 - 0.10 * smoothstep(0.45, 0.75, vnoise(vec3(vEye.xy * 900.0, 2.0))) * side;
   // the iris: fibres that run out from the pupil, a paler ring around it, a dark rim
   float fib = vnoise(vec3(phi * 9.0, ri * 2.5, 1.0)) * 0.6 + vnoise(vec3(phi * 28.0, ri * 5.0, 5.0)) * 0.4;
-  vec3 iris = mix(vec3(0.115, 0.058, 0.030), vec3(0.34, 0.20, 0.10), fib);
+  vec3 iris = mix(vec3(0.036, 0.018, 0.010), vec3(0.110, 0.058, 0.028), fib);
   iris *= mix(1.25, 0.8, smoothstep(0.3, 0.75, ri));
   iris *= 1.0 - 0.8 * smoothstep(0.80, 1.0, ri);
   iris = mix(iris, vec3(0.010), smoothstep(${f5(FACE.pupil + 0.0003)}, ${f5(FACE.pupil - 0.0002)}, r));
@@ -225,7 +225,7 @@ export class Eyes {
     this.look.x += (wantX - this.look.x) * k; this.look.y += (wantY - this.look.y) * k;
     if (Math.abs(wantX - this.look.x) < 1e-4) this.look.x = wantX;
     if (Math.abs(wantY - this.look.y) < 1e-4) this.look.y = wantY;
-    const gx = Math.sin(this.look.x) * TURN, gy = Math.sin(this.look.y) * TURN + 0.0018 * S;
+    const gx = Math.sin(this.look.x) * TURN, gy = Math.sin(this.look.y) * TURN;
     const m = new THREE.Matrix4(), lid = new THREE.Matrix4().makeRotationX(shut * LID_TURN);
     for (let s = 0; s < 2; s++) {
       const sg = s ? -1 : 1;

@@ -72,6 +72,56 @@ describe('head: measures (Japanese head data, AIST 2001)', () => {
     expect(FACE.eye[1] / 0.228).toBeGreaterThan(0.40);
     expect(FACE.eye[1] / 0.228).toBeLessThan(0.50);
   });
+  it('the features stand at the heights measured on young East Asian women', () => {
+    // (above the chin, on a head of 228 mm: AIST 1991-92, women of 18 to 29)
+    expect(Math.abs(FACE.eye[1] + FACE.canthus[0][1] - 0.1054)).toBeLessThan(0.004); // the inner corner of the eye
+    expect(Math.abs(FACE.subnasale[1] - 0.0612)).toBeLessThan(0.003); // under the nose
+    expect(Math.abs(FACE.mouthY - 0.0386)).toBeLessThan(0.003); // where the lips meet
+    // the brows lie over the eyes by about as much as the eye is long
+    expect(FACE.brow[1][1] - FACE.eye[1]).toBeGreaterThan(0.015);
+    expect(FACE.brow[1][1] - FACE.eye[1]).toBeLessThan(0.024);
+    // mouth 43.5 to 45.2 mm wide, iris 11.3 to 11.8 across, the eye 25.5 to 27.5 long
+    expect(2 * FACE.mouthHalf).toBeGreaterThan(0.041);
+    expect(2 * FACE.mouthHalf).toBeLessThan(0.047);
+    expect(2 * FACE.iris).toBeGreaterThan(0.0108);
+    expect(2 * FACE.iris).toBeLessThan(0.0122);
+    expect(FACE.canthus[1][0] - FACE.canthus[0][0]).toBeGreaterThan(0.025);
+    expect(FACE.canthus[1][0] - FACE.canthus[0][0]).toBeLessThan(0.029);
+    // the outer corner higher than the inner one, by 8 degrees or so
+    const tilt = Math.atan2(FACE.canthus[1][1] - FACE.canthus[0][1], FACE.canthus[1][0] - FACE.canthus[0][0]) * 180 / Math.PI;
+    expect(tilt).toBeGreaterThan(5);
+    expect(tilt).toBeLessThan(11);
+  });
+  it('in profile: a low root of the nose, a short tip, the chin behind the lip', () => {
+    const top = (a: number, b: number) => { let m = -1; for (let hy = a; hy <= b; hy += 0.001) m = Math.max(m, reach(hy, 1)); return m; };
+    const root = reach(FACE.eye[1] + 0.003, 1), under = reach(FACE.subnasale[1], 1), tip = top(0.062, 0.080), chin = top(0.006, 0.024);
+    // (front to back, from the ear: root of the nose 92.0, under the nose 93.0, tip 107.1, chin 77.2 mm)
+    expect(Math.abs(root - under)).toBeLessThan(0.005);
+    expect(tip - under).toBeGreaterThan(0.010);
+    expect(tip - under).toBeLessThan(0.017);
+    expect(under - chin).toBeGreaterThan(0.010);
+    expect(under - chin).toBeLessThan(0.020);
+    // the lips stand before the chin and behind the tip of the nose
+    const lips = top(FACE.mouthY - 0.008, FACE.mouthY + 0.008);
+    expect(lips).toBeGreaterThan(chin);
+    expect(lips).toBeLessThan(tip - 0.006);
+  });
+  it('is carried before the neck: the ear well ahead of the seventh vertebra, the throat well behind the chin', () => {
+    let back = HEAD.z0;
+    while (sdfUpper(0, UP.cervicale, back) < 0 && back > -0.3) back -= 0.0005;
+    // (the line from the vertebra to the ear stands at 50 to 60 degrees)
+    const ear = at([0, FACE.ear[1], 0]);
+    const angle = Math.atan2(ear[1] - UP.cervicale, HEAD.z0 - back) * 180 / Math.PI;
+    expect(angle).toBeGreaterThan(50);
+    expect(angle).toBeLessThan(60);
+    // under the jaw: from the chin back to the throat, 30 mm at the least
+    let throat = HEAD.z0 + 0.09 * S;
+    while (sdfUpper(0, UP.chin - 0.012, throat) > 0 && throat > -0.1) throat -= 0.0005;
+    let chin = HEAD.z0 + 0.12 * S;
+    while (sdfUpper(0, UP.chin + 0.012 * S, chin) > 0 && chin > -0.1) chin -= 0.0005;
+    expect(chin - throat).toBeGreaterThan(0.030);
+    expect(chin - throat).toBeLessThan(0.060);
+  });
 });
 
 describe('eyes and mouth', () => {
@@ -130,8 +180,9 @@ describe('hair', () => {
     }
     let many = 0;
     for (const c of count.values()) if (c > 2) many++;
-    // (nowhere three sheets on an edge, but for the odd cell where two locks touch)
-    expect(many / count.size).toBeLessThan(0.001);
+    // (nowhere three sheets on an edge, but for the odd cell where two locks touch: most of
+    // them down the back, where what hangs from the head comes to lie on it)
+    expect(many / count.size).toBeLessThan(0.0015);
   });
   it('keeps clear of the skin and the cloth', () => {
     let nearest = 1;

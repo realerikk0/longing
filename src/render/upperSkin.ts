@@ -43,8 +43,8 @@ export function upperRegions(s: Skinned): Float32Array {
     if (hy > -0.01 && w < -0.03) {
       // the face: the cheeks, the tip of the nose, the chin and the ears are flushed; the lids are thin and a little dark
       const hx = Math.abs(x) / HEAD.s, hz = (z - HEAD.z0) / HEAD.s, front = ss(0.03, 0.06, hz);
-      flush += front * (0.30 * bell((hx - 0.040) / 0.020, (hy - 0.066) / 0.017) + 0.22 * bell(hx / 0.010, (hy - 0.066) / 0.010) + 0.10 * bell(hx / 0.016, (hy - 0.010) / 0.012));
-      flush += 0.30 * ss(0.062, 0.072, hx) * (1 - ss(0.02, 0.035, hz)) * bell((hy - FACE.ear[1]) / 0.035);
+      flush += front * (0.30 * bell((hx - 0.038) / 0.020, (hy - 0.072) / 0.017) + 0.22 * bell(hx / 0.010, (hy - 0.0695) / 0.010) + 0.10 * bell(hx / 0.016, (hy - 0.014) / 0.012));
+      flush += 0.30 * ss(0.071, 0.079, hx) * (1 - ss(0.02, 0.035, hz)) * bell((hy - FACE.ear[1]) / 0.035);
       flush += 0.16 * front * bell((hx - FACE.eye[0]) / 0.020, (hy - FACE.eye[1]) / 0.012);
       pallor += 0.10 * front * bell(hx / 0.030, (hy - 0.150) / 0.030);
     }

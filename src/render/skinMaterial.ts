@@ -150,7 +150,7 @@ const COARSE = 0.37, COARSE_SHARE = 0.3;
 /** the middle of the +X eyeball on the figure at rest */
 const EYE_AT = HEAD.at(FACE.eye);
 // (where the nostrils open on the under side of the nose, as the skin there lies)
-const NOSTRIL_AT = HEAD.at([0.0060, 0.0597, 0.1000]);
+const NOSTRIL_AT = HEAD.at(FACE.nostril);
 /**
  * The edges of the lids, as headShape.ts has them (eyeOpening): how far inside the upper lid's
  * edge and the lower one's a point of the skin at rest is, seen from the front. `shut` lowers
@@ -256,7 +256,7 @@ ${NAILS}
     c = mix(c, lipC, lip * 0.86);
     float seam = (1.0 - smoothstep(0.10, 0.5, abs(vFace.z))) * smoothstep(-0.5, 0.4, vFace.x) * vFace.w;
     c *= 1.0 - 0.5 * seam;
-    float brow = smoothstep(-0.9, 0.6, vFace.y) * vFace.w;
+    float brow = smoothstep(-1.5, 0.9, vFace.y) * vFace.w;
     if (brow > 0.0) {
       // (the hairs slant up and outward at the inner end, and lie flat along the brow toward its tail)
       vec2 bp = vec2(abs(rp.x), rp.y) * 1000.0;
@@ -264,7 +264,7 @@ ${NAILS}
       vec2 dir = normalize(vec2(1.0, lean));
       float across = dot(bp, vec2(-dir.y, dir.x)), down = dot(bp, dir);
       float hairs = smoothstep(0.42, 0.6, vnoise(vec3(across * 5.5, down * 0.32, 7.0))) * 0.7 + smoothstep(0.4, 0.62, vnoise(vec3(across * 9.0 + 20.0, down * 0.5, 2.0))) * 0.5;
-      c = mix(c, vec3(0.062, 0.046, 0.040), min(1.0, brow * (0.40 + 0.60 * hairs)));
+      c = mix(c, vec3(0.050, 0.036, 0.030), min(1.0, brow * (0.66 + 0.34 * hairs)));
     }
     // little light gets into a nostril
     vec3 np = (vec3(abs(rp.x), rp.yz) - vec3(${f5(NOSTRIL_AT[0])}, ${f5(NOSTRIL_AT[1])}, ${f5(NOSTRIL_AT[2])})) / vec3(${f5(0.0030 * HEAD.s)}, ${f5(0.0021 * HEAD.s)}, ${f5(0.0042 * HEAD.s)});

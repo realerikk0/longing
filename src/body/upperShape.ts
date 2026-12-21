@@ -224,9 +224,11 @@ const X: V3 = [1, 0, 0], Y: V3 = [0, 1, 0], Z: V3 = [0, 0, 1];
     [y.acromion + 0.75 * (y.neckSide - y.acromion), 0, -0.0200, 0.0820 * W, 0.0820 * W, 0.0500 * W, 0.0555 * W, 2, 2],
     [y.neckSide, 0, -0.0200, 0.0615 * W, 0.0615 * W, 0.0500 * W, 0.0520 * W, 2, 2],
     // the neck: it leans forward as it rises, and ends inside the head
-    [y.neckSide + 0.025 * LEN, 0, -0.0170, 0.0535 * W, 0.0535 * W, 0.0490 * W, 0.0500 * W, 2, 2],
-    [y.neckSide + 0.055 * LEN, 0, -0.0120, 0.0480 * W, 0.0480 * W, 0.0488 * W, 0.0498 * W, 2, 2],
-    [y.chin + 0.050 * LEN, 0, -0.0060, 0.0480 * W, 0.0480 * W, 0.0488 * W, 0.0498 * W, 2, 2],
+    // (its front stands well behind the chin: the chin is 14 mm behind the root of the nose,
+    // and under it the jaw runs back some 35 mm to the throat)
+    [y.neckSide + 0.025 * LEN, 0, -0.0175, 0.0535 * W, 0.0535 * W, 0.0490 * W, 0.0500 * W, 2, 2],
+    [y.neckSide + 0.055 * LEN, 0, -0.0140, 0.0480 * W, 0.0480 * W, 0.0488 * W, 0.0498 * W, 2, 2],
+    [y.chin + 0.050 * LEN, 0, -0.0085, 0.0480 * W, 0.0480 * W, 0.0488 * W, 0.0498 * W, 2, 2],
     [y.chin + 0.110 * LEN, 0, -0.0040, 0.0480 * W, 0.0480 * W, 0.0488 * W, 0.0498 * W, 2, 2],
   ];
   const top = y.chin + 0.110 * LEN;

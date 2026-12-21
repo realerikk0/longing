@@ -523,6 +523,59 @@ Apple M1 Max，每个 1/60 s 物理步：
 - 素模图上腰两侧、腰线附近各有一个很小的凹痕（下半身的截面和上半身放样曲面交接处，改之前就有），没有动。
 - 头和脸没有动。
 
+**头模型按面部测量数据重排（2026-12-21）**
+
+起因：第二阶段的头是凭比例画的，放到真实渲染里毛病很明显：鼻尖是个球、鼻梁像一根管子，眼睑又平又肿、眼睛瞪着，下半张脸鼓、下巴小，耳朵招风，眉毛是两块色块，头发像头盔、刘海是锯齿。这一轮先找数据，再画剖面对数，最后才看渲染。
+
+数据（东亚青年女性，单位 mm；来源见文末“头和脸”一行）：
+
+| 项目 | 数据 | 改之前 | 现在 |
+|---|---|---|---|
+| 内眼角高（下巴底起，228 mm 的头） | 105.4（AIST 1991–92） | 98.0 | 102.7 |
+| 鼻下点高 | 61.2 | 59.5 | 60.5 |
+| 口裂高 | 38.6 | 36.5 | 39.5 |
+| 瞳距 | 59.5–61.3 | 63 | 61 |
+| 眼裂长 × 高 | 25.5–26.3 × 9.2–9.9 | 30.8 × 9.2 | 27.5 × 9.0 |
+| 外眼角比内眼角高 | 8.0–8.8° | 8.5° | 8.7° |
+| 虹膜直径 | 11.3–11.8 | 12.8 | 11.8 |
+| 口宽 | 43.5–45.2 | 40 | 43 |
+| 鼻根、鼻下点到耳的前后距离 | 92.0、93.0（两者几乎一样深） | 87.2、96.5（鼻下点靠前 9） | 87.5、约 88.5 |
+| 鼻尖比鼻下点靠前 | 12.8 | 13.6 | 约 12 |
+| 颏前点比鼻下点靠后 | 15.8 | 3.7（颏比数据靠前 12） | 约 14 |
+| 头宽、头长 | 153.8、180.3 | 149.2、185.1 | 153.6、182.5 |
+| 颧宽 | 139 | 136.8 | 138.8 |
+
+（前后距离：数据是从耳屏点量的，模型的原点在耳孔，两者差 4–5 mm，所以表里比的是差值，不是绝对值。）
+
+诊断：旧模型的眼睛低了 7 mm、分得太开、眼裂太长；鼻底、嘴唇、下巴整体比鼻根靠前 9–12 mm（鼻尖到耳 110 mm，数据换算过来约 102），侧面看是一个往前拱的口鼻部。数据里鼻根和鼻下点几乎在同一个冠状面上，下巴还要再退 16 mm。
+
+改了什么（`src/body/headShape.ts`）：
+
+- 头骨放样的各个截面从眉往下逐级后收；下颌收窄（下颌角处宽约 93 mm）。放样体从下巴底上方 4 mm 开始，下巴底本身交给一个椭球：放样体尖端附近的“距离”估得不准，和别的形体做平滑并集时会在下巴底下挂出一个小水滴（这是这一轮里查得最久的一个毛病）。下巴后面再加一个椭球作口底，下颌底面一路斜着升到喉部，没有台阶。
+- 鼻子：鼻梁改成一根细的圆锥（根部半径 3.8 mm），鼻尖、两翼、鼻小柱各一个形体，彼此的并集半径加大，不再是三个分开的球；鼻孔从下面挖进去，鼻小柱抬到鼻下点的高度。
+- 眼睛：眼球前移到贴着眼睑（中间处眼球在眼睑皮肤后 2.2 mm，以前是 4 mm，看着像眼睛陷在洞里）；眼睑的鼓起只比眼球大 0.5 mm；以前那一大块眼窝挖槽去掉，只留内眼角旁的一个小凹；上睑缘在瞳孔上方 4.0 mm、下睑缘在下方 5 mm（上睑盖住虹膜约 1.9 mm，下睑刚碰到虹膜，不露下方眼白；第一版是 4.5 mm，渲染里眼神发直，降了半毫米）。视线的静止位置原来偏上 1.8 mm，去掉了。
+- 眉：随眼睛上移（眉峰仍在眼睛中心上方 19 mm），稍细；眉弓不再用形体做（平滑并集会把它鼓成一道男性化的眉骨），改成 1.8 mm 的表面起伏。
+- 耳：外张角从 16° 减到 10°，位置后移 6 mm。
+- 嘴：加宽到 43 mm，红唇上下 7.8、9.6 mm 没变。
+
+头的位置（同一文件的 `Z0`，和 `src/body/upperShape.ts` 的颈部截面）：下半张脸后收以后，下巴几乎贴着喉咙，下颌底面只有约 25 mm 长。原因不在脸，在头的位置：耳孔原来只在第七颈椎皮肤点前方 67 mm（两者连线与水平成 63°，军姿式的收下巴）；年轻人放松站立时这个角是 50–55°。现在耳孔在前方 83 mm（57°），颈部上端跟着前倾，下颌底面从下巴到喉部长约 40 mm。
+
+跟着改的：
+
+- `src/render/skinMaterial.ts`、`src/render/upperSkin.ts`：鼻孔的暗色、面颊、鼻尖、下巴、耳朵的红晕位置改成跟着新的五官走。眉毛的颜色加深、边缘放软（原来稀疏的噪点在这个距离上会糊成一块灰色）。
+- `src/render/eyes.ts`：虹膜改成深褐色（原来的数值是按 sRGB 想的，渲染里是线性的，显得发橙）；巩膜压暗一点。
+- `src/body/hairShape.ts`：头发下面的头骨形状、盖住耳朵的位置跟着头改；露脸的窗口上移 5 mm（眉毛上移了）；耳后的范围改成相对头的位置。头前移以后，露脸的窗口够不到喉部，颈侧会夹出一条条贴在皮肤上的黑色发丝；现在下巴以下另切一刀：从下颌下方斜着退到颈的中线，向两侧从下巴旁放宽到两侧垂发的内缘，颈两侧是空的，能看到肩。贴在额头上的那层刘海：原来在颧骨高度有一道硬边（脸侧能看到一个方形缺口），并且在发际处把发帽顶出一圈凹痕，现在这一层往下、往上都是逐渐变薄到没有，向前伸出的范围也随高度收回，和脸侧垂下的头发的边缘接上。刘海发梢的参差从 7 mm 减到 4 mm。
+
+测试（`tests/head.test.ts`，新增 3 项，共 201 项全过）：五官的高度、口宽、虹膜、眼裂长、外眼角上挑；侧面轮廓（鼻根与鼻下点同深、鼻尖 10–17 mm、下巴在鼻下点后 10–20 mm、唇在两者之间）；头的位置（颈椎到耳的连线 50–60°，下巴到喉部 30–60 mm）。头发网格“一条边上三个面”的比例上限从 0.1% 放宽到 0.15%：头前移以后，垂在脑后的头发落到背上的位置变了，多出几条这样的边（都在背后，现为 0.108%）。
+
+没做的、要说明的：
+
+- 数据里 AIST、Ahn & Suh、Jang、Du 四个来源是直接读的表；Kwon、Jayaratne、Jung、Cho（耳的外张）、Lee（睑裂）、Bae（角膜直径）、Shimizu（颈颏角）是通过摘要工具读到的数字，没有逐一回到原文核对。表里用到后一类的是：眼裂长高、外眼角上挑、虹膜直径。
+- 下颌角宽 93 mm，比数据的 106 mm 窄，是有意做成的尖脸。颏唇沟加深到约 140°（数据 141–144°），是按中线上三个点算的，量法粗。
+- 头发仍然是一整块曲面：侧面看会盖住眼睛和面颊，头顶偏厚（头发离头皮 6 mm 起算）。要改成一缕一缕的发片是另一件事。
+- 颈颏角没有去对数据（119°）；模型里颈前缘几乎竖直。
+- 眼睑没有重睑线的造型，下睑没有卧蚕；睫毛只有上睑的。
+
 ## 四、里程碑与验收
 
 | 阶段 | 内容 | 验收 |
@@ -607,6 +660,7 @@ Apple M1 Max，每个 1/60 s 物理步：
 - 肤色：[Spectrophotometric measurement of human skin colour（Color Research & Application）](https://eprints.whiterose.ac.uk/116965/3/CRA-WYZ-fullpaper-Luo.pdf)、[Yun 等 2010](https://pubmed.ncbi.nlm.nih.gov/20637000/)、[Wei 等 2007](https://pubmed.ncbi.nlm.nih.gov/17651167/)、[Lee 等 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11084701/)
 - [ANSUR II 数据浏览器](https://ergoassessment.cam/ansur-2-data-explorer/)（只用于早期对照）
 - 苗条体型：[Lim & Park 2011，Analysis of Body Measurement and Type using 3D Body Scan Data（Journal of Fashion Business 15(6)）](https://koreascience.kr/article/JAKO201111436238087.pdf)、[Park 2017，Comparison of body composition between fashion models and women in general（PMC5772072）](https://pmc.ncbi.nlm.nih.gov/articles/PMC5772072/)、照片比例取自 [Commons：Category:Miss Korea 2012](https://commons.wikimedia.org/wiki/Category:Miss_Korea_2012)
+- 头和脸：[AIST 1991–92 人体寸法（Kouchi & Mochimaru 2005，日本女性 18–29 岁）](https://www.airc.aist.go.jp/dhrt/91-92/data/list.html)、[Ahn & Suh 2004（韩国女性，n=285）](https://koreascience.kr/article/JAKO200411922970996.pdf)、[Jang 等 2017，Korean J Orthod 47:87（PMC5359635）](https://pmc.ncbi.nlm.nih.gov/articles/PMC5359635/)、[Du 等 2008（中国女性，n=974）](https://stacks.cdc.gov/view/cdc/189638)、[Kwon 等 2021，Ann Dermatol 33:52（PMC7875215）](https://pmc.ncbi.nlm.nih.gov/articles/PMC7875215/)、Jayaratne 等 2013–14（香港华人女性；[PMC3730197](https://pmc.ncbi.nlm.nih.gov/articles/PMC3730197/)、[PMC4104960](https://pmc.ncbi.nlm.nih.gov/articles/PMC4104960/)、[PMC3815515](https://pmc.ncbi.nlm.nih.gov/articles/PMC3815515/)）、[Jung 等 2020（韩国女性 20–29 岁）](https://e-aaps.org/journal/view.php?number=691)、[Cho 等 2025（PMC12148551，耳的外张）](https://pmc.ncbi.nlm.nih.gov/articles/PMC12148551/)；后五项的数字是通过摘要工具读到的，未逐一回原文核对
 - 上半身、手和头：AIST/HQL 2003 统计量（同上；胸、肩、颈、臂的各项）、[AIST 日本人头部寸法データベース 2001](https://www.airc.aist.go.jp/dhrt/head/index.html)、[AIST 日本人の手の寸法データ（河内 2012）](https://www.airc.aist.go.jp/dhrt/hand/data/all.pdf)（女性 N=203）、[Size Korea 第 8 次调查的上肢与手部尺寸（Kim & Kim 2022）](https://koreascience.kr/article/JAKO202229454824186.pdf)；胸骨上缘高度取自 AIST 1991–92（同上）
 - 照片：[Miss Korea 2012 (361)](https://commons.wikimedia.org/wiki/File:Miss_Korea_2012_(361).jpg)、[黑色薄丝袜正面](https://commons.wikimedia.org/wiki/File:Sheer_Tights_or_Pantyhose_with_low_waist_top_in_the_colour_black_-_front_view.jpg)、[背面](https://commons.wikimedia.org/wiki/File:Sheer_Tights_or_Pantyhose_with_low_waist_top_in_the_colour_black_-_rear_view.jpg)（Wikimedia Commons）
 - 足部扫描数据：[ZOZOMAT 100 万人计测的平均足型（ZOZO，2020）](https://corp.zozo.com/news/20200611-10522/)、[Footwear（欧码 38 女性足部尺寸）](https://www.researchgate.net/publication/383010115_Footwear)、[Foot shape in women with and without hallux valgus（三维足部扫描）](https://pmc.ncbi.nlm.nih.gov/articles/PMC13687573)
