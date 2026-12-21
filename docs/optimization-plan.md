@@ -593,6 +593,43 @@ Apple M1 Max，每个 1/60 s 物理步：
 - 眼睑仍然没有重睑线和卧蚕，没有下睫毛；眉毛内端的形状没有改。
 - 头发的问题（侧面盖住眼睛和面颊、头顶偏厚、下颌下方发梢参差）这一轮没有动。
 
+**按“好看的一组”的测量数据重排脸（2026-12-21）**
+
+起因：上一轮之后脸仍然不好看。这一轮不再只对“平均值”，而是找一组被选出来的脸和普通人的差别，照差别改。数据是 Jang 等 2017 的三维测量（Korean J Orthod 47:87，表 4；表格是图片，直接读图）：2012 年韩国小姐决赛选手 52 人（21.8 ± 2.0 岁）对比普通女学生 41 人（20.2 ± 1.3 岁）。不照任何一个人的长相做。
+
+| 项目（mm） | 决赛选手 | 普通组 | 改之前 | 现在 |
+|---|---|---|---|---|
+| 鼻下点到下巴（下脸高） | 56.6 ± 3.1 | 59.8 ± 3.5 | 60.5 | 57.0 |
+| 口裂到下巴 | 36.1 ± 2.6 | 38.6 ± 2.5 | 39.5 | 36.2 |
+| 下颌角间宽 / 颧宽 | 119.1 / 144.3 = 0.83 | 126.7 / 147.2 = 0.86 | 正面看口高处约 99 / 139 = 0.71 | 106 / 139 = 0.76 |
+| 眼裂长 × 高 | 31.1 × 11.6 | 29.7 × 10.6 | 27.5 × 9.0 | 28.4 × 10.3 |
+| 内眼角间距、瞳距 | 36.2、61.3 | 37.7、62.0 | 35.0、61.0 | 35.2、63.0 |
+| 鼻尖超出鼻下点 | 14.7 ± 1.9 | 12.8 ± 1.6 | 12.3 | 14.4 |
+| 口宽 | 45.5 | 45.6 | 43.0 | 45.0 |
+| 上、下唇红高（中线） | 7.1、10.3 | 7.4、10.3 | 6.7、9.6 | 7.1、10.0 |
+| 颏唇沟角 | 148.4° | 150.2° | 约 140° | 约 141° |
+
+同一张表里还有：选手组鼻宽更窄（36.3 对 37.7）、面颊横向弧长更短（72.0 对 76.1）、下巴体积更小、额更高（60.0 对 51.3，模型的额头在刘海下面，没有动）。
+
+改了什么（`src/body/headShape.ts`，除非另注）：
+
+- 脸型：原来下颌角处只有 93 mm 宽，比颈还窄，正面是倒三角。头骨放样的下半部分加宽、后半截面加方，正面轮廓从颧骨到下巴均匀收窄（高 60 / 50 / 40 / 30 mm 处宽 122 / 116 / 106 / 93），是鹅蛋形。
+- 下脸：鼻下点、口裂、鼻翼、鼻孔、口周的隆起一起下移 3.3–3.5 mm，下巴更短；下巴前移 5 mm（原来在鼻下点后 13 mm，现在 8.5 mm），侧面是直面型；颏唇沟放浅。
+- 眼：眼裂加长加高，瞳孔略向外移（瞳距 63，原来瞳孔在眼裂里偏内侧，看着像对眼）；外眼角上挑从 8.7° 减到 6.7°；上睑的褶不再做在网格上（比 2 mm 的网格细，出来是一排小鼓包），只留上色。`src/render/eyes.ts`：虹膜改成深褐、直径 12.1，瞳孔 4.2；眼白压暗，向两个眼角再暗一些；下睑在眼球上的阴影减轻；睫毛不再竖着翘。
+- 鼻：鼻尖前移（挺 14.4 mm）、收窄；鼻翼收窄、下移；鼻孔缩小并避开中线（原来两个孔在鼻小柱上方相通，鼻子里面有一个空腔，现在填实）；鼻梁后面和脸之间的空隙也填实。鼻孔的暗色范围缩小，正面只露出一条。
+- 唇：口宽 45，唇峰更明显（`LIP_BOW`），嘴角略上提；唇色加深，向唇缝过渡更红（`src/render/skinMaterial.ts`）。
+- 眉：眉头从内眼角上方开始（原来伸到两眼之间），眉峰外移到外三分之一，眉尾收细；颜色加深，眉头略淡。
+- 耳朵随脸加宽外移 0.8 mm（否则耳根处出现“一条边上四个面”的边）。
+
+测试（`tests/head.test.ts`）：五官高度改成对选手组的下脸数据（鼻下点 56.6 ± 2、口裂 36.1 ± 2）；新增眼裂高 9.8–12.0、内眼角间距 36.2 ± 2；新增脸型：正面看口高处的宽是颧宽的 0.74–0.88，再往下 10 mm 是 0.60–0.72；侧面下巴在鼻下点后 5–12 mm（原来 10–20）；下巴到喉部的上限从 60 放到 66 mm。
+
+没做的、要说明的：
+
+- 参考照片这一轮没有用上：维基共享资源对这边的出口地址限流（429），拿不到图。脸是完全按表里的数字改的，眉形、眼妆这些表里没有的东西是按常识定的。
+- 眼裂长 28.4，比选手组的 31.1 短：三维测量的外眼角点绕到侧面去了，照做的话正面看外侧眼白太多。
+- 头发没有动：仍然是整块的“头盔”，厚刘海压在眉毛上方，这是现在脸上最不好看的部分。
+- 没有重睑线的造型和卧蚕，没有下睫毛；皮肤没有做底妆式的明暗。
+
 ## 四、里程碑与验收
 
 | 阶段 | 内容 | 验收 |
@@ -677,7 +714,7 @@ Apple M1 Max，每个 1/60 s 物理步：
 - 肤色：[Spectrophotometric measurement of human skin colour（Color Research & Application）](https://eprints.whiterose.ac.uk/116965/3/CRA-WYZ-fullpaper-Luo.pdf)、[Yun 等 2010](https://pubmed.ncbi.nlm.nih.gov/20637000/)、[Wei 等 2007](https://pubmed.ncbi.nlm.nih.gov/17651167/)、[Lee 等 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11084701/)
 - [ANSUR II 数据浏览器](https://ergoassessment.cam/ansur-2-data-explorer/)（只用于早期对照）
 - 苗条体型：[Lim & Park 2011，Analysis of Body Measurement and Type using 3D Body Scan Data（Journal of Fashion Business 15(6)）](https://koreascience.kr/article/JAKO201111436238087.pdf)、[Park 2017，Comparison of body composition between fashion models and women in general（PMC5772072）](https://pmc.ncbi.nlm.nih.gov/articles/PMC5772072/)、照片比例取自 [Commons：Category:Miss Korea 2012](https://commons.wikimedia.org/wiki/Category:Miss_Korea_2012)
-- 头和脸：[AIST 1991–92 人体寸法（Kouchi & Mochimaru 2005，日本女性 18–29 岁）](https://www.airc.aist.go.jp/dhrt/91-92/data/list.html)、[Ahn & Suh 2004（韩国女性，n=285）](https://koreascience.kr/article/JAKO200411922970996.pdf)、[Jang 等 2017，Korean J Orthod 47:87（PMC5359635）](https://pmc.ncbi.nlm.nih.gov/articles/PMC5359635/)、[Du 等 2008（中国女性，n=974）](https://stacks.cdc.gov/view/cdc/189638)、[Kwon 等 2021，Ann Dermatol 33:52（PMC7875215）](https://pmc.ncbi.nlm.nih.gov/articles/PMC7875215/)、Jayaratne 等 2013–14（香港华人女性；[PMC3730197](https://pmc.ncbi.nlm.nih.gov/articles/PMC3730197/)、[PMC4104960](https://pmc.ncbi.nlm.nih.gov/articles/PMC4104960/)、[PMC3815515](https://pmc.ncbi.nlm.nih.gov/articles/PMC3815515/)）、[Jung 等 2020（韩国女性 20–29 岁）](https://e-aaps.org/journal/view.php?number=691)、[Cho 等 2025（PMC12148551，耳的外张）](https://pmc.ncbi.nlm.nih.gov/articles/PMC12148551/)；后五项的数字是通过摘要工具读到的，未逐一回原文核对
+- 头和脸：[AIST 1991–92 人体寸法（Kouchi & Mochimaru 2005，日本女性 18–29 岁）](https://www.airc.aist.go.jp/dhrt/91-92/data/list.html)、[Ahn & Suh 2004（韩国女性，n=285）](https://koreascience.kr/article/JAKO200411922970996.pdf)、[Jang 等 2017，Korean J Orthod 47:87（PMC5359635）](https://pmc.ncbi.nlm.nih.gov/articles/PMC5359635/)（表 4 的数字读自期刊页面的表格图：[e-kjo.org](https://e-kjo.org/journal/view.html?doi=10.4041/kjod.2017.47.2.87)）、[Du 等 2008（中国女性，n=974）](https://stacks.cdc.gov/view/cdc/189638)、[Kwon 等 2021，Ann Dermatol 33:52（PMC7875215）](https://pmc.ncbi.nlm.nih.gov/articles/PMC7875215/)、Jayaratne 等 2013–14（香港华人女性；[PMC3730197](https://pmc.ncbi.nlm.nih.gov/articles/PMC3730197/)、[PMC4104960](https://pmc.ncbi.nlm.nih.gov/articles/PMC4104960/)、[PMC3815515](https://pmc.ncbi.nlm.nih.gov/articles/PMC3815515/)）、[Jung 等 2020（韩国女性 20–29 岁）](https://e-aaps.org/journal/view.php?number=691)、[Cho 等 2025（PMC12148551，耳的外张）](https://pmc.ncbi.nlm.nih.gov/articles/PMC12148551/)；后五项的数字是通过摘要工具读到的，未逐一回原文核对
 - 上半身、手和头：AIST/HQL 2003 统计量（同上；胸、肩、颈、臂的各项）、[AIST 日本人头部寸法データベース 2001](https://www.airc.aist.go.jp/dhrt/head/index.html)、[AIST 日本人の手の寸法データ（河内 2012）](https://www.airc.aist.go.jp/dhrt/hand/data/all.pdf)（女性 N=203）、[Size Korea 第 8 次调查的上肢与手部尺寸（Kim & Kim 2022）](https://koreascience.kr/article/JAKO202229454824186.pdf)；胸骨上缘高度取自 AIST 1991–92（同上）
 - 照片：[Miss Korea 2012 (361)](https://commons.wikimedia.org/wiki/File:Miss_Korea_2012_(361).jpg)、[黑色薄丝袜正面](https://commons.wikimedia.org/wiki/File:Sheer_Tights_or_Pantyhose_with_low_waist_top_in_the_colour_black_-_front_view.jpg)、[背面](https://commons.wikimedia.org/wiki/File:Sheer_Tights_or_Pantyhose_with_low_waist_top_in_the_colour_black_-_rear_view.jpg)（Wikimedia Commons）
 - 足部扫描数据：[ZOZOMAT 100 万人计测的平均足型（ZOZO，2020）](https://corp.zozo.com/news/20200611-10522/)、[Footwear（欧码 38 女性足部尺寸）](https://www.researchgate.net/publication/383010115_Footwear)、[Foot shape in women with and without hallux valgus（三维足部扫描）](https://pmc.ncbi.nlm.nih.gov/articles/PMC13687573)

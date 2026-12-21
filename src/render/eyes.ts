@@ -55,11 +55,11 @@ ${EYE_PARS}`)
   float r = length(q), ri = r / ${f5(FACE.iris)}, phi = atan(q.y, q.x);
   // the white: not white, and redder toward the corners, where the small vessels are
   float side = smoothstep(0.004, 0.016, abs(vEye.x) / ${f5(S)});
-  vec3 white = mix(vec3(0.76, 0.745, 0.73), vec3(0.72, 0.62, 0.59), 0.75 * side * side);
+  vec3 white = mix(vec3(0.52, 0.51, 0.50), vec3(0.48, 0.40, 0.385), 0.75 * side * side);
   white *= 1.0 - 0.10 * smoothstep(0.45, 0.75, vnoise(vec3(vEye.xy * 900.0, 2.0))) * side;
   // the iris: fibres that run out from the pupil, a paler ring around it, a dark rim
   float fib = vnoise(vec3(phi * 9.0, ri * 2.5, 1.0)) * 0.6 + vnoise(vec3(phi * 28.0, ri * 5.0, 5.0)) * 0.4;
-  vec3 iris = mix(vec3(0.036, 0.018, 0.010), vec3(0.110, 0.058, 0.028), fib);
+  vec3 iris = mix(vec3(0.010, 0.005, 0.003), vec3(0.036, 0.017, 0.008), fib);
   iris *= mix(1.25, 0.8, smoothstep(0.3, 0.75, ri));
   iris *= 1.0 - 0.8 * smoothstep(0.80, 1.0, ri);
   iris = mix(iris, vec3(0.010), smoothstep(${f5(FACE.pupil + 0.0003)}, ${f5(FACE.pupil - 0.0002)}, r));
@@ -67,9 +67,11 @@ ${EYE_PARS}`)
   // the lids shade it: the upper one, with its lashes, further in than the lower
   float up, down;
   eyeLidsAt(vEye.xy, uBlink, up, down);
-  float shade = mix(0.20, 1.0, smoothstep(0.0, ${f5(0.0050 * S)}, up)) * mix(0.72, 1.0, smoothstep(0.0, ${f5(0.0020 * S)}, down));
+  float shade = mix(0.20, 1.0, smoothstep(0.0, ${f5(0.0050 * S)}, up)) * mix(0.84, 1.0, smoothstep(0.0, ${f5(0.0020 * S)}, down));
+  // (and toward the corners the ball turns away from the light, under the lids)
+  shade *= mix(0.60, 1.0, smoothstep(${f5(0.0165 * S)}, ${f5(0.0060 * S)}, abs(vEye.x)));
   // the pink fold in the inner corner
-  c = mix(c, vec3(0.80, 0.52, 0.50), smoothstep(${f5(-0.0098 * S)}, ${f5(-0.0128 * S)}, vEye.x));
+  c = mix(c, vec3(0.80, 0.52, 0.50), smoothstep(${f5(-0.0108 * S)}, ${f5(-0.0136 * S)}, vEye.x));
   diffuseColor.rgb = c * shade;
 }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
@@ -117,7 +119,7 @@ function lashGeometry(): THREE.BufferGeometry {
       pos[o] = p[0] * S; pos[o + 1] = p[1] * S; pos[o + 2] = p[2] * S;
       uv[(i * ROWS + r) * 2] = t; uv[(i * ROWS + r) * 2 + 1] = r / (ROWS - 1);
       // out of the lid, a little down at first, then curling up
-      const up = -0.30 + 0.62 * r;
+      const up = -0.30 + 0.44 * r;
       const d = [n[0] / nl * (1 - 0.22 * r) + lean * 0.5, n[1] / nl * (1 - 0.22 * r) + up, n[2] / nl * (1 - 0.22 * r)], dl = Math.hypot(d[0], d[1], d[2]);
       const step = len / (ROWS - 1);
       p = [p[0] + d[0] / dl * step, p[1] + d[1] / dl * step, p[2] + d[2] / dl * step];

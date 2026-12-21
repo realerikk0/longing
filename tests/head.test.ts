@@ -62,6 +62,15 @@ describe('head: measures (Japanese head data, AIST 2001)', () => {
     let cheeks = 0;
     for (let hy = 0.085; hy < 0.115; hy += 0.004) for (let hz = 0.015; hz < 0.05; hz += 0.005) cheeks = Math.max(cheeks, 2 * half(hy, hz));
     within(cheeks, 0.138, 0.04, 'bizygomatic breadth');
+    // An oval face and not a triangle: seen from the front, the jaw at the height of the mouth
+    // is three quarters to seven eighths as wide as the cheekbones (119 to 144 mm between the
+    // angles of the jaw and the cheekbones in the pageant's finalists: Jang 2017), and it
+    // narrows evenly from there to the chin.
+    const front = (hy: number) => { let m = 0; for (let hz = 0.0; hz < 0.06; hz += 0.004) m = Math.max(m, 2 * half(hy, hz)); return m; };
+    expect(front(0.040) / cheeks).toBeGreaterThan(0.74);
+    expect(front(0.040) / cheeks).toBeLessThan(0.88);
+    expect(front(0.030) / cheeks).toBeGreaterThan(0.60);
+    expect(front(0.030) / cheeks).toBeLessThan(0.72);
     // narrower at the jaw than at the cheekbones, the nose before everything else
     expect(2 * half(0.030, 0.005)).toBeLessThan(cheeks - 0.02);
     expect(reach(0.066, 1)).toBeGreaterThan(reach(0.130, 1) + 0.01);
@@ -73,20 +82,29 @@ describe('head: measures (Japanese head data, AIST 2001)', () => {
     expect(FACE.eye[1] / 0.228).toBeLessThan(0.50);
   });
   it('the features stand at the heights measured on young East Asian women', () => {
-    // (above the chin, on a head of 228 mm: AIST 1991-92, women of 18 to 29)
+    // (above the chin, on a head of 228 mm. The eyes: AIST 1991-92, women of 18 to 29. The
+    // lower face is that of the finalists of a pageant, who were measured against other young
+    // women (Jang 2017): under the nose 56.6 mm over the chin and not 59.8, the lips meeting
+    // at 36.1 and not 38.6)
     expect(Math.abs(FACE.eye[1] + FACE.canthus[0][1] - 0.1054)).toBeLessThan(0.004); // the inner corner of the eye
-    expect(Math.abs(FACE.subnasale[1] - 0.0612)).toBeLessThan(0.003); // under the nose
-    expect(Math.abs(FACE.mouthY - 0.0386)).toBeLessThan(0.003); // where the lips meet
+    expect(Math.abs(FACE.subnasale[1] - 0.0566)).toBeLessThan(0.002); // under the nose
+    expect(Math.abs(FACE.mouthY - 0.0361)).toBeLessThan(0.002); // where the lips meet
     // the brows lie over the eyes by about as much as the eye is long
     expect(FACE.brow[1][1] - FACE.eye[1]).toBeGreaterThan(0.015);
     expect(FACE.brow[1][1] - FACE.eye[1]).toBeLessThan(0.024);
-    // mouth 43.5 to 45.2 mm wide, iris 11.3 to 11.8 across, the eye 25.5 to 27.5 long
-    expect(2 * FACE.mouthHalf).toBeGreaterThan(0.041);
+    // mouth 45.5 mm wide, iris 11.3 to 12.2 across; the eye 27 to 31 long (31.1 in that
+    // group, 29.7 in the others) and 10 to 12 high (11.6, 10.6), the inner corners 36.2 apart
+    expect(2 * FACE.mouthHalf).toBeGreaterThan(0.043);
     expect(2 * FACE.mouthHalf).toBeLessThan(0.047);
     expect(2 * FACE.iris).toBeGreaterThan(0.0108);
     expect(2 * FACE.iris).toBeLessThan(0.0122);
-    expect(FACE.canthus[1][0] - FACE.canthus[0][0]).toBeGreaterThan(0.025);
-    expect(FACE.canthus[1][0] - FACE.canthus[0][0]).toBeLessThan(0.029);
+    expect(FACE.canthus[1][0] - FACE.canthus[0][0]).toBeGreaterThan(0.027);
+    expect(FACE.canthus[1][0] - FACE.canthus[0][0]).toBeLessThan(0.031);
+    let open = 0;
+    for (let y = -0.012; y <= 0.012; y += 0.0002) if (eyeOpening(FACE.eye[0], FACE.eye[1] + y) > 0) open += 0.0002;
+    expect(open).toBeGreaterThan(0.0098);
+    expect(open).toBeLessThan(0.0120);
+    expect(Math.abs(2 * (FACE.eye[0] + FACE.canthus[0][0]) - 0.0362)).toBeLessThan(0.002);
     // the outer corner higher than the inner one, by 8 degrees or so
     const tilt = Math.atan2(FACE.canthus[1][1] - FACE.canthus[0][1], FACE.canthus[1][0] - FACE.canthus[0][0]) * 180 / Math.PI;
     expect(tilt).toBeGreaterThan(5);
@@ -99,8 +117,10 @@ describe('head: measures (Japanese head data, AIST 2001)', () => {
     expect(Math.abs(root - under)).toBeLessThan(0.005);
     expect(tip - under).toBeGreaterThan(0.010);
     expect(tip - under).toBeLessThan(0.017);
-    expect(under - chin).toBeGreaterThan(0.010);
-    expect(under - chin).toBeLessThan(0.020);
+    // (a straight profile: the chin stands 5 to 12 mm behind the place under the nose, where
+    // the average of the head data has it 16 mm behind)
+    expect(under - chin).toBeGreaterThan(0.005);
+    expect(under - chin).toBeLessThan(0.012);
     // the lips stand before the chin and behind the tip of the nose
     const lips = top(FACE.mouthY - 0.008, FACE.mouthY + 0.008);
     expect(lips).toBeGreaterThan(chin);
@@ -120,7 +140,7 @@ describe('head: measures (Japanese head data, AIST 2001)', () => {
     let chin = HEAD.z0 + 0.12 * S;
     while (sdfUpper(0, UP.chin + 0.012 * S, chin) > 0 && chin > -0.1) chin -= 0.0005;
     expect(chin - throat).toBeGreaterThan(0.030);
-    expect(chin - throat).toBeLessThan(0.060);
+    expect(chin - throat).toBeLessThan(0.066);
   });
 });
 
