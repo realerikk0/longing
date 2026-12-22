@@ -33,8 +33,14 @@ export interface RayPart {
 
 /** rays of each kind a point has had when no more are sent */
 const ENOUGH = 96;
-/** how much history a moving point keeps, from a slight sway to 3 mm or more per picture */
-const MOVING = 4;
+/**
+ * While things move, the average is over about this many rays of each kind: older ones fade.
+ * Where the skin itself moves the light on it changes quickly, and it keeps fewer, down to
+ * MOVING_FAST at FAST metres a picture. Fewer still, or fewer because the cloth alone swings,
+ * and the grain of the few rays left outweighs the lag it saves (docs/optimization-plan.md, B2).
+ */
+const MOVING = 12;
+const MOVING_FAST = 4;
 const FAST = 0.003;
 /** rays of each kind per point per picture once everything stands still */
 const ROUNDS_STILL = 2;
@@ -233,7 +239,7 @@ void main() {
       uvec3 hit;
       vec3 at;
       if (nearest(p, d, far_, hit, at)) {
-        // The first pass after a cut or a change of clothes has no light to borrow yet.
+        // The first pass after a change of clothes has no light to borrow yet.
         if (uKeep > 0.0 && hit.x < uint(uBody) && hit.y < uint(uBody) && hit.z < uint(uBody))
           back += at.x * lightOn(hit.x) + at.y * lightOn(hit.y) + at.z * lightOn(hit.z);
       } else if (!floor_) got0.x += 1.0;
@@ -362,6 +368,7 @@ export class Rays {
   private bvh: MeshBVH | null = null;
   /** the parts the tree was built for: how many vertices and triangles each */
   private shape = '';
+  private worn = 0;
   private stale = true;
   /** the tree on the card is behind where the meshes are; the last picture fitted it */
   private lag = false;
@@ -476,27 +483,34 @@ export class Rays {
     });
     const parts = this.parts();
     const shape = parts.map((p) => `${p.pos.length}:${p.count}`).join(' ');
+    let moved = true, travel = FAST;
     if (this.stale || shape !== this.shape) {
+      // Clothes put on or taken off change the light all over: start afresh. A cut changes it
+      // near the cut alone, and a skirt being torn is cut anew at every picture: going back to
+      // the guesses each time would switch the light of the whole figure for as long as it
+      // tears. It counts as a fast motion instead, and what was found before fades as it does then.
+      const changed = parts.length !== this.worn;
       this.build(parts, shape);
       this.syncSkin();
-      this.resetHistory();
       this.refitted = true;
       this.lag = false;
-      this.trace(renderer, ROUNDS_STILL);
-      return;
+      if (changed) {
+        this.resetHistory();
+        this.trace(renderer, ROUNDS_STILL);
+        return;
+      }
+    } else {
+      [moved, travel] = this.follow(parts);
+      if (moved) this.lag = true;
+      // While things move, the tree is fitted to them every other picture (the fit takes a few
+      // milliseconds, and the averages lag behind by a few pictures anyway), and each picture sends
+      // rays from a quarter of the points.
+      if (this.lag && (!this.refitted || this.warmup === 0 || !moved)) this.catchUp();
+      else this.refitted = false;
     }
-    const travel = this.follow(parts);
-    if (travel > 0) this.lag = true;
-    // While things move, the tree is fitted to them every other picture (the fit takes a few
-    // milliseconds, and the averages lag behind by a few pictures anyway), and each picture sends
-    // rays from a quarter of the points.
-    if (this.lag && (!this.refitted || this.warmup === 0 || travel === 0)) this.catchUp();
-    else this.refitted = false;
-    if (travel > 0 && this.warmup > 0) {
-      // The faster a point travels between samples, the less we keep of the old shadows.
-      const keep = MOVING / (1 + (MOVING - 1) * travel / FAST);
-      this.skin.n = Math.min(this.skin.n, keep);
-      this.floor.n = Math.min(this.floor.n, keep);
+    if (moved && this.warmup > 0) {
+      this.skin.n = Math.min(this.skin.n, MOVING / (1 + (MOVING / MOVING_FAST - 1) * travel / FAST));
+      this.floor.n = Math.min(this.floor.n, MOVING);
       this.settling = 5;
       this.trace(renderer, 1, this.tick++ % SLICES, SLICES);
     } else this.trace(renderer, ROUNDS_STILL);
@@ -564,23 +578,26 @@ export class Rays {
     this.struct.updateFrom(this.bvh);
     this.geo = geo;
     this.shape = shape;
+    this.worn = parts.length;
     this.stale = false;
     this.ms.build = performance.now() - t0;
   }
 
-  /** copy where the parts are now and bound their largest displacement on any axis */
-  private follow(parts: RayPart[]): number {
+  /** copy where the parts are now: whether any of them moved, and how far the skin did (the first
+   * part; its largest displacement on any axis, up to FAST) */
+  private follow(parts: RayPart[]): [boolean, number] {
     const pos = this.geo!.attributes.position.array as Float32Array;
-    let o = 0, travel = 0;
+    let o = 0, travel = 0, skin = 0;
     for (const p of parts) {
       const src = p.pos;
       for (let k = 0; k < src.length && travel < FAST; k++) {
         travel = Math.max(travel, Math.abs(pos[o + k] - src[k]));
       }
       if (travel > 1e-6) pos.set(src, o);
+      if (o === 0) skin = Math.min(FAST, travel);
       o += src.length;
     }
-    return travel > 1e-6 ? Math.min(FAST, travel) : 0;
+    return [travel > 1e-6, skin];
   }
 
   /** fit the boxes of the tree to where the triangles are now, and hand both to the card */

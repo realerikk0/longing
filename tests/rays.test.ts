@@ -32,24 +32,23 @@ function scene() {
     rays, parts, skirt, rows, passes,
     setLight(v: number) { visibility = v; },
     draw(dx = 0) { pos[0] += dx; rays.update(renderer); },
+    /** the cloth alone moves */
+    swing(dx: number) { skirt.pos[0] += dx; rays.update(renderer); },
+    /** the cloth is cut: the same parts, with other triangles */
+    tear() { skirt.index.reverse(); rays.reshape(); rays.update(renderer); },
     settle() { rays.settle(renderer); },
   };
 }
 
-it('refreshes every row of both probes when occluders appear, disappear or are reindexed', () => {
+it('refreshes every row of both probes when occluders appear or disappear', () => {
   const s = scene();
   s.settle();
   expect(s.rays.pending).toBe(false);
   expect(s.rays.uniforms.uRtW.value).toBe(1);
   for (const row of s.rows) expect([...row]).toEqual([1, 1, 1, 1]);
-  for (const light of [0, 0.5, 1]) {
+  for (const light of [0, 1]) {
     if (light === 0) s.parts.push(s.skirt);
-    if (light === 0.5) {
-      s.skirt.index.reverse();
-      s.rays.reshape();
-      expect(s.rays.pending).toBe(true);
-    }
-    if (light === 1) s.parts.pop();
+    else s.parts.pop();
     s.setLight(light);
     s.draw();
     expect(s.passes.at(-1)).toMatchObject({ first: 0, slices: 1, keep: 0 });
@@ -59,6 +58,41 @@ it('refreshes every row of both probes when occluders appear, disappear or are r
     expect(s.rays.uniforms.uRtW.value).toBe(1);
     for (const row of s.rows) expect([...row]).toEqual(new Array(4).fill(light));
   }
+});
+
+it('does not fall back to the guesses while the cloth is being torn, and lets go of the old light after', () => {
+  const s = scene();
+  s.parts.push(s.skirt);
+  s.settle();
+  s.passes.length = 0;
+  s.setLight(0);
+  for (let i = 0; i < 30; i++) {
+    s.tear();
+    expect(s.rays.uniforms.uRtW.value).toBe(1);
+  }
+  // (at the price of any other motion: a cut at every picture must not send every ray at once)
+  expect(s.passes).toHaveLength(30);
+  expect(s.passes.every(p => p.rounds === 1 && p.slices === 4 && p.keep > 0)).toBe(true);
+  s.settle();
+  for (const row of s.rows) expect(Math.max(...row)).toBeLessThan(0.0014);
+});
+
+it('traces a single cut at rest anew without a flash of the guesses', () => {
+  const s = scene();
+  s.parts.push(s.skirt);
+  s.settle();
+  s.setLight(0);
+  s.tear();
+  expect(s.rays.uniforms.uRtW.value).toBe(1);
+  expect(s.rays.pending).toBe(true);
+  let pictures = 0;
+  while (s.rays.pending && pictures < 100) {
+    s.draw();
+    expect(s.rays.uniforms.uRtW.value).toBe(1);
+    pictures++;
+  }
+  expect(pictures).toBeLessThan(60);
+  for (const row of s.rows) expect(Math.max(...row)).toBeLessThan(0.0014);
 });
 
 it('starts clean after changes to ray tracing or the shadow source, even mid-motion', () => {
@@ -86,20 +120,23 @@ it('starts clean after changes to ray tracing or the shadow source, even mid-mot
   for (const row of s.rows) expect([...row]).toEqual([1, 1, 1, 1]);
 });
 
-it('shortens history for larger motion and keeps the one-in-four ray budget', () => {
-  for (const dx of [0.0001, 0.005]) {
+it('shortens the history of the skin with its own motion only, within the one-in-four ray budget', () => {
+  // what a step in the light leaves after nine passes of each row, for a window of n rays
+  const left = (n: number) => (n / (n + 1)) ** 9;
+  const cases: ['draw' | 'swing', number, number][] = [['draw', 0.0001, 11.3], ['draw', 0.005, 4], ['swing', 0.005, 12]];
+  for (const [move, dx, window] of cases) {
     const s = scene();
+    s.parts.push(s.skirt);
     s.settle();
     s.setLight(0);
     s.passes.length = 0;
-    for (let i = 0; i < 36; i++) s.draw(dx);
+    for (let i = 0; i < 36; i++) s[move](dx);
     expect(s.passes).toHaveLength(36);
     expect(s.passes.every(p => p.rounds === 1 && p.slices === 4)).toBe(true);
     expect(s.passes.map(p => p.first)).toEqual(Array.from({ length: 36 }, (_, i) => 96 + Math.floor(i / 4)));
-    for (const row of s.rows) {
-      expect(Math.max(...row)).toBeLessThan(dx > 0.001 ? 0.003 : 0.12);
-      expect(Math.min(...row)).toBeGreaterThan(dx > 0.001 ? 0 : 0.10);
-    }
+    for (const v of s.rows[0]) expect(Math.abs(v - left(window))).toBeLessThan(0.02);
+    // The floor stands still whatever moves over it.
+    for (const v of s.rows[1]) expect(Math.abs(v - left(12))).toBeLessThan(0.02);
   }
 });
 
