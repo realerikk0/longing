@@ -41,6 +41,8 @@ export default defineConfig({
   plugins: [saveShots()],
   server: { port: 5183, strictPort: true },
   build: { target: 'es2022', chunkSizeWarningLimit: 1500 },
+  // (the workers load what they build on only once they know which figure it is: src/body/partWorker.ts)
+  worker: { format: 'es' },
   test: {
     // Only the tests of this tree. Other checkouts of the project may lie below it (git worktrees
     // under .claude/worktrees and .worktrees), each with tests of its own, and those are not ours

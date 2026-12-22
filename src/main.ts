@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { makeParts } from './body/makeParts';
+import { made } from './body/prebuilt';
 import { Stage } from './render/renderer';
 import { HOME, OrbitCam } from './interact/camera';
 import { BodyMesh, NU } from './body/bodyMesh';
@@ -8,6 +10,7 @@ import { Flesh } from './body/flesh';
 import { BodyCollider, DIM } from './body/sdf';
 import { PoseController } from './body/ik';
 import { Skinned, UpperRig } from './body/upperBody';
+import { Occluder } from './body/occluder';
 import { skinNet, underNet } from './body/upperMesh';
 import { upperFace, upperRegions, upperTissue } from './render/upperSkin';
 import { Eyes } from './render/eyes';
@@ -34,6 +37,8 @@ import { AudioEngine } from './audio/audio';
 import { UI } from './ui/ui';
 
 const STEP = 1 / 60;
+// (what takes long goes to the workers first, and is waited for where it is wanted)
+const parts = makeParts();
 const canvas = document.getElementById('stage') as HTMLCanvasElement;
 const stage = new Stage(canvas);
 const studio = new Studio(stage);
@@ -63,12 +68,13 @@ let pressed = -1;
 // of it the top leaves bare) is drawn as part of the one skin of the figure: its vertices come
 // after those of the legs in everything the renderer is given.
 const rig = new UpperRig(skel);
+await parts;
 const upper = new Skinned(skinNet());
 upper.skin(rig, true);
 const top = new Top(rig);
 stage.scene.add(top.mesh);
 /** the skin the top covers: it is drawn, and goes with the bones, only while the top is off */
-const covered = new Skinned(underNet());
+const covered = new Skinned(made('under', underNet));
 covered.skin(rig, true);
 let topOn = true;
 /**
@@ -78,6 +84,9 @@ let topOn = true;
  */
 const N_LEGS = body.nRender, N_BARE = N_LEGS + upper.n, N_SKIN = N_BARE + covered.n;
 const I_BARE = body.indices.length + upper.indices.length;
+/** what the rays run into above the waist: with the top on, and (made when it is first wanted) without */
+const inWay: { on: Occluder; off: Occluder | null } = { on: new Occluder(rig, true, [upper.rest], [N_LEGS]), off: null };
+const occluder = () => (topOn ? inWay.on : (inWay.off ??= new Occluder(rig, false, [upper.rest, covered.rest], [N_LEGS, N_BARE])));
 const skinIndex = new Uint32Array(I_BARE + covered.indices.length);
 skinIndex.set(body.indices);
 for (let i = 0; i < upper.indices.length; i++) skinIndex[body.indices.length + i] = upper.indices[i] + N_LEGS;
@@ -92,6 +101,7 @@ function skinUpper() {
   rigWas.set(rig.dq);
   upper.skin(rig);
   if (topOn) top.sk.skin(rig); else covered.skin(rig);
+  occluder().sk.skin(rig);
   upperNew = true;
 }
 const rigWas = new Float64Array(rig.dq.length);
@@ -146,7 +156,7 @@ const eyes = new Eyes();
 skinMat.uniforms.uBlink = eyes.uniforms.uBlink;
 stage.scene.add(eyes.group);
 // the hair of the head: it goes with the head and the back, and what hangs swings a little
-const headHair = new HeadHair(rig);
+const headHair = new HeadHair(rig, stage.scene.children.filter((o): o is THREE.DirectionalLight => (o as THREE.DirectionalLight).isDirectionalLight));
 stage.scene.add(headHair.mesh);
 // The head as a picture taken of a head, where a file for one is named (public/head-splat.json):
 // the head, hair and eyes made by rule are then left out.
@@ -224,6 +234,7 @@ function draw() {
   if (headHair.update(rig, Math.min(eyeClock.dt, 0.05), eyeClock.lively)) stage.renderer.shadowMap.needsUpdate = true;
   eyeClock.dt = 0;
   if (hair) hair.range = cam.dist;
+  headHair.range = cam.dist;
   rays.update(stage.renderer);
   knitBuf.render(stage.renderer, stage.camera);
   stage.render();
@@ -266,12 +277,14 @@ stage.scene.add(fringe.mesh);
 const bandPos = waistband.geometry.attributes.position as THREE.BufferAttribute;
 const bandNrm = waistband.geometry.attributes.normal as THREE.BufferAttribute;
 const bandRest = { pos: (bandPos.array as Float32Array).slice(), nrm: (bandNrm.array as Float32Array).slice(), at: new Float64Array(12).fill(NaN), rise: new Float32Array(SU) };
-// What the rays from the skin and the floor may find in their way: the body itself, and the
+// What the rays from the skin and the floor may find in their way: the legs, the rest of the
+// figure and its top (as one coarse mesh: body/occluder.ts), the hair, and the
 // skirt and its waistband while they are worn (render/rays.ts). The tights lie on the skin: they keep
 // light from it, but no ray from it runs into them.
+const legsPos = rPos.subarray(0, N_LEGS * 3), legsSkin = Int32Array.from({ length: N_LEGS }, (_, v) => v);
 const rays = new Rays(stage.renderer, rPos, rNrm, () => {
-  const parts: RayPart[] = [{ pos: rPos, index: skinIndex, count: topOn ? I_BARE : skinIndex.length }, { pos: headHair.pos, index: headHair.indices, count: headHair.indices.length }];
-  if (topOn) parts.push({ pos: top.shown, index: top.sk.indices, count: top.sk.indices.length });
+  const o = occluder();
+  const parts: RayPart[] = [{ pos: legsPos, index: body.indices, count: body.indices.length, skin: legsSkin }, { pos: o.shown, index: o.sk.indices, count: o.sk.indices.length, skin: o.skin }, { pos: headHair.pos, index: headHair.indices, count: headHair.indices.length }];
   if (skirtMesh.visible) parts.push({ pos: skirt.rPos, index: skirt.index, count: skirt.indexCount });
   if (waistband.visible) {
     const idx = waistband.geometry.index!;
@@ -280,6 +293,7 @@ const rays = new Rays(stage.renderer, rPos, rNrm, () => {
   return parts;
 });
 rays.skinLive = N_BARE;
+rays.calmFrom = N_LEGS;
 Object.assign(skinMat.uniforms, rays.uniforms);
 rays.lamps = stage.scene.children.filter((o): o is THREE.DirectionalLight => (o as THREE.DirectionalLight).isDirectionalLight);
 rayFloor(stage.floor.material, rays);
@@ -401,6 +415,7 @@ function present(at = 1) {
     if (whole) rPos.set(up, o);
     else for (let k = 0; k < up.length; k++) rPos[o + k] = uw[k] + (up[k] - uw[k]) * at;
     rNrm.set(upper.nrm, o);
+    occluder().sync(at);
     if (hi < 0) lo = N_LEGS;
     if (topOn) {
       hi = N_BARE - 1;
@@ -497,7 +512,7 @@ function setTop(on: boolean) {
   skinGeo.setDrawRange(0, on ? I_BARE : skinIndex.length);
   // (what comes on has stood still since it went off: it is brought to where the bones are, with no step before)
   rig.update(skel);
-  for (let k = 0; k < 2; k++) if (on) top.sk.skin(rig); else covered.skin(rig);
+  for (let k = 0; k < 2; k++) { if (on) top.sk.skin(rig); else covered.skin(rig); occluder().sk.skin(rig); }
   upperNew = true;
   upperStill = 0;
   rays.skinLive = on ? N_BARE : N_SKIN;

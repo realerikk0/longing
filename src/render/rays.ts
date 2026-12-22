@@ -29,6 +29,8 @@ export interface RayPart {
   index: ArrayLike<number>;
   /** how many of the indices are in use */
   count: number;
+  /** the vertex of the skin that stands where each of its vertices does, whose light a ray that comes here finds (-1, or none at all: it is cloth) */
+  skin?: Int32Array;
 }
 
 /** rays of each kind a point has had when no more are sent */
@@ -46,6 +48,8 @@ const FAST = 0.003;
 const ROUNDS_STILL = 2;
 /** while things move, a picture sends one ray of each kind from one point in this many */
 const SLICES = 4;
+/** and those of the skin above the waist, two thirds of all points, wait this many times as long: nothing there swings, and what light it gets hardly changes */
+const SLOWER = 4;
 /** the panels a ray is sent to: the key, the two strips behind, the card at the front right */
 const LIT = [PANELS.key, PANELS.rim, PANELS.rimLeft, PANELS.fill];
 /** the softboxes as the light on the skin is reckoned: those, and the one overhead */
@@ -68,8 +72,7 @@ ${BVHShaderGLSL.bvh_struct_definitions}
 ${BVHShaderGLSL.common_functions}
 ${BVHShaderGLSL.bvh_ray_functions}
 uniform BVH bvh;
-// the first uBody vertices of the meshes are the body's, the rest are cloth
-uniform int uBody;
+// (the fourth number of a vertex in bvh.position: which vertex of the skin it stands for, or -1: it is cloth)
 uniform sampler2D uPos;
 uniform sampler2D uNrm;
 uniform sampler2D uPrev0;
@@ -83,6 +86,10 @@ uniform int uRounds;
 // only the rows uSlice, uSlice + uSlices, ... get rays this time
 uniform int uSlice;
 uniform int uSlices;
+// from the row uCalm on it is the skin above the waist, on which the light changes slowly: while things
+// move its rows wait SLOWER times as long for their turn (uTick: pictures since things began to move)
+uniform int uCalm;
+uniform int uTick;
 uniform float uFirst;
 uniform float uKeep;
 uniform vec3 uPanC[4];
@@ -132,8 +139,9 @@ bool blocked(vec3 o, vec3 d, float tmax) {
         uvec3 f = uTexelFetch1D(bvh.index, i).xyz;
         vec3 bary, nrm;
         float dist, side;
-        if (intersectsTriangle(o, d, texelFetch1D(bvh.position, f.x).xyz, texelFetch1D(bvh.position, f.y).xyz, texelFetch1D(bvh.position, f.z).xyz, bary, nrm, dist, side)
-          && dist > 0.0 && dist < tmax && (f.x < uint(uBody) || dist > ${CLOTH_THRU.toFixed(3)})) return true;
+        vec4 first = texelFetch1D(bvh.position, f.x);
+        if (intersectsTriangle(o, d, first.xyz, texelFetch1D(bvh.position, f.y).xyz, texelFetch1D(bvh.position, f.z).xyz, bary, nrm, dist, side)
+          && dist > 0.0 && dist < tmax && (first.w >= 0.0 || dist > ${CLOTH_THRU.toFixed(3)})) return true;
       }
     } else {
       uint split = info.x & 0x0000ffffu, left = node + 1u, right = node + info.y;
@@ -162,8 +170,9 @@ bool nearest(vec3 o, vec3 d, inout float tmax, out uvec3 hit, out vec3 at) {
         uvec3 f = uTexelFetch1D(bvh.index, i).xyz;
         vec3 bary, nrm;
         float dist, side;
-        if (intersectsTriangle(o, d, texelFetch1D(bvh.position, f.x).xyz, texelFetch1D(bvh.position, f.y).xyz, texelFetch1D(bvh.position, f.z).xyz, bary, nrm, dist, side)
-          && dist > 0.0 && dist < tmax && (f.x < uint(uBody) || dist > ${CLOTH_THRU.toFixed(3)})) {
+        vec4 first = texelFetch1D(bvh.position, f.x);
+        if (intersectsTriangle(o, d, first.xyz, texelFetch1D(bvh.position, f.y).xyz, texelFetch1D(bvh.position, f.z).xyz, bary, nrm, dist, side)
+          && dist > 0.0 && dist < tmax && (first.w >= 0.0 || dist > ${CLOTH_THRU.toFixed(3)})) {
           tmax = dist;
           hit = f;
           at = bary;
@@ -181,7 +190,7 @@ bool nearest(vec3 o, vec3 d, inout float tmax, out uvec3 hit, out vec3 at) {
 }
 // The light that falls on vertex v of the skin, by what its rays found last time: the lamps and
 // the softboxes it sees, and the room as far as its sky is open.
-vec3 lightOn(uint v) {
+vec3 lightOn(float v) {
   ivec2 c = ivec2(int(v) % uWidth, int(v) / uWidth);
   vec4 a = texelFetch(uPrev0, c, 0);
   float fill = texelFetch(uPrev1, c, 0).r;
@@ -213,7 +222,10 @@ void main() {
   if (id >= uCount) { out0 = vec4(1.0); out1 = vec4(1.0, 0.0, 0.0, 0.0); return; }
   // (by whole rows: the card works on neighbouring points together, and a point that waits
   // for its neighbours' rays saves nothing)
-  if (c.y % uSlices != uSlice) { out0 = was0; out1 = was1; return; }
+  bool calm = uKind == 0 && uSlices > 1 && c.y >= uCalm;
+  if (calm ? c.y % (uSlices * ${SLOWER}) != uTick % (uSlices * ${SLOWER}) : c.y % uSlices != uSlice) { out0 = was0; out1 = was1; return; }
+  // (the sequence is even only if none of its steps are left out)
+  float first = calm ? floor(uFirst / ${SLOWER}.0) : uFirst;
   vec3 n = texelFetch(uNrm, c, 0).xyz;
   vec3 p = texelFetch(uPos, c, 0).xyz + n * 0.002;
   vec3 t = normalize(cross(n, abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0))), b = cross(n, t);
@@ -224,7 +236,7 @@ void main() {
   vec3 back = vec3(0.0);
   for (int i = 0; i < uRounds; i++) {
     // the points of a sequence that fills the square evenly (Roberts' R2), shifted for each point
-    vec2 u = fract(vec2(0.7548776662, 0.5698402910) * (uFirst + float(i)) + 0.5);
+    vec2 u = fract(vec2(0.7548776662, 0.5698402910) * (first + float(i)) + 0.5);
     // the sky: a direction over the surface, as often as the light from it counts (by its cosine)
     vec2 v = fract(u + r0);
     float rr = sqrt(v.x), ph = 6.2831853 * v.y;
@@ -240,8 +252,9 @@ void main() {
       vec3 at;
       if (nearest(p, d, far_, hit, at)) {
         // The first pass after a change of clothes has no light to borrow yet.
-        if (uKeep > 0.0 && hit.x < uint(uBody) && hit.y < uint(uBody) && hit.z < uint(uBody))
-          back += at.x * lightOn(hit.x) + at.y * lightOn(hit.y) + at.z * lightOn(hit.z);
+        vec3 who = vec3(texelFetch1D(bvh.position, hit.x).w, texelFetch1D(bvh.position, hit.y).w, texelFetch1D(bvh.position, hit.z).w);
+        if (uKeep > 0.0 && min(who.x, min(who.y, who.z)) >= 0.0)
+          back += at.x * lightOn(who.x) + at.y * lightOn(who.y) + at.z * lightOn(who.z);
       } else if (!floor_) got0.x += 1.0;
     } else got0.x += floor_ || blocked(p, d, uSkyFar) ? 0.0 : 1.0;
     got0.y += toPanel(p, n, 0, fract(u + r1));
@@ -369,6 +382,7 @@ export class Rays {
   private readonly struct = new MeshBVHUniformStruct();
   private geo: THREE.BufferGeometry | null = null;
   private bvh: MeshBVH | null = null;
+  private who = new Float32Array(0);
   /** the parts the tree was built for: how many vertices and triangles each */
   private shape = '';
   private worn = 0;
@@ -410,7 +424,6 @@ export class Rays {
       glslVersion: THREE.GLSL3,
       uniforms: {
         bvh: { value: this.struct },
-        uBody: { value: skinPos.length / 3 },
         uPos: { value: null },
         uNrm: { value: null },
         uPrev0: { value: null },
@@ -422,6 +435,8 @@ export class Rays {
         uRounds: { value: 1 },
         uSlice: { value: 0 },
         uSlices: { value: 1 },
+        uCalm: { value: 1 << 30 },
+        uTick: { value: 0 },
         uFirst: { value: 0 },
         uKeep: { value: 0 },
         uPanC: { value: panel((o) => o.position.clone()) },
@@ -482,6 +497,11 @@ export class Rays {
     this.stale = true;
   }
 
+  /** from this vertex of the skin on (a whole row, or the next one) the light changes slowly: see SLOWER */
+  set calmFrom(n: number) {
+    this.mat.uniforms.uCalm.value = Math.ceil(n / RAY_W);
+  }
+
   /** the meshes have been cut or joined anew: build the tree again before the next rays */
   reshape() {
     this.stale = true;
@@ -527,6 +547,7 @@ export class Rays {
       this.skin.n = Math.min(this.skin.n, MOVING / (1 + (MOVING / MOVING_FAST - 1) * travel / FAST));
       this.floor.n = Math.min(this.floor.n, MOVING);
       this.settling = 5;
+      this.mat.uniforms.uTick.value = this.tick;
       this.trace(renderer, 1, this.tick++ % SLICES, SLICES);
     } else this.trace(renderer, ROUNDS_STILL);
   }
@@ -591,6 +612,13 @@ export class Rays {
     // (split at the middle: as quick to walk here as the surface-area split, and quicker to build)
     this.bvh = new MeshBVH(geo, { strategy: CENTER, verbose: false });
     this.struct.updateFrom(this.bvh);
+    this.who = new Float32Array(nv).fill(-1);
+    v = 0;
+    for (const p of parts) {
+      if (p.skin) this.who.set(p.skin, v);
+      v += p.pos.length / 3;
+    }
+    this.name();
     this.geo = geo;
     this.shape = shape;
     this.worn = parts.length;
@@ -632,6 +660,7 @@ export class Rays {
     const stride = img.data.length / (img.width * img.height);
     if (bounds.length < nodes * 8 || stride < 3 || img.data.length < (pos.length / 3) * stride) {
       struct.updateFrom(bvh);
+      this.name();
     } else {
       for (let i = 0; i < nodes; i++) {
         const a = i * 8;
@@ -648,6 +677,14 @@ export class Rays {
       struct.position.needsUpdate = true;
     }
     this.ms.refit = performance.now() - t0;
+  }
+
+  /** write beside where each vertex of the tree is which vertex of the skin it stands for */
+  private name() {
+    const tex = (this.struct as unknown as { position: THREE.DataTexture }).position, data = tex.image.data as Float32Array;
+    if (data.length < this.who.length * 4) throw new Error('rays: three-mesh-bvh keeps positions in some other way');
+    for (let v = 0; v < this.who.length; v++) data[v * 4 + 3] = this.who[v];
+    tex.needsUpdate = true;
   }
 
   /** where the vertices of the skin are, and which way they face, for the rays to start from */

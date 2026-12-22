@@ -1,16 +1,17 @@
 import * as THREE from 'three';
-import { FACE, HEAD, LID, eyeBulge } from '../body/headShape';
+import { FACE, HEAD, eyeBulge } from '../body/headShape';
 import { UB, type UpperRig } from '../body/upperBody';
 import { EYE_PARS } from './skinMaterial';
 import { GLSL_NOISE } from './shade';
+import { browHairs, faceHairMaterial, hairGeometry, lashHairs, sizePixels } from './faceHair';
 
-// The eyes, and the lashes of the upper lids.
+// The eyes, with their lashes and the eyebrows.
 //
 // What shows of an eye between the lids is a smooth round set into the head (headShape.ts: not
 // a ball that turns). The iris is drawn on it where the eye looks, with the bulge of the cornea
 // over it; the lids' edges are those the skin is cut along (skinMaterial.ts), and shade it.
-// The lashes are a strip of drawn hairs along the edge of the upper lid, which goes down with
-// the lid when the eye blinks.
+// The lashes are single hairs along the edges of the lids (faceHair.ts); those of the upper lid
+// go down with it when the eye blinks.
 
 const f5 = (v: number) => v.toFixed(5);
 const S = HEAD.s;
@@ -55,11 +56,13 @@ ${EYE_PARS}`)
   float r = length(q), ri = r / ${f5(FACE.iris)}, phi = atan(q.y, q.x);
   // the white: not white, and redder toward the corners, where the small vessels are
   float side = smoothstep(0.004, 0.016, abs(vEye.x) / ${f5(S)});
-  vec3 white = mix(vec3(0.52, 0.51, 0.50), vec3(0.48, 0.40, 0.385), 0.75 * side * side);
+  vec3 white = mix(vec3(0.47, 0.455, 0.44), vec3(0.42, 0.33, 0.31), 0.75 * side * side);
   white *= 1.0 - 0.10 * smoothstep(0.45, 0.75, vnoise(vec3(vEye.xy * 900.0, 2.0))) * side;
   // the iris: fibres that run out from the pupil, a paler ring around it, a dark rim
   float fib = vnoise(vec3(phi * 9.0, ri * 2.5, 1.0)) * 0.6 + vnoise(vec3(phi * 28.0, ri * 5.0, 5.0)) * 0.4;
-  vec3 iris = mix(vec3(0.010, 0.005, 0.003), vec3(0.036, 0.017, 0.008), fib);
+  vec3 iris = mix(vec3(0.014, 0.0072, 0.0042), vec3(0.060, 0.030, 0.0150), fib);
+  // (light that comes in from above lights the far, lower side of it)
+  iris *= mix(0.7, 1.9, smoothstep(0.35, -0.75, q.y / ${f5(FACE.iris)}));
   iris *= mix(1.25, 0.8, smoothstep(0.3, 0.75, ri));
   iris *= 1.0 - 0.8 * smoothstep(0.80, 1.0, ri);
   iris = mix(iris, vec3(0.010), smoothstep(${f5(FACE.pupil + 0.0003)}, ${f5(FACE.pupil - 0.0002)}, r));
@@ -67,7 +70,7 @@ ${EYE_PARS}`)
   // the lids shade it: the upper one, with its lashes, further in than the lower
   float up, down;
   eyeLidsAt(vEye.xy, uBlink, up, down);
-  float shade = mix(0.20, 1.0, smoothstep(0.0, ${f5(0.0050 * S)}, up)) * mix(0.84, 1.0, smoothstep(0.0, ${f5(0.0020 * S)}, down));
+  float shade = mix(0.13, 1.0, smoothstep(${f5(-0.0004 * S)}, ${f5(0.0056 * S)}, up)) * mix(0.84, 1.0, smoothstep(0.0, ${f5(0.0020 * S)}, down));
   // (and toward the corners the ball turns away from the light, under the lids)
   shade *= mix(0.60, 1.0, smoothstep(${f5(0.0165 * S)}, ${f5(0.0060 * S)}, abs(vEye.x)));
   // the pink fold in the inner corner
@@ -79,7 +82,7 @@ float eyeWhite = smoothstep(${f5(FACE.iris * S * 0.9)}, ${f5(FACE.iris * S * 1.1
 roughnessFactor = mix(0.12, 0.5, eyeWhite);`)
       // (the white is not as smooth as the cornea: what is mirrored in it is dimmer and wider)
       .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
-material.clearcoat *= mix(1.0, 0.3, eyeWhite);
+material.clearcoat *= mix(1.0, 0.12, eyeWhite);
 material.clearcoatRoughness = mix(material.clearcoatRoughness, 0.22, eyeWhite);`)
       // the lamps of the room, mirrored small and bright in the cornea
       .replace('#include <opaque_fragment>', `{
@@ -90,73 +93,11 @@ material.clearcoatRoughness = mix(material.clearcoatRoughness, 0.22, eyeWhite);`
   #if NUM_DIR_LIGHTS > 0
   for (int i = 0; i < NUM_DIR_LIGHTS; i++) glint += directionalLights[i].color * smoothstep(0.978, 0.992, dot(back, directionalLights[i].direction));
   #endif
-  outgoingLight += glint * 0.5 * (1.0 - 0.8 * eyeWhite) * smoothstep(0.0, ${f5(0.0025 * S)}, lidUp);
+  outgoingLight += glint * 0.5 * (1.0 - 0.93 * eyeWhite) * smoothstep(0.0, ${f5(0.0025 * S)}, lidUp);
 }
 #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'eye-v3';
-  return m;
-}
-
-/** the lashes of the +X eye's upper lid, about the middle of the eye: a strip from the lid's edge outward */
-function lashGeometry(): THREE.BufferGeometry {
-  const N = 40, ROWS = 4;
-  const pos = new Float32Array((N + 1) * ROWS * 3), uv = new Float32Array((N + 1) * ROWS * 2);
-  const u = LID.up, [rx, ry, rz] = FACE.lidRad;
-  const x0 = FACE.canthus[0][0] + 0.0022, x1 = FACE.canthus[1][0] - 0.0004;
-  const sm = (a: number, b: number, t: number) => { const q = Math.min(1, Math.max(0, (t - a) / (b - a))); return q * q * (3 - 2 * q); };
-  for (let i = 0; i <= N; i++) {
-    const t = i / N, ex = x0 + (x1 - x0) * t;
-    // the root: on the lid, a little above its edge
-    const ey = u.cy + Math.sqrt(Math.max(0, u.R * u.R - (ex - u.cx) ** 2)) + 0.0003;
-    const ez = rz * Math.sqrt(Math.max(0.02, 1 - (ex / rx) ** 2 - (ey / ry) ** 2)) + 0.0002;
-    const n = [ex / (rx * rx), ey / (ry * ry), ez / (rz * rz)], nl = Math.hypot(n[0], n[1], n[2]);
-    // they are longest two thirds of the way out, and lean outward more the further out
-    const len = 0.0034 + 0.0036 * sm(0, 0.7, t) - 0.0016 * sm(0.82, 1, t), lean = -0.15 + 0.85 * t;
-    let p = [ex, ey, ez];
-    for (let r = 0; r < ROWS; r++) {
-      const o = (i * ROWS + r) * 3;
-      pos[o] = p[0] * S; pos[o + 1] = p[1] * S; pos[o + 2] = p[2] * S;
-      uv[(i * ROWS + r) * 2] = t; uv[(i * ROWS + r) * 2 + 1] = r / (ROWS - 1);
-      // out of the lid, a little down at first, then curling up
-      const up = -0.30 + 0.44 * r;
-      const d = [n[0] / nl * (1 - 0.22 * r) + lean * 0.5, n[1] / nl * (1 - 0.22 * r) + up, n[2] / nl * (1 - 0.22 * r)], dl = Math.hypot(d[0], d[1], d[2]);
-      const step = len / (ROWS - 1);
-      p = [p[0] + d[0] / dl * step, p[1] + d[1] / dl * step, p[2] + d[2] / dl * step];
-    }
-  }
-  const idx: number[] = [];
-  for (let i = 0; i < N; i++) for (let r = 0; r < ROWS - 1; r++) {
-    const a = i * ROWS + r, b = a + ROWS;
-    idx.push(a, b, a + 1, b, b + 1, a + 1);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  g.setAttribute('aLash', new THREE.BufferAttribute(uv, 2));
-  g.setIndex(idx);
-  return g;
-}
-
-function lashMaterial() {
-  const m = new THREE.MeshBasicMaterial({ color: '#0b0908', transparent: true, depthWrite: false, side: THREE.DoubleSide });
-  m.onBeforeCompile = (sh) => {
-    sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 aLash;\nvarying vec2 vLash;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLash = aLash;');
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vLash;\nfloat lashHash(float n) { return fract(sin(n * 91.345) * 47453.5); }')
-      .replace('#include <color_fragment>', `#include <color_fragment>
-{
-  // hairs side by side: close enough at the root to be one dark line, apart at the tips
-  float n = vLash.x * 62.0, id = floor(n), at = fract(n) - 0.5;
-  at += (lashHash(id) - 0.5) * 0.7 * vLash.y;
-  float w = mix(0.50, 0.09, pow(vLash.y, 0.8));
-  float hair = 1.0 - smoothstep(w - 0.07, w + 0.07, abs(at));
-  hair *= 1.0 - smoothstep(0.72 + 0.26 * lashHash(id + 7.0), 0.76 + 0.26 * lashHash(id + 7.0), vLash.y);
-  diffuseColor.a *= hair * 0.92;
-}`);
-  };
-  m.customProgramCacheKey = () => 'lash-v1';
+  m.customProgramCacheKey = () => 'eye-v4';
   return m;
 }
 
@@ -168,6 +109,8 @@ export class Eyes {
   follow = true;
   private balls: THREE.Mesh[] = [];
   private lashes: THREE.Mesh[] = [];
+  private lower: THREE.Mesh[] = [];
+  private brows: THREE.Mesh;
   private gaze = [{ value: new THREE.Vector2() }, { value: new THREE.Vector2() }];
   /** where the eyes look: to the figure's left, and up, radians */
   private look = new THREE.Vector2();
@@ -186,14 +129,20 @@ export class Eyes {
     const bp = ball.getAttribute('position') as THREE.BufferAttribute;
     for (let i = 0; i < bp.count; i++) if (bp.getZ(i) > 0) bp.setZ(i, bp.getZ(i) + eyeBulge(bp.getX(i) / S, bp.getY(i) / S) * S * Math.min(1, bp.getZ(i) / (0.004 * S)));
     ball.computeVertexNormals();
-    const lash = lashGeometry(), lm = lashMaterial();
+    const dark = faceHairMaterial(new THREE.Color(0.0065, 0.0048, 0.0042)), brown = faceHairMaterial(new THREE.Color(0.030, 0.0195, 0.0145));
+    const up = hairGeometry(lashHairs(false)), down = hairGeometry(lashHairs(true));
     for (let s = 0; s < 2; s++) {
       const b = new THREE.Mesh(ball, eyeMaterial(this.uniforms, this.gaze[s]));
-      const l = new THREE.Mesh(lash, lm);
-      for (const m of [b, l]) { m.matrixAutoUpdate = false; m.frustumCulled = false; this.group.add(m); }
-      l.renderOrder = 5;
-      this.balls.push(b); this.lashes.push(l);
+      const l = new THREE.Mesh(up, dark), w = new THREE.Mesh(down, brown);
+      sizePixels(l); sizePixels(w);
+      for (const m of [b, l, w]) { m.matrixAutoUpdate = false; m.frustumCulled = false; this.group.add(m); }
+      this.balls.push(b); this.lashes.push(l); this.lower.push(w);
     }
+    const brows = new THREE.Mesh(hairGeometry(browHairs()), brown);
+    sizePixels(brows);
+    brows.matrixAutoUpdate = false; brows.frustumCulled = false;
+    this.group.add(brows);
+    this.brows = brows;
   }
 
   /**
@@ -241,7 +190,11 @@ export class Eyes {
       this.balls[s].matrixWorldNeedsUpdate = true;
       this.lashes[s].matrix.multiplyMatrices(this.bone, m).multiply(lid);
       this.lashes[s].matrixWorldNeedsUpdate = true;
+      this.lower[s].matrix.copy(this.balls[s].matrix);
+      this.lower[s].matrixWorldNeedsUpdate = true;
     }
+    this.brows.matrix.copy(this.bone);
+    this.brows.matrixWorldNeedsUpdate = true;
     const now = `${shut.toFixed(3)} ${gx.toFixed(5)} ${gy.toFixed(5)} ${R[r].toFixed(6)} ${R[r + 1].toFixed(6)} ${R[r + 5].toFixed(6)} ${T[t].toFixed(5)} ${T[t + 1].toFixed(5)} ${T[t + 2].toFixed(5)}`;
     this.busy = this.blink >= 0 || this.look.x !== wantX || this.look.y !== wantY;
     const changed = now !== this.was;

@@ -7,13 +7,16 @@
 // 3. The bones: nothing moves at rest, bones keep their lengths, the two sides mirror each other,
 //    the head stays up over a pelvis that tips.
 
+import * as THREE from 'three';
+import { MeshBVH } from 'three-mesh-bvh';
 import { describe, expect, it, vi } from 'vitest';
 import { H, UP } from '../src/body/figure';
 import { Skeleton } from '../src/body/skeleton';
 import { type NetMesh } from '../src/body/surfaceNets';
 import { ARM_BONES, type ArmPose, NUB, Skinned, UB, UpperRig, easyArm } from '../src/body/upperBody';
 import { BodyMesh } from '../src/body/bodyMesh';
-import { TOP, WAIST_SEAM, pastWrist, skinNet, topCovers, topNet, underNet } from '../src/body/upperMesh';
+import { Occluder } from '../src/body/occluder';
+import { TOP, WAIST_SEAM, sdfTop, topLoose, pastWrist, skinNet, topCovers, topNet, underNet } from '../src/body/upperMesh';
 import { ARM_A, ARM_F, ARM_P, FINGERS, FORE, JOINT, LEN, UPPER_ARM, sdfUpper } from '../src/body/upperShape';
 import { Y_WAIST } from '../src/sim/skirt';
 
@@ -206,12 +209,30 @@ describe('upper body: meshes', () => {
     let under = 1;
     for (let v = 0; v < top.n; v++) {
       const x = Math.abs(top.pos[v * 3]), y = top.pos[v * 3 + 1], z = top.pos[v * 3 + 2];
-      worst = Math.max(worst, Math.abs(sdfUpper(x, y, z, TOP.bridge) - TOP.thick));
+      worst = Math.max(worst, Math.abs(sdfTop(x, y, z)));
       under = Math.min(under, sdfUpper(x, y, z));
     }
-    expect(worst).toBeLessThan(0.0004);
-    // the cloth is nowhere nearer the skin than its own thickness
-    expect(under).toBeGreaterThan(TOP.thick - 0.0005);
+    // (a vertex is a mean over its cell, and the folds above the cuffs are three cells from crest to crest:
+    // in the deepest of them a vertex or two stands over a millimetre off, everywhere else it is a fraction of one)
+    expect(worst).toBeLessThan(0.0015);
+    // the cloth is nowhere nearer the skin than a cuff drawn over the ball of the thumb
+    expect(under).toBeGreaterThan(0.0012);
+  });
+  it('the top hangs loose where it is loose, and lies on the skin at its edges', () => {
+    let most = 0;
+    for (let v = 0; v < top.n; v++) {
+      const d = topLoose(Math.abs(top.pos[v * 3]), top.pos[v * 3 + 1], top.pos[v * 3 + 2]);
+      expect(d).toBeGreaterThanOrEqual(-0.0005);
+      most = Math.max(most, d);
+    }
+    expect(most).toBeGreaterThan(0.004);
+    expect(most).toBeLessThan(0.014);
+    // (it goes into the waistband, and closes about the wrist)
+    for (let a = 0; a < 6.3; a += 0.2) {
+      expect(topLoose(Math.abs(0.13 * Math.sin(a)), TOP.hem + 0.02, 0.09 * Math.cos(a))).toBeLessThan(0.0005);
+      const w = JOINT.wrist, r = 0.024, q = [w[0] - ARM_A[0] * 0.03 + r * Math.cos(a) * -ARM_A[1], w[1] - ARM_A[1] * 0.03 + r * Math.cos(a) * ARM_A[0], w[2] + r * Math.sin(a)];
+      expect(topLoose(q[0], q[1], q[2])).toBeLessThan(0.0005);
+    }
   });
   it('are the same on both sides', () => {
     for (const net of [skin, top]) {
@@ -230,7 +251,7 @@ describe('upper body: meshes', () => {
     let out = 0;
     for (let v = 0; v < top.n; v++) {
       const x = top.pos[v * 3], y = top.pos[v * 3 + 1], z = top.pos[v * 3 + 2];
-      if (!topCovers(x, Math.min(y, TOP.neckTop - 1e-6), z, -0.012) || y > TOP.neckTop + 0.004) out++;
+      if (!topCovers(x, Math.min(y, TOP.neckTop - 1e-6), z, -0.015) || y > TOP.neckTop + 0.005) out++;
     }
     expect(out).toBe(0);
     // skin is there at the edges: just inside the neckline at the front, and at the cuff
@@ -388,4 +409,48 @@ describe('upper body: bones', () => {
     skel.pelvis.roll = 0;
     skel.update();
   });
+});
+
+describe('upper body: what stands in the way of the rays', () => {
+  const skel = new Skeleton(), rig = new UpperRig(skel), skin = new Skinned(skinNet()), under = new Skinned(underNet());
+  skin.skin(rig, true); under.skin(rig, true);
+  for (const on of [true, false]) {
+    const occ = new Occluder(rig, on, [skin.rest, under.rest], [0, skin.n]);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(occ.sk.rest, 3));
+    g.setIndex(new THREE.BufferAttribute(occ.sk.indices, 1));
+    const tree = new MeshBVH(g);
+    /** how many of the vertices of a mesh lie behind it, `lift` metres off the skin */
+    const buried = (m: Skinned, lift: number) => {
+      const o = new THREE.Vector3(), n = new THREE.Vector3(), ray = new THREE.Ray();
+      let bad = 0;
+      for (let v = 0; v < m.n; v += 3) {
+        const x = m.rest[v * 3], y = m.rest[v * 3 + 1], z = m.rest[v * 3 + 2];
+        if (on && topCovers(Math.abs(x), y, z, -0.002)) continue;
+        n.set(m.restN[v * 3], m.restN[v * 3 + 1], m.restN[v * 3 + 2]);
+        ray.origin.copy(o.set(x, y, z).addScaledVector(n, lift)); ray.direction.copy(n);
+        const h = tree.raycastFirst(ray, THREE.DoubleSide);
+        if (h && h.distance < 0.012 && h.face!.normal.dot(n) > 0) bad++;
+      }
+      return bad;
+    };
+    it(`with the top ${on ? 'on' : 'off'}: coarse, and no ray that leaves the skin starts behind it`, () => {
+      expect(occ.sk.n).toBeLessThan(30000);
+      expect(buried(skin, 0.002)).toBe(0);
+      if (!on) expect(buried(under, 0.002)).toBe(0);
+      // (and the check can tell: from well inside the skin most do)
+      expect(buried(skin, -0.004)).toBeGreaterThan(skin.n / 3 / 3);
+    });
+    it(`with the top ${on ? 'on' : 'off'}: it knows the skin it stands for, and the cloth from it`, () => {
+      const at = (i: number, k: number) => (i < skin.n ? skin.rest[i * 3 + k] : under.rest[(i - skin.n) * 3 + k]);
+      let cloth = 0, far = 0;
+      for (let v = 0; v < occ.sk.n; v++) {
+        const i = occ.skin[v], p = [0, 1, 2].map((k) => occ.sk.rest[v * 3 + k]);
+        if (i < 0) { cloth++; expect(on, `vertex ${v} at ${p}`).toBe(true); expect(topCovers(p[0], p[1], p[2]) || p[1] < TOP.hem + 0.002, `vertex ${v} at ${p}`).toBe(true); continue; }
+        far = Math.max(far, Math.hypot(at(i, 0) - p[0], at(i, 1) - p[1], at(i, 2) - p[2]));
+      }
+      expect(far).toBeLessThan(0.008);
+      if (on) expect(cloth).toBeGreaterThan(3000); else expect(cloth).toBe(0);
+    });
+  }
 });

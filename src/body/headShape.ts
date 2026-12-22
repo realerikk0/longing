@@ -40,13 +40,13 @@ const X: V3 = [1, 0, 0], Y: V3 = [0, 1, 0], Z: V3 = [0, 0, 1];
 // (it starts a little above the bottom of the chin, inside the chin's own roundness: a loft's
 // distances are poor about its pointed end, and blended there it would hang a drop under the chin)
 const SKULL = makeLoft([0, 0, 0], Y, X, Z, 0.004, 0.228, [
-  [0.000, 0, 0.062, 0.0185, 0.0185, 0.0100, 0.0200, 2.0, 2.0],
-  [0.012, 0, 0.0515, 0.0295, 0.0295, 0.0210, 0.0290, 2.0, 2.2],
-  [0.030, 0, 0.029, 0.0465, 0.0465, 0.0450, 0.0410, 2.0, 2.6],
-  [0.045, 0, 0.022, 0.0555, 0.0555, 0.0550, 0.0480, 2.05, 2.6],
-  [0.060, 0, 0.019, 0.0608, 0.0608, 0.0605, 0.0610, 2.15, 2.4],
-  [0.080, 0, 0.016, 0.0645, 0.0645, 0.0655, 0.0730, 2.3, 2.1],
-  [0.100, 0, 0.010, 0.0672, 0.0672, 0.0740, 0.0820, 2.3, 2.0],
+  [0.000, 0, 0.062, 0.0140, 0.0140, 0.0100, 0.0200, 2.0, 2.0],
+  [0.012, 0, 0.0515, 0.0268, 0.0268, 0.0210, 0.0290, 2.0, 2.2],
+  [0.030, 0, 0.029, 0.0448, 0.0448, 0.0450, 0.0410, 2.0, 2.6],
+  [0.045, 0, 0.022, 0.0543, 0.0543, 0.0550, 0.0480, 2.05, 2.6],
+  [0.060, 0, 0.019, 0.0594, 0.0594, 0.0605, 0.0610, 2.15, 2.4],
+  [0.080, 0, 0.016, 0.0628, 0.0628, 0.0655, 0.0730, 2.3, 2.1],
+  [0.100, 0, 0.010, 0.0664, 0.0664, 0.0740, 0.0820, 2.3, 2.0],
   [0.120, 0, 0.000, 0.0715, 0.0715, 0.0870, 0.0880, 2.3, 2.0],
   [0.140, 0, -0.006, 0.0765, 0.0765, 0.0920, 0.0880, 2.25, 2.0],
   [0.170, 0, -0.006, 0.0765, 0.0765, 0.0920, 0.0880, 2.1, 2.0],
@@ -67,26 +67,26 @@ export const FACE = {
   /** the lids lie over it: their half-axes */
   lidRad: [0.0197, 0.0147, 0.0134] as V3,
   /** the iris and the pupil: radius */
-  iris: 0.00605, pupil: 0.0021,
+  iris: 0.006050, pupil: 0.0023,
   /**
    * The corners of the eye, from the middle of the eye (where the pupil is when it looks
    * straight ahead) as seen from the front: inner, outer. The outer one is the higher by some
    * 8 degrees, and the line between them passes under the pupil: the upper lid's edge is 4 mm
    * over the pupil, the lower one's 5 mm under it, so the upper lid covers the top of the iris.
    */
-  canthus: [[-0.0139, -0.0026], [0.0145, 0.0007]] as [number, number][],
+  canthus: [[-0.0140, -0.0030], [0.0156, 0.0006]] as [number, number][],
   /** how far the upper lid arches over the line between the corners, and the lower one sags under it */
-  lidUp: 0.0057, lidDown: 0.0046,
+  lidUp: 0.0056, lidDown: 0.0046,
   /** the line the lips meet on: its height at the middle, how far it rises to the corners; half its width */
-  mouthY: 0.0362, mouthRise: 0.0010, mouthHalf: 0.0225,
+  mouthY: 0.0362, mouthRise: 0.0022, mouthHalf: 0.0216,
   /** the red of the lips at the middle: how high the upper lip, how deep the lower */
-  lipUp: 0.0082, lipDown: 0.0100,
+  lipUp: 0.0076, lipDown: 0.0094,
   /** a nostril */
-  nostril: [0.0060, 0.0620, 0.0850] as V3,
+  nostril: [0.0074, 0.0612, 0.0850] as V3,
   /** under the nose */
   subnasale: [0, 0.0570, 0.0863] as V3,
   /** the eyebrow: its inner end, its peak, its tail (x, y), and half its width at each */
-  brow: [[0.0165, 0.1215, 0.0029], [0.0400, 0.1250, 0.0024], [0.0535, 0.1228, 0.0005]] as number[][],
+  brow: [[0.0155, 0.1212, 0.0027], [0.0385, 0.1246, 0.0022], [0.0525, 0.1222, 0.0006]] as number[][],
   /** the middle of the ear */
   ear: [0.0730, 0.0980, -0.0100] as V3,
 };
@@ -164,6 +164,9 @@ export function browInside(x: number, y: number): number {
 const bell = (...d: number[]) => { let s = 0; for (const v of d) s += v * v; return Math.exp(-s); };
 const ss = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
+/** how far the red of the lips stands out: what of it the mesh carries, and what is drawn on top (skinMaterial.ts), metres */
+export const LIP_MESH = 0.0021, LIP_DRAWN = 0.0010;
+
 /** what the skin of the face rises (+) or sinks (-) by, over the form under it: lips, the groove over them, the fold of the lid */
 function relief(x: number, y: number, z: number): number {
   if (z < 0.045 || y > 0.160 || x > 0.06) return 0;
@@ -176,8 +179,8 @@ function relief(x: number, y: number, z: number): number {
       // level off: a round valley and not a crease, which the face's mesh (2 mm) cannot hold: it
       // came out as a row of teeth. The line itself is painted (skinMaterial.ts).
       const roll = (t: number, c: number) => c * Math.cos(0.5 * Math.PI * t) ** 2 + (1 - c) * Math.sin(Math.PI * t) ** 2;
-      if (y >= m && y < top) h += 0.0030 * tp * roll((y - m) / Math.max(top - m, 1e-4), 0.40);
-      if (y < m && y > bot) h += 0.0030 * tp * roll((m - y) / Math.max(m - bot, 1e-4), 0.40);
+      if (y >= m && y < top) h += LIP_MESH * tp * roll((y - m) / Math.max(top - m, 1e-4), 0.62);
+      if (y < m && y > bot) h += LIP_MESH * tp * roll((m - y) / Math.max(m - bot, 1e-4), 0.62);
     }
     const reach = ss(FACE.mouthHalf + 0.0015, FACE.mouthHalf - 0.004, x);
     h -= 0.0006 * reach * Math.exp(-(((y - m) / 0.0026) ** 2));
@@ -200,7 +203,7 @@ function relief(x: number, y: number, z: number): number {
 // ---- the ear ----------------------------------------------------------------------
 // A plate that stands off the side of the head, hollowed on its outer face, with a lobe.
 const EAR = (() => {
-  const tilt = (12 * Math.PI) / 180, flare = (10 * Math.PI) / 180;
+  const tilt = (12 * Math.PI) / 180, flare = (4 * Math.PI) / 180;
   // its axes: across its thickness, up along it, back along it
   const up: V3 = [0, Math.cos(tilt), -Math.sin(tilt)];
   const back: V3 = [Math.sin(flare), -Math.sin(tilt) * Math.cos(flare), -Math.cos(tilt) * Math.cos(flare)];
@@ -225,8 +228,7 @@ function sdEar(x: number, y: number, z: number): number {
 }
 
 /** how a nostril is turned from straight fore and aft (its front end toward the middle) */
-export const NOSTRIL_TURN = (25 * Math.PI) / 180;
-const NOSTRIL_COS = Math.cos(NOSTRIL_TURN), NOSTRIL_SIN = Math.sin(NOSTRIL_TURN);
+export const NOSTRIL_TURN = (32 * Math.PI) / 180;
 
 /** the head on its own, in its frame (x >= 0) */
 function head(x: number, y: number, z: number): number {
@@ -239,27 +241,24 @@ function head(x: number, y: number, z: number): number {
     // the cheek: full under the eye, falling away to the jaw
     d = smin(d, sdEllipsoid(x - 0.0340, y - 0.0760, z - 0.0490, 0.0210, 0.0220, 0.0225), 0.022);
     // the chin: a low, broad round
-    d = smin(d, sdEllipsoid(x, y - 0.0130, z - 0.0675, 0.0185, 0.0120, 0.0115), 0.014);
+    d = smin(d, sdEllipsoid(x, y - 0.0130, z - 0.0675, 0.0165, 0.0120, 0.0115), 0.016);
     // (and the floor of the mouth behind it, which runs up and back to the throat without a step)
     d = smin(d, sdEllipsoid(x, y - 0.0185, z - 0.0440, 0.0210, 0.0135, 0.0190), 0.014);
     // The nose: a low, narrow ridge that widens downward, a tip that is wider than it is
     // high, a wing each side (the other side's too, where they melt together) and the
     // pillar between the nostrils; the nostrils are hollowed out from below.
-    const ridge = sdRoundCone(x, y, z, [0, 0.1090, 0.0795], [0, 0.0735, 0.0935], 0.0036, 0.0052);
-    let nose = smin(ridge, sdEllipsoid(x, y - 0.0668, z - 0.0950, 0.0068, 0.0060, 0.0072), 0.008);
+    const ridge = sdRoundCone(x, y, z, [0, 0.1090, 0.0785], [0, 0.0740, 0.0928], 0.0040, 0.0048);
+    let nose = smin(ridge, sdEllipsoid(x, y - 0.0676, z - 0.0952, 0.0056, 0.0054, 0.0064), 0.009);
     // (what stands between the ridge and the face behind it: without it there is a void inside the nose)
-    nose = smin(nose, sdRoundCone(x, y, z, [0, 0.1040, 0.0770], [0, 0.0700, 0.0868], 0.0050, 0.0068), 0.006);
+    nose = smin(nose, sdRoundCone(x, y, z, [0, 0.1040, 0.0765], [0, 0.0700, 0.0862], 0.0052, 0.0066), 0.008);
     nose = smin(nose, sdRoundCone(x, y, z, [0, 0.0648, 0.0940], [0, 0.0606, 0.0845], 0.0030, 0.0034), 0.004);
-    d = smin(d, nose, 0.010);
+    d = smin(d, nose, 0.0125);
     // The wings are joined on more sharply than the rest, so that a crease runs round each of
     // them where it meets the cheek, and a shallower one between it and the tip.
-    d = smin(d, sdEllipsoid(x - 0.0100, y - 0.0622, z - 0.0808, 0.0060, 0.0060, 0.0088), 0.0075);
-    d = smin(d, sdEllipsoid(x + 0.0100, y - 0.0622, z - 0.0808, 0.0060, 0.0060, 0.0088), 0.0075);
-    // The nostrils: long hollows in the underside, between the pillar and the wings, that
-    // run toward the tip and toward each other.
-    const n = FACE.nostril, nx = x - n[0], nz = z - n[2];
-    // (the hollows keep off the middle: where the two met over the pillar they left a void inside the nose)
-    d = smax(d, -Math.max(sdEllipsoid(nx * NOSTRIL_COS + nz * NOSTRIL_SIN, y - n[1], nz * NOSTRIL_COS - nx * NOSTRIL_SIN, 0.0024, 0.0028, 0.0038), 0.0030 - x), 0.0040);
+    d = smin(d, sdEllipsoid(x - 0.0088, y - 0.0632, z - 0.0818, 0.0044, 0.0052, 0.0080), 0.0080);
+    d = smin(d, sdEllipsoid(x + 0.0088, y - 0.0632, z - 0.0818, 0.0044, 0.0052, 0.0080), 0.0080);
+    // (The nostrils are too small to be hollowed out of a mesh of this fineness: they are shallow
+    // dimples, below, and the dark in them is drawn: skinMaterial.ts.)
     const e = FACE.eye;
     d = smax(d, -sdEllipsoid(x - 0.0168, y - (e[1] + 0.0003), z - (e[2] + 0.0200), 0.0060, 0.0080, 0.0060), 0.007);
     // the lids, over the eyeball

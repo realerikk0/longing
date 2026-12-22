@@ -2,10 +2,11 @@ import * as THREE from 'three';
 import { TOP } from '../body/upperMesh';
 import { ARM_A, ARM_F, ARM_P, FORE, JOINT, UPPER_ARM } from '../body/upperShape';
 import { Skinned, type UpperRig } from '../body/upperBody';
-import { topNet } from '../body/upperMesh';
-import { sdfUpper } from '../body/upperShape';
+import { made } from '../body/prebuilt';
+import { makeTop } from '../body/upperMesh';
 
-// The knitted top: a fine plain knit, ribbed at the neck and the cuffs.
+// The knitted top: a fine knit in broad, soft ribs that run up the trunk and along the sleeves,
+// with a closer ribbing at the neck and the cuffs.
 //
 // Its mesh is the figure a little way out from the skin (body/upperMesh.ts), moved by the same
 // bones. Everything of the knit is worked out per pixel from where the pixel lies on the figure
@@ -20,6 +21,8 @@ const WALE = 0.0015, COURSE = 0.0011;
 /** wales round the trunk and round a sleeve: whole numbers, so the knit closes on itself */
 const R_TRUNK = 0.125, R_SLEEVE = 0.04, R_NECK = 0.09;
 const round = (r: number, w: number) => Math.round((2 * Math.PI * r) / w);
+/** a rib of the body of the top */
+const RIB = 0.0056;
 const N_TRUNK = round(R_TRUNK, WALE), N_SLEEVE = round(R_SLEEVE, WALE), N_NECK = 2 * Math.round(round(R_NECK, WALE) / 2);
 
 const PARS = /* glsl */ `
@@ -80,14 +83,23 @@ void knitAt() {
 
   // a seam where the sleeve is set in, and where the ribbing is joined on
   float metre = length(fwidth(vRest)) / max(fwidth(vArm), 1e-6);
-  float seam = 1.0 - smoothstep(0.0006, 0.0018, abs(vArm - 0.5) * metre);
+  float px = length(fwidth(vRest));
+  float seam = (1.0 - smoothstep(0.0005 + px * 0.5, 0.0022 + px, abs(vArm - 0.5) * metre)) * 0.55;
   float join = (1.0 - smoothstep(0.0, 0.0012, abs(neck - ${f(TOP.band)}))) + (sleeve ? 1.0 - smoothstep(0.0, 0.0012, abs(cuff - ${f(TOP.cuffBand)})) : 0.0);
 
-  float hp = ${f(0.00022)} * plain * fine, hr = ${f(0.0009)} * ribbed * fineRib + 0.0004;
+  // the ribs of the top itself: four or five wales up, a narrow furrow between (they bend round
+  // the figure and draw together at the waist, and so show how it is shaped)
+  float rx = sleeve ? st.x * ${f(round(R_SLEEVE, RIB) / N_SLEEVE)} : st.x * ${f(round(R_TRUNK, RIB) / N_TRUNK)};
+  float fr = abs(fract(rx) - 0.5) * 2.0, rw = fwidth(rx);
+  float broad = 1.0 - smoothstep(0.20, 0.46, rw);
+  float furrow = smoothstep(0.42 - rw, 1.0, fr);
+  furrow *= furrow;
+
+  float hp = ${f(0.00016)} * plain * fine - ${f(0.00060)} * furrow * broad, hr = ${f(0.0009)} * ribbed * fineRib + 0.0004;
   knitH = mix(hp, hr, rib) - 0.0004 * max(seam, min(join, 1.0));
   // (between the stitches less light comes back; where they are too small to see, the mean of that)
-  float sp = mix(0.9, 0.78 + 0.22 * plain, fine), sb = mix(0.86, 0.68 + 0.32 * ridge, fineRib);
-  knitShade = mix(sp, sb, rib) * (1.0 - 0.25 * max(seam, min(join, 1.0)));
+  float sp = mix(0.92, 0.80 + 0.20 * plain, fine) * mix(0.96, 1.0 - 0.17 * furrow, broad), sb = mix(0.86, 0.68 + 0.32 * ridge, fineRib);
+  knitShade = mix(sp, sb, rib) * (1.0 - 0.20 * max(seam, min(join, 1.0)));
 }
 `;
 
@@ -98,7 +110,7 @@ const swap = (src: string, what: string, by: string) => {
 
 export function makeTopMaterial(): THREE.MeshPhysicalMaterial {
   const m = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color('#c9c1b2'),
+    color: new THREE.Color('#cdc6bb'),
     roughness: 0.92,
     metalness: 0,
     sheen: 0.5,
@@ -120,29 +132,8 @@ reflectedLight.indirectDiffuse *= vOpen;
 reflectedLight.indirectSpecular *= vOpen;
 reflectedLight.directDiffuse *= mix(0.6, 1.0, vOpen);`);
   };
-  m.customProgramCacheKey = () => 'top-v2';
+  m.customProgramCacheKey = () => 'top-v4';
   return m;
-}
-
-/**
- * How open to the room each vertex of the top is, at rest (0..1): little in the armpit, under
- * the bust, inside the elbow. From how much room there is over the cloth a finger's breadth,
- * a hand's breadth and a span out.
- */
-function openness(sk: Skinned): Float32Array {
-  const out = new Float32Array(sk.n);
-  const reach = [0.012, 0.035, 0.08], share = [0.3, 0.35, 0.35];
-  for (let v = 0; v < sk.n; v++) {
-    const x = sk.rest[v * 3], y = sk.rest[v * 3 + 1], z = sk.rest[v * 3 + 2];
-    let o = 0;
-    for (let k = 0; k < 3; k++) {
-      const d = reach[k];
-      const free = sdfUpper(Math.abs(x + sk.restN[v * 3] * d), y + sk.restN[v * 3 + 1] * d, z + sk.restN[v * 3 + 2] * d, TOP.bridge) - TOP.thick;
-      o += share[k] * Math.min(1, Math.max(0, free / d));
-    }
-    out[v] = 0.3 + 0.7 * o;
-  }
-  return out;
 }
 
 /** the top as it is drawn: its mesh, moved by the bones above the waist */
@@ -154,7 +145,7 @@ export class Top {
   private shownAt = -1;
 
   constructor(rig: UpperRig) {
-    const sk = this.sk = new Skinned(topNet());
+    const { net, open } = made('top', makeTop), sk = this.sk = new Skinned(net);
     sk.skin(rig, true);
     const g = new THREE.BufferGeometry();
     this.pos = new THREE.BufferAttribute(sk.pos.slice(), 3).setUsage(THREE.DynamicDrawUsage);
@@ -163,17 +154,12 @@ export class Top {
     g.setAttribute('normal', this.nrm);
     g.setAttribute('aRest', new THREE.BufferAttribute(sk.rest, 3));
     g.setAttribute('aArm', new THREE.BufferAttribute(sk.arm, 1));
-    g.setAttribute('aOpen', new THREE.BufferAttribute(openness(sk), 1));
+    g.setAttribute('aOpen', new THREE.BufferAttribute(open, 1));
     g.setIndex(new THREE.BufferAttribute(sk.indices, 1));
     this.mesh = new THREE.Mesh(g, makeTopMaterial());
     this.mesh.frustumCulled = false;
     this.mesh.castShadow = true;
     this.mesh.receiveShadow = true;
-  }
-
-  /** where its vertices are in the picture now (what the rays are sent against) */
-  get shown(): Float32Array {
-    return this.pos.array as Float32Array;
   }
 
   /** bring the picture to where the top stood `at` of the way from the step before the last to the last; `moved`: it has been skinned anew */

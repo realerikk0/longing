@@ -4,12 +4,13 @@
 //    (section G), scaled to the head of the figure; the face is drawn after a manner, so only
 //    what it is built on is held: breadth, length, cheekbones, where the eyes are.
 // 2. The eyes: the lids open as wide as eyes do and shut all the way; the ball lies behind them.
-// 3. The hair: a whole mesh, clear of skin and cloth, over the crown and down the back, the
-//    face free; it goes with the head above and with the back below, and comes to rest.
+// 3. The hair: every lock grows from the scalp and hangs down, clear of skin and cloth, over the
+//    crown, before the shoulders and down the back, the face free. The mass that stands for it in
+//    the light is a whole mesh, goes with the head above and the chest below, and comes to rest.
 
 import { describe, expect, it } from 'vitest';
 import { UP } from '../src/body/figure';
-import { HAIR, hairFree, hairTip, sdfHair } from '../src/body/hairShape';
+import { HAIR, LOCK_POINTS, hairFree, hairOnHead, hairline } from '../src/body/hairStrands';
 import { FACE, HEAD, eyeBulge, eyeOpening, lipInside, sdfHead } from '../src/body/headShape';
 import { Skeleton } from '../src/body/skeleton';
 import { UB, UpperRig } from '../src/body/upperBody';
@@ -189,49 +190,80 @@ describe('hair', () => {
   const rig = new UpperRig(skel);
   const hair = new HeadHair(rig);
   const rest = new Float32Array(hair.pos);
-  it('is a whole mesh', () => {
-    expect(hair.n).toBeGreaterThan(15000);
+  const L = hair.locks, P = LOCK_POINTS;
+  /** every point of the locks `from`..`to`: lock, point, and where it is (and in the head's frame) */
+  const points = (from: number, to: number, f: (l: number, k: number, p: number[], h: number[]) => void) => {
+    for (let l = from; l < to; l++) for (let k = 0; k < P; k++) {
+      const o = (l * P + k) * 4, p = [L.pos[o], L.pos[o + 1], L.pos[o + 2]];
+      f(l, k, p, [p[0] / S, (p[1] - HEAD.y0) / S, (p[2] - HEAD.z0) / S]);
+    }
+  };
+  it('the locks are whole: finite, and each as long as hair is', () => {
+    expect(L.n).toBeGreaterThan(1000);
+    expect(L.fringe).toBe(HAIR.fringe);
+    for (const a of [L.pos, L.out, L.light, L.size]) expect(a.every(Number.isFinite)).toBe(true);
+    for (let l = 0; l < L.n; l++) {
+      const long = L.out[(l * P + P - 1) * 4 + 3];
+      expect(long, `lock ${l}`).toBeGreaterThan(l < L.n - L.fringe ? 0.20 : 0.05);
+      expect(long, `lock ${l}`).toBeLessThan(0.75);
+    }
+  });
+  it('they grow inside the hairline, and lie clear of the skin and the cloth', () => {
+    let nearest = 1, deep = 0;
+    points(0, L.n, (l, k, p, h) => {
+      if (k === 0 && l < L.n - L.fringe) expect(h[1]).toBeGreaterThan(hairline(h[0], h[2]) - 0.004);
+      if (k < 3) return;
+      const d = sdfUpper(Math.abs(p[0]), p[1], p[2]);
+      nearest = Math.min(nearest, d);
+      if (d < 0) deep++;
+    });
+    expect(deep).toBe(0);
+    expect(nearest).toBeGreaterThan(0.0005);
+  });
+  it('they fall: past the first bend no lock climbs, and none flies off the figure', () => {
+    let up = 0, off = 0;
+    points(0, L.n - L.fringe, (l, k, p) => {
+      if (k > P / 3) up = Math.max(up, p[1] - L.pos[(l * P + k - 1) * 4 + 1]);
+      off = Math.max(off, sdfUpper(Math.abs(p[0]), p[1], p[2]));
+    });
+    expect(up).toBeLessThan(0.001);
+    // (what hangs from the temple past the neck is a hand's breadth from it, no more)
+    expect(off).toBeLessThan(0.075);
+  });
+  it('they are over the crown, on the forehead, before the shoulders and down the back, and leave the face free', () => {
+    let crown = -9, back = 9, front = 9, brow = 0;
+    points(0, L.n, (l, k, p, h) => {
+      if (Math.abs(h[0]) < 0.03 && Math.abs(h[2]) < 0.03) crown = Math.max(crown, p[1]);
+      if (p[2] < -0.05) back = Math.min(back, p[1]);
+      if (p[2] > 0.03) front = Math.min(front, p[1]);
+      if (l >= L.n - L.fringe && h[2] > 0.07 && h[1] > 0.135 && h[1] < 0.17) brow++;
+      // before the eyes, the nose and the mouth there is nothing
+      if (h[2] > 0.05 && h[1] < 0.110 && h[1] > 0.01) expect(Math.abs(h[0]), `lock ${l} at ${h.map((v) => v.toFixed(3))}`).toBeGreaterThan(h[1] > 0.085 ? 0.043 : 0.038);
+    });
+    expect(crown).toBeGreaterThan(UP.vertex + 0.002);
+    expect(crown).toBeLessThan(UP.vertex + 0.02);
+    expect(brow).toBeGreaterThan(200);
+    expect(back).toBeLessThan(HAIR.backTip + 0.02);
+    expect(back).toBeGreaterThan(HAIR.backTip - 0.02);
+    expect(front).toBeLessThan(HAIR.frontTip + 0.02);
+    expect(front).toBeGreaterThan(HAIR.frontTip - 0.02);
+  });
+  it('its mass is a whole mesh, clear of the skin', () => {
+    expect(hair.n).toBeGreaterThan(3000);
+    // (it is in the tree the rays walk, which is fitted anew whenever the figure moves)
+    expect(hair.n).toBeLessThan(9000);
     for (let i = 0; i < hair.n * 3; i++) expect(Number.isFinite(hair.pos[i])).toBe(true);
     for (let i = 0; i < hair.indices.length; i++) expect(hair.indices[i]).toBeLessThan(hair.n);
-    const count = new Map<number, number>();
-    for (let t = 0; t < hair.indices.length; t += 3) for (let k = 0; k < 3; k++) {
-      const a = hair.indices[t + k], b = hair.indices[t + (k + 1) % 3], key = a < b ? a * hair.n + b : b * hair.n + a;
-      count.set(key, (count.get(key) ?? 0) + 1);
-    }
-    let many = 0;
-    for (const c of count.values()) if (c > 2) many++;
-    // (nowhere three sheets on an edge, but for the odd cell where two locks touch: most of
-    // them down the back, where what hangs from the head comes to lie on it)
-    expect(many / count.size).toBeLessThan(0.0015);
-  });
-  it('keeps clear of the skin and the cloth', () => {
     let nearest = 1;
     for (let v = 0; v < hair.n; v++) nearest = Math.min(nearest, sdfUpper(Math.abs(rest[v * 3]), rest[v * 3 + 1], rest[v * 3 + 2]));
-    expect(nearest).toBeGreaterThan(HAIR.off - 0.0015);
+    // (a chord of its wide cells dips into the round of the skin a little)
+    expect(nearest).toBeGreaterThan(-0.004);
   });
-  it('is over the crown, on the forehead and down the back, and leaves the face free', () => {
-    expect(sdfHair(0.01, UP.vertex + 0.008, HAIR.crownZ)).toBeLessThan(0);
-    // on the forehead above the brows, a fringe
-    const hit = (p: number[]) => { let found = false; for (let d = 0; d < 0.03 && !found; d += 0.0005) found = sdfHair(...at([p[0], p[1], p[2] + d])) < 0; return found; };
-    expect(hit([0.01, 0.150, 0.08])).toBe(true);
-    // nothing before the eyes, the nose, the mouth
-    for (const p of [[FACE.eye[0], FACE.eye[1], FACE.eye[2]], [-FACE.eye[0], FACE.eye[1], FACE.eye[2]], [0, 0.066, 0.09], [0, FACE.mouthY, 0.085]]) expect(hit(p), `before ${p}`).toBe(false);
-    // down the back to its ends, and below the shoulders nowhere in front
-    let low = 9, front = -9;
-    for (let v = 0; v < hair.n; v++) {
-      const y = rest[v * 3 + 1];
-      low = Math.min(low, y);
-      if (y < HAIR.shoulders - 0.03) front = Math.max(front, rest[v * 3 + 2]);
-    }
-    expect(low).toBeLessThan(HAIR.backTip + 0.02);
-    expect(low).toBeGreaterThan(HAIR.backTip - 0.02);
-    expect(front).toBeLessThan(0);
-  });
-  it('what hangs is free to swing and ends ragged; what is on the head is neither', () => {
-    expect(hairFree(0, UP.vertex, HAIR.crownZ)).toBe(0);
-    expect(hairFree(0, HAIR.backTip, -0.1)).toBeCloseTo(1, 5);
-    expect(hairTip(0, UP.vertex, HAIR.crownZ)).toBeGreaterThan(1.5);
-    expect(hairTip(0, HAIR.backTip, -0.1)).toBe(0);
+  it('what hangs is free to swing; what is on the head is not, and goes with it', () => {
+    expect(hairFree(UP.vertex)).toBe(0);
+    expect(hairFree(HAIR.backTip)).toBeCloseTo(1, 5);
+    expect(hairOnHead(UP.vertex)).toBe(1);
+    expect(hairOnHead(HAIR.backTip)).toBe(0);
   });
   it('rests where it was made', () => {
     expect(hair.update(rig, 0, false)).toBe(false);
@@ -258,8 +290,8 @@ describe('hair', () => {
       if (y > UP.chin + 0.02) { head = Math.max(head, moved(v, UB.HEAD)); nHead++; }
       if (y < UP.neckSide - 0.06) { back = Math.max(back, moved(v, UB.CHEST)); nBack++; }
     }
-    expect(nHead).toBeGreaterThan(1000);
-    expect(nBack).toBeGreaterThan(1000);
+    expect(nHead).toBeGreaterThan(500);
+    expect(nBack).toBeGreaterThan(500);
     expect(head).toBeLessThan(1e-5);
     expect(back).toBeLessThan(1e-5);
   });

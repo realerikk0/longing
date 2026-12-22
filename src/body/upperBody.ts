@@ -40,7 +40,7 @@ export interface ArmPose {
 /** how the arms are carried when nothing is asked of them */
 export function easyArm(): ArmPose {
   const d = Math.PI / 180;
-  return { down: 21 * d, fwd: 2 * d, twist: 0.1, elbow: 13 * d, turn: 0.1, wrist: 3 * d, curl: [0, -0.04, -0.02, 0.02, 0.06] };
+  return { down: 25 * d, fwd: 3 * d, twist: 0.14, elbow: 17 * d, turn: 0.14, wrist: 4 * d, curl: [0.02, -0.20, -0.15, -0.09, -0.02] };
 }
 
 const axisQ = (a: V3, ang: number): Q => { const s = Math.sin(ang / 2); return [a[0] * s, a[1] * s, a[2] * s, Math.cos(ang / 2)]; };
@@ -102,8 +102,8 @@ export class UpperRig {
       const a = s * ARM_BONES, p = this.arm[s];
       const side = (q: Q) => (s ? mirrorQ(q) : q);
       // (an arm that hangs lower takes its shoulder down a little with it)
-      local[UB.CLAV + a] = side(qz(-0.1 * p.down));
-      local[UB.UPPER + a] = side(qmul(qmul(qx(-p.fwd), qz(-0.9 * p.down)), axisQ(ARM_A, p.twist)));
+      local[UB.CLAV + a] = side(qz(-0.2 * p.down));
+      local[UB.UPPER + a] = side(qmul(qmul(qx(-p.fwd), qz(-0.8 * p.down)), axisQ(ARM_A, p.twist)));
       local[UB.FORE + a] = side(axisQ(back_, p.elbow));
       local[UB.TWIST + a] = side(axisQ(ARM_A, p.turn));
       local[UB.HAND + a] = side(axisQ(palm_, p.wrist));
@@ -261,11 +261,11 @@ export class Skinned {
     const n = this.n = net.n;
     this.rest = net.pos; this.restN = net.nrm; this.indices = net.indices;
     this.pos = new Float32Array(n * 3); this.prevPos = new Float32Array(n * 3); this.nrm = new Float32Array(n * 3);
-    this.wIdx = new Uint8Array(n * 4); this.wVal = new Float32Array(n * 4);
-    this.arm = new Float32Array(n);
+    this.wIdx = net.bones?.wIdx ?? new Uint8Array(n * 4); this.wVal = net.bones?.wVal ?? new Float32Array(n * 4);
+    this.arm = net.bones?.arm ?? new Float32Array(n);
     this.solo = new Int8Array(n);
     for (let v = 0; v < n; v++) {
-      this.arm[v] = weigh(net.pos[v * 3], net.pos[v * 3 + 1], net.pos[v * 3 + 2], this.wIdx, this.wVal, v * 4);
+      if (!net.bones) this.arm[v] = weigh(net.pos[v * 3], net.pos[v * 3 + 1], net.pos[v * 3 + 2], this.wIdx, this.wVal, v * 4);
       this.solo[v] = this.wVal[v * 4 + 1] > 0 ? -1 : this.wIdx[v * 4];
     }
   }

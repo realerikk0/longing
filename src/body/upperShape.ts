@@ -222,14 +222,14 @@ const X: V3 = [1, 0, 0], Y: V3 = [0, 1, 0], Z: V3 = [0, 0, 1];
     [y.acromion, 0, -0.0190, 0.1650 * W, 0.1650 * W, 0.0500 * W, 0.0670 * W, 2, 2],
     [y.acromion + 0.4 * (y.neckSide - y.acromion), 0, -0.0200, 0.1200 * W, 0.1200 * W, 0.0500 * W, 0.0600 * W, 2, 2],
     [y.acromion + 0.75 * (y.neckSide - y.acromion), 0, -0.0200, 0.0820 * W, 0.0820 * W, 0.0500 * W, 0.0555 * W, 2, 2],
-    [y.neckSide, 0, -0.0200, 0.0615 * W, 0.0615 * W, 0.0500 * W, 0.0520 * W, 2, 2],
+    [y.neckSide, 0, -0.0200, 0.0585 * W, 0.0585 * W, 0.0490 * W, 0.0520 * W, 2, 2],
     // the neck: it leans forward as it rises, and ends inside the head
     // (its front stands well behind the chin: the chin is 14 mm behind the root of the nose,
     // and under it the jaw runs back some 35 mm to the throat)
-    [y.neckSide + 0.025 * LEN, 0, -0.0175, 0.0535 * W, 0.0535 * W, 0.0490 * W, 0.0500 * W, 2, 2],
-    [y.neckSide + 0.055 * LEN, 0, -0.0140, 0.0480 * W, 0.0480 * W, 0.0488 * W, 0.0498 * W, 2, 2],
-    [y.chin + 0.050 * LEN, 0, -0.0085, 0.0480 * W, 0.0480 * W, 0.0488 * W, 0.0498 * W, 2, 2],
-    [y.chin + 0.110 * LEN, 0, -0.0040, 0.0480 * W, 0.0480 * W, 0.0488 * W, 0.0498 * W, 2, 2],
+    [y.neckSide + 0.025 * LEN, 0, -0.0175, 0.0512 * W, 0.0512 * W, 0.0482 * W, 0.0502 * W, 2, 2],
+    [y.neckSide + 0.055 * LEN, 0, -0.0140, 0.0466 * W, 0.0466 * W, 0.0480 * W, 0.0500 * W, 2, 2],
+    [y.chin + 0.050 * LEN, 0, -0.0085, 0.0467 * W, 0.0467 * W, 0.0482 * W, 0.0500 * W, 2, 2],
+    [y.chin + 0.110 * LEN, 0, -0.0040, 0.0470 * W, 0.0470 * W, 0.0484 * W, 0.0500 * W, 2, 2],
   ];
   const top = y.chin + 0.110 * LEN;
   const trunk = makeLoft([0, 0, 0], Y, X, Z, H.waist - 0.03, top, keys, 0, 0.02 * LEN);
@@ -268,7 +268,7 @@ const ARM0 = core.length;
 {
   const s = JOINT.shoulder, e = JOINT.elbow;
   // the cap of the shoulder
-  core.push(ball(add(s, ARM_P, 0.004), [0.045 * W, 0.046 * W, 0.045 * W], 0.04));
+  core.push(ball(add(s, ARM_P, 0.001), [0.0425 * W, 0.044 * W, 0.0435 * W], 0.04));
   // Sections down the arm, shoulder to wrist: centre (p, f); radius outward, inward, forward,
   // back. One shape for the whole of it: it is straight at rest, and what bends it is the
   // skinning. Round below the elbow, flat and turned on edge at the wrist.
@@ -276,9 +276,9 @@ const ARM0 = core.length;
   // (the slim build: the upper arm gives the most, the elbow next to nothing, the forearm and the wrist nothing)
   const A1 = built(1, 0.915) * W, A2 = built(1, 0.95) * W, A3 = built(1, 0.985) * W;
   const arm = [
-    [-0.040 * LEN, 0, 0, 0.044 * W, 0.040 * W, 0.044 * W, 0.044 * W],
-    [0.000 * LEN, 0, 0, 0.046 * W, 0.040 * W, 0.045 * W, 0.045 * W],
-    [0.074 * LEN, 0, 0, 0.0415 * A1, 0.0385 * A1, 0.0435 * A1, 0.0440 * A1],
+    [-0.040 * LEN, 0, 0, 0.0405 * W, 0.040 * W, 0.0425 * W, 0.0430 * W],
+    [0.000 * LEN, 0, 0, 0.0425 * W, 0.040 * W, 0.0435 * W, 0.0440 * W],
+    [0.074 * LEN, 0, 0, 0.0400 * A1, 0.0385 * A1, 0.0435 * A1, 0.0440 * A1],
     [0.138 * LEN, 0, 0.001, 0.0375 * A1, 0.0370 * A1, 0.0420 * A1, 0.0425 * A1],
     [0.198 * LEN, 0, 0, 0.0345 * A2, 0.0345 * A2, 0.0355 * A2, 0.0365 * A2],
     [U, 0, -0.001, 0.0360 * A3, 0.0360 * A3, 0.0305 * A3, 0.0330 * A3],
@@ -326,7 +326,7 @@ const JOINT_K = 0.0016 * HS;
  * of the chest: a ridge from the pit of the throat out toward the tip of the shoulder, proud
  * by a few millimetres at its inner end and running out to nothing at the outer one.
  */
-const CLAV = { x0: 0.017 * W, x1: 0.150 * W, y0: UP.suprasternale + 0.006, y1: UP.acromion + 0.004, bow: 0.005, rise: 0.0030, half: 0.0072 };
+const CLAV = { x0: 0.017 * W, x1: 0.150 * W, y0: UP.suprasternale + 0.006, y1: UP.acromion + 0.026, bow: -0.004, rise: 0.0036, half: 0.0085 };
 function collar(x: number, y: number, z: number): number {
   if (y < CLAV.y0 - 0.05 || y > CLAV.y0 + 0.05 || z < -0.02 || x > CLAV.x1 + 0.03) return 0;
   const front = Math.min(1, Math.max(0, (z + 0.015) / 0.02));

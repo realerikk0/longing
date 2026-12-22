@@ -14,6 +14,8 @@ export interface NetMesh {
   pos: Float32Array;
   nrm: Float32Array;
   indices: Uint32Array;
+  /** the bones its vertices follow, where that is known already (Skinned of upperBody.ts) */
+  bones?: { wIdx: Uint8Array; wVal: Float32Array; arm: Float32Array };
 }
 
 export interface NetOptions {
@@ -59,7 +61,9 @@ export function surfaceNet(sdf: (x: number, y: number, z: number) => number, opt
     // (the far faces of a block belong to the next one, except at the end of the grid)
     const ie = i + BLOCK === nx ? BLOCK : BLOCK - 1, je = j + BLOCK === ny ? BLOCK : BLOCK - 1, ke = k + BLOCK === nz ? BLOCK : BLOCK - 1;
     for (let c = 0; c <= ke; c++) for (let b = 0; b <= je; b++) for (let a = 0; a <= ie; a++) {
-      val[node(i + a, j + b, k + c)] = whole ? d : f(x0 + (i + a) * h, y0 + (j + b) * h, z0 + (k + c) * h);
+      // (a node of which the middle of the block says that no cube at it can have the surface in it is not asked for either)
+      const skip = whole || Math.abs(d) > slack * h * (Math.hypot(a - BLOCK / 2, b - BLOCK / 2, c - BLOCK / 2) + Math.sqrt(3));
+      val[node(i + a, j + b, k + c)] = skip ? d : f(x0 + (i + a) * h, y0 + (j + b) * h, z0 + (k + c) * h);
     }
   }
   if (mirror) {
