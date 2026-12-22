@@ -19,8 +19,8 @@ export const DETAIL_TILE = 0.024;
 const N = 512;
 /** unit of the stored height, metres */
 const H_UNIT = 0.0001;
-/** follicles across the tile: about 17 to the square centimetre */
-const PG = 10;
+/** One pore per jittered cell. 25 sites/cm² head-on leave room for the denser down of the trunk. */
+export const FOLLICLE_GRID = 12;
 
 function mulberry32(seed: number) {
   let a = seed >>> 0;
@@ -63,16 +63,18 @@ function field(rnd: () => number, L: number, M = 128) {
 
 /** where the follicles of the tile sit (0..1), and how large each is */
 function follicles() {
-  const rnd = mulberry32(0xf011);
-  const at: number[][] = [];
+  const PG = FOLLICLE_GRID, rnd = mulberry32(0xf011);
+  const at: [number, number, number][] = [];
   for (let j = 0; j < PG; j++) for (let i = 0; i < PG; i++) at.push([(i + 0.08 + 0.84 * rnd()) / PG, (j + 0.08 + 0.84 * rnd()) / PG, 0.55 + 0.9 * rnd()]);
   return at;
 }
 
+export const FOLLICLES = follicles();
+
 /** add to a tile of n by n texels, around each follicle, what `f` gives at a distance (metres) and for a size, out to `reach` */
 function stamp(out: Float32Array, n: number, reach: number, f: (d2: number, size: number) => number) {
   const texel = DETAIL_TILE / n, r = Math.ceil(reach / texel);
-  for (const [fu, fv, size] of follicles()) {
+  for (const [fu, fv, size] of FOLLICLES) {
     const cx = fu * n - 0.5, cy = fv * n - 0.5, x0 = Math.round(cx), y0 = Math.round(cy);
     for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
       const ex = (x0 + dx - cx) * texel, ey = (y0 + dy - cy) * texel, d2 = ex * ex + ey * ey;
@@ -197,7 +199,7 @@ export interface SkinDetail {
 }
 
 /** mean square of the slope of the tile, for a stand-in until the tile is made (makeSkinDetail reports the true value) */
-const VARIANCE = 0.0113;
+const VARIANCE = 0.0115;
 
 /**
  * A flat stand-in for the tile, to draw the first frame with: no relief to see, but the

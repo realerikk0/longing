@@ -27,9 +27,7 @@ const PROFILE: [number, number, number, number][] = [
 export const LIGHT_SIN = 0.3;
 /** curvature at the top row of the table, 1/mm (a radius of 2 mm) */
 export const SCATTER_MAX_CURV = 0.5;
-const NX = 128, NY = 48, NS = 1024;
-/** mm: as far as light gets under the skin */
-const FAR = 8 * Math.sqrt(PROFILE[PROFILE.length - 1][0]);
+const NX = 128, NY = 48;
 
 /** light from a sphere of angular radius asin(s) on a surface at the cosine c to its middle */
 function sphereLight(c: number, s: number) {
@@ -45,44 +43,36 @@ function sphereLight(c: number, s: number) {
  */
 export function makeScatterLUT(lightSin = LIGHT_SIN): THREE.DataTexture {
   const data = new Uint16Array(NX * NY * 4);
-  // the ring, from -pi to pi (k = NS/2 is the point itself)
-  const xs = new Float64Array(NS), cx = new Float64Array(NS), sx = new Float64Array(NS), w = new Float64Array(NS * 3);
-  for (let k = 0; k < NS; k++) {
-    xs[k] = -Math.PI + (2 * Math.PI * k) / NS;
-    cx[k] = Math.cos(xs[k]);
-    sx[k] = Math.sin(xs[k]);
-  }
+  // Approximate a patch of the limb by a cylinder. Integrating a 2D Gaussian
+  // along its axis leaves exp(-d² / 2σ²) / (sqrt(2π) σ) around the ring.
+  // Sampling a radial slice of the 2D profile instead overweights narrow lobes.
+  const steps = 32;
+  const row = new Float64Array(NX * 3);
   for (let j = 0; j < NY; j++) {
-    const t = j / (NY - 1), curv = SCATTER_MAX_CURV * t * t;
-    // the weights of the ring, per colour: the profile at the distance along the chord
+    const curv = SCATTER_MAX_CURV * (j / (NY - 1)) ** 2;
+    row.fill(0);
     const sum = [0, 0, 0];
-    let reach = 0;
-    for (let k = 0; k < NS; k++) {
-      const d = curv > 0 ? (2 / curv) * Math.sin(Math.abs(xs[k]) / 2) : xs[k] === 0 ? 0 : 1e9;
-      // (the widest Gaussian is gone by eight of its widths: nothing further off counts)
-      if (d > FAR) {
-        w[k * 3] = w[k * 3 + 1] = w[k * 3 + 2] = 0;
-        continue;
-      }
-      reach = Math.max(reach, Math.abs(k - NS / 2));
-      for (let c = 0; c < 3; c++) {
-        let r = 0;
-        for (const g of PROFILE) if (g[1 + c] > 0) r += (g[1 + c] * Math.exp((-d * d) / (2 * g[0]))) / (2 * Math.PI * g[0]);
-        w[k * 3 + c] = r;
-        sum[c] += r;
+    for (const [variance, r, g, b] of PROFILE) {
+      const sigma = Math.sqrt(variance);
+      // Midpoints in arc length (mm), in symmetric pairs. Scale the spacing to
+      // each lobe so that even the 80 µm core is resolved on a broad thigh.
+      const ds = (curv > 0 ? Math.min(Math.PI / curv, 6 * sigma) : 6 * sigma) / steps;
+      for (let k = 0; k < steps; k++) {
+        const arc = (k + 0.5) * ds, angle = arc * curv;
+        const d = curv > 0 ? 2 * Math.sin(angle / 2) / curv : arc;
+        const weight = ds / sigma * Math.exp(-0.5 * d * d / variance);
+        const c = Math.cos(angle), s = Math.sin(angle);
+        sum[0] += weight * r; sum[1] += weight * g; sum[2] += weight * b;
+        for (let i = 0; i < NX; i++) {
+          const x = -1 + 2 * i / (NX - 1), y = Math.sqrt(1 - x * x);
+          const light = 0.5 * weight * (sphereLight(x * c + y * s, lightSin) + sphereLight(x * c - y * s, lightSin));
+          row[i * 3] += light * r; row[i * 3 + 1] += light * g; row[i * 3 + 2] += light * b;
+        }
       }
     }
-    const k0 = NS / 2 - reach, k1 = Math.min(NS - 1, NS / 2 + reach);
     for (let i = 0; i < NX; i++) {
-      const ct = -1 + (2 * i) / (NX - 1), st = Math.sqrt(Math.max(0, 1 - ct * ct));
-      const out = [0, 0, 0];
-      for (let k = k0; k <= k1; k++) {
-        const f = sphereLight(ct * cx[k] - st * sx[k], lightSin);
-        if (f === 0) continue;
-        for (let c = 0; c < 3; c++) out[c] += f * w[k * 3 + c];
-      }
       const o = (j * NX + i) * 4;
-      for (let c = 0; c < 3; c++) data[o + c] = THREE.DataUtils.toHalfFloat(out[c] / sum[c]);
+      for (let c = 0; c < 3; c++) data[o + c] = THREE.DataUtils.toHalfFloat(row[i * 3 + c] / sum[c]);
       data[o + 3] = THREE.DataUtils.toHalfFloat(1);
     }
   }

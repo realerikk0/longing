@@ -33,8 +33,15 @@ export interface RayPart {
 
 /** rays of each kind a point has had when no more are sent */
 const ENOUGH = 96;
-/** while things move, the average is over about this many rays of each kind: older ones fade */
+/**
+ * While things move, the average is over about this many rays of each kind: older ones fade.
+ * Where the skin itself moves the light on it changes quickly, and it keeps fewer, down to
+ * MOVING_FAST at FAST metres a picture. Fewer still, or fewer because the cloth alone swings,
+ * and the grain of the few rays left outweighs the lag it saves (docs/optimization-plan.md, B2).
+ */
 const MOVING = 12;
+const MOVING_FAST = 4;
+const FAST = 0.003;
 /** rays of each kind per point per picture once everything stands still */
 const ROUNDS_STILL = 2;
 /** while things move, a picture sends one ray of each kind from one point in this many */
@@ -232,7 +239,8 @@ void main() {
       uvec3 hit;
       vec3 at;
       if (nearest(p, d, far_, hit, at)) {
-        if (hit.x < uint(uBody) && hit.y < uint(uBody) && hit.z < uint(uBody))
+        // The first pass after a change of clothes has no light to borrow yet.
+        if (uKeep > 0.0 && hit.x < uint(uBody) && hit.y < uint(uBody) && hit.z < uint(uBody))
           back += at.x * lightOn(hit.x) + at.y * lightOn(hit.y) + at.z * lightOn(hit.z);
       } else if (!floor_) got0.x += 1.0;
     } else got0.x += floor_ || blocked(p, d, uSkyFar) ? 0.0 : 1.0;
@@ -286,9 +294,8 @@ class Probe {
     return this.n < ENOUGH;
   }
 
-  /** the average is to follow what moves: keep only the last few rays in it */
-  moved() {
-    this.n = Math.min(this.n, MOVING);
+  reset() {
+    this.n = this.seq = 0;
   }
 
   trace(renderer: THREE.WebGLRenderer, mat: THREE.ShaderMaterial, scene: THREE.Scene, cam: THREE.Camera, rounds: number, slice = 0, slices = 1) {
@@ -305,13 +312,14 @@ class Probe {
     u.uRounds.value = rounds;
     u.uSlice.value = slice;
     u.uSlices.value = slices;
-    u.uFirst.value = this.seq;
+    // Reserve the sample for all the slices at once. If the motion stops half way through,
+    // the next whole pass must not repeat it on the rows that have already had it.
+    if (slice === 0) this.seq = (this.seq + rounds) % 4096;
+    u.uFirst.value = (this.seq + 4096 - rounds) % 4096;
     u.uKeep.value = this.n / (this.n + rounds);
     renderer.setRenderTarget(next);
     renderer.render(scene, cam);
     this.flip = 1 - this.flip;
-    // (the next rays of each point go on where its last ones left off in the sequence)
-    if (slice === slices - 1) this.seq = (this.seq + rounds) % 4096;
     this.n += rounds / slices;
     this.found.tex0.value = next.textures[0];
     this.found.tex1.value = next.textures[1];
@@ -339,7 +347,13 @@ export class Rays {
     uFloorSky: { value: 0.42 },
   };
   /** off: the skin and the floor go back to the guesses, and no rays are sent */
-  on = true;
+  private enabled = true;
+  get on() { return this.enabled; }
+  set on(value: boolean) {
+    if (value === this.enabled) return;
+    this.enabled = value;
+    this.resetHistory();
+  }
   /** the lamps, in the order three.js takes them (the one with a shadow map first): for the light the skin gives back */
   lamps: THREE.DirectionalLight[] = [];
   /** milliseconds the last build of the tree took, and the last refit */
@@ -354,15 +368,16 @@ export class Rays {
   private bvh: MeshBVH | null = null;
   /** the parts the tree was built for: how many vertices and triangles each */
   private shape = '';
+  private worn = 0;
   private stale = true;
   /** the tree on the card is behind where the meshes are; the last picture fitted it */
   private lag = false;
   private refitted = false;
-  /** pictures drawn while things moved */
+  /** consecutive pictures drawn while things moved */
   private tick = 0;
-  /** how far the averages are to be trusted over the guesses (uRtW while on) */
-  private trust = 0;
-  private wasOn = true;
+  private settling = 0;
+  /** samples since the last reset, independent of the shorter blend window during motion */
+  private warmup = 0;
 
   constructor(
     renderer: THREE.WebGLRenderer,
@@ -437,13 +452,19 @@ export class Rays {
   set lightScale(v: number) {
     if (v === this.lightScale) return;
     this.mat.uniforms.uLightScale.value = v;
-    // (what the rays found no longer holds)
-    this.skin.n = this.floor.n = 0;
+    this.resetHistory();
+  }
+
+  private resetHistory() {
+    this.skin.reset();
+    this.floor.reset();
+    this.tick = this.settling = this.warmup = 0;
+    this.uniforms.uRtW.value = 0;
   }
 
   /** whether any point wants more rays */
   get pending() {
-    return this.on && (this.skin.pending || this.floor.pending);
+    return this.on && (this.stale || this.skin.pending || this.floor.pending);
   }
 
   /** the meshes have been cut or joined anew: build the tree again before the next rays */
@@ -453,16 +474,7 @@ export class Rays {
 
   /** look whether anything moved, and send the next rays if they are wanted */
   update(renderer: THREE.WebGLRenderer) {
-    if (!this.on) {
-      this.uniforms.uRtW.value = 0;
-      this.wasOn = false;
-      return;
-    }
-    // (turned on again: what the rays found before may no longer hold, and they start over)
-    if (!this.wasOn) {
-      this.skin.n = this.floor.n = this.trust = 0;
-      this.wasOn = true;
-    }
+    if (!this.on) return;
     const u = this.mat.uniforms;
     this.lamps.forEach((l, i) => {
       if (i > 3) return;
@@ -471,23 +483,35 @@ export class Rays {
     });
     const parts = this.parts();
     const shape = parts.map((p) => `${p.pos.length}:${p.count}`).join(' ');
-    let moving = false, fresh = false;
+    let moved = true, travel = FAST;
     if (this.stale || shape !== this.shape) {
+      // Clothes put on or taken off change the light all over: start afresh. A cut changes it
+      // near the cut alone, and a skirt being torn is cut anew at every picture: going back to
+      // the guesses each time would switch the light of the whole figure for as long as it
+      // tears. It counts as a fast motion instead, and what was found before fades as it does then.
+      const changed = parts.length !== this.worn;
       this.build(parts, shape);
       this.syncSkin();
-      moving = fresh = true;
+      this.refitted = true;
       this.lag = false;
-    } else if (this.follow(parts)) {
-      moving = this.lag = true;
+      if (changed) {
+        this.resetHistory();
+        this.trace(renderer, ROUNDS_STILL);
+        return;
+      }
+    } else {
+      [moved, travel] = this.follow(parts);
+      if (moved) this.lag = true;
+      // While things move, the tree is fitted to them every other picture (the fit takes a few
+      // milliseconds, and the averages lag behind by a few pictures anyway), and each picture sends
+      // rays from a quarter of the points.
+      if (this.lag && (!this.refitted || this.warmup === 0 || !moved)) this.catchUp();
+      else this.refitted = false;
     }
-    // While things move, the tree is fitted to them every other picture (the fit takes a few
-    // milliseconds, and the averages lag behind by a few pictures anyway), and each picture sends
-    // rays from a quarter of the points.
-    if (this.lag && !this.refitted) this.catchUp();
-    else this.refitted = fresh;
-    if (moving || this.lag) {
-      this.skin.moved();
-      this.floor.moved();
+    if (moved && this.warmup > 0) {
+      this.skin.n = Math.min(this.skin.n, MOVING / (1 + (MOVING / MOVING_FAST - 1) * travel / FAST));
+      this.floor.n = Math.min(this.floor.n, MOVING);
+      this.settling = 5;
       this.trace(renderer, 1, this.tick++ % SLICES, SLICES);
     } else this.trace(renderer, ROUNDS_STILL);
   }
@@ -509,6 +533,16 @@ export class Rays {
 
   private trace(renderer: THREE.WebGLRenderer, rounds: number, slice = 0, slices = 1) {
     if (!this.pending) return;
+    if (slices === 1) {
+      this.tick = 0;
+      // On coming to rest halve the weight of moving samples for five passes before
+      // accumulating normally. This leaves < 0.14% of them at rest without a visible reset.
+      if (this.settling > 0) {
+        this.settling--;
+        this.skin.n = Math.min(this.skin.n, rounds);
+        this.floor.n = Math.min(this.floor.n, rounds);
+      }
+    }
     const was = renderer.getRenderTarget();
     for (const p of [this.skin, this.floor]) if (p.pending) p.trace(renderer, this.mat, this.scene, this.flat, rounds, slice, slices);
     renderer.setRenderTarget(was);
@@ -516,9 +550,8 @@ export class Rays {
     u.uRt0.value = this.skin.found.tex0.value;
     u.uRt1.value = this.skin.found.tex1.value;
     u.uFloorRt.value = this.floor.found.tex0.value;
-    // (trusted once the first few rays are in, and from then on: the averages only get better)
-    this.trust = Math.max(this.trust, Math.min(1, (Math.min(this.skin.n, this.floor.n) - 2) / 6));
-    u.uRtW.value = this.trust;
+    this.warmup = Math.min(8, this.warmup + rounds / slices);
+    u.uRtW.value = Math.max(0, (this.warmup - 2) / 6);
   }
 
   private build(parts: RayPart[], shape: string) {
@@ -545,28 +578,26 @@ export class Rays {
     this.struct.updateFrom(this.bvh);
     this.geo = geo;
     this.shape = shape;
+    this.worn = parts.length;
     this.stale = false;
     this.ms.build = performance.now() - t0;
   }
 
-  /** copy where the parts are now; whether any of them moved */
-  private follow(parts: RayPart[]): boolean {
+  /** copy where the parts are now: whether any of them moved, and how far the skin did (the first
+   * part; its largest displacement on any axis, up to FAST) */
+  private follow(parts: RayPart[]): [boolean, number] {
     const pos = this.geo!.attributes.position.array as Float32Array;
-    let o = 0, moved = false;
+    let o = 0, travel = 0, skin = 0;
     for (const p of parts) {
       const src = p.pos;
-      if (!moved) {
-        for (let k = 0; k < src.length; k++) {
-          if (Math.abs(pos[o + k] - src[k]) > 1e-6) {
-            moved = true;
-            break;
-          }
-        }
+      for (let k = 0; k < src.length && travel < FAST; k++) {
+        travel = Math.max(travel, Math.abs(pos[o + k] - src[k]));
       }
-      if (moved) pos.set(src, o);
+      if (travel > 1e-6) pos.set(src, o);
+      if (o === 0) skin = Math.min(FAST, travel);
       o += src.length;
     }
-    return moved;
+    return [travel > 1e-6, skin];
   }
 
   /** fit the boxes of the tree to where the triangles are now, and hand both to the card */
