@@ -6,6 +6,7 @@ import { Y_WAIST } from '../sim/skirt';
 import { PANELS, ROOM } from './studio';
 import { RAY_W } from './rays';
 import { SHARED } from './shade';
+import { DETAIL_TILE, FOLLICLE_GRID, FOLLICLES } from './skinDetail';
 
 // The down of the body: the fine, short, all but colourless hair that grows nearly everywhere on
 // skin. One hair is a fortieth of a millimetre thick and a few millimetres long, and from two
@@ -134,6 +135,35 @@ function growth(x: number, y: number, z: number, nx: number, ny: number, nz: num
   return { per, len, rad, tone, lean, way };
 }
 
+// One projected pore can carry one hair. Use the strongest of the three texture projections
+// (zy, xz, xy as in skinMaterial), then lift each centre back onto the triangle. The fraction
+// that grow hair accounts for the area lost to projection. The barycentric pair goes on being
+// valid as the skin stretches, all the way across the seams and through negative tile indices.
+function rootsOnFace(
+  rest: Float32Array, a: number, e1: number[], e2: number[], nx: number, ny: number, nz: number,
+  want: number, rnd: () => number, roots: number[],
+) {
+  roots.length = 0;
+  const x = Math.abs(nx), y = Math.abs(ny), z = Math.abs(nz);
+  const axis = x >= y && x >= z ? 0 : y >= z ? 1 : 2;
+  const i = axis === 0 ? 2 : 0, j = axis === 1 ? 2 : 1;
+  const n = FOLLICLE_GRID, scale = n / DETAIL_TILE;
+  const s = rest[a + i] * scale, t = rest[a + j] * scale;
+  const ds1 = e1[i] * scale, dt1 = e1[j] * scale, ds2 = e2[i] * scale, dt2 = e2[j] * scale;
+  const det = ds1 * dt2 - ds2 * dt1;
+  if (Math.abs(det) < 1e-9) return;
+  const chance = Math.min(1, 2 * want / Math.abs(det));
+  const x0 = Math.floor(s + Math.min(0, ds1, ds2)), x1 = Math.floor(s + Math.max(0, ds1, ds2));
+  const y0 = Math.floor(t + Math.min(0, dt1, dt2)), y1 = Math.floor(t + Math.max(0, dt1, dt2));
+  for (let row = y0; row <= y1; row++) for (let col = x0; col <= x1; col++) {
+    const tileX = Math.floor(col / n), tileY = Math.floor(row / n);
+    const site = FOLLICLES[(row - tileY * n) * n + (col - tileX * n)];
+    const ds = (tileX + site[0]) * n - s, dt = (tileY + site[1]) * n - t;
+    const u = (ds * dt2 - dt * ds2) / det, v = (dt * ds1 - ds * dt1) / det;
+    if (u >= 0 && v >= 0 && u + v < 1 && rnd() < chance) roots.push(u, v);
+  }
+}
+
 const VERT = /* glsl */ `
 uniform sampler2D uSkinPos;
 uniform sampler2D uSkinNrm;
@@ -149,6 +179,7 @@ uniform float uPixel;
 // how many of the hairs are drawn, and how many each of them stands for
 uniform float uDrawn;
 uniform float uEach;
+uniform float uBend;
 uniform float uThick;
 uniform float uLong;
 uniform float uDark;
@@ -244,12 +275,15 @@ void main() {
   tg -= n * dot(tg, n);
   tg *= inversesqrt(max(dot(tg, tg), 1e-16));
   vec3 bn = cross(n, tg);
-  // up the hair, piece by piece
-  float t = position.y, piece = aShape.x * uLong / ${SEG}.0;
+  // As the hair becomes too small to resolve, slide the three interior vertices down to
+  // the root. The last piece then spans the same endpoints as the one-piece ribbon.
+  float t = position.y < 1.0 ? position.y * uBend : 1.0;
+  float piece = aShape.x * uLong / ${SEG}.0;
   vec3 at_ = root;
   for (int m = 0; m < ${SEG}; m++) {
-    if (float(m) + 0.5 > t * ${SEG}.0) break;
-    at_ += lie(n, tg, bn, (float(m) + 0.5) / ${SEG}.0) * piece;
+    float part = t * ${SEG}.0 - float(m);
+    if (part <= 0.0) break;
+    at_ += lie(n, tg, bn, (float(m) + 0.5) / ${SEG}.0) * (piece * min(part, 1.0));
   }
   vec3 dir = lie(n, tg, bn, t);
   vec4 mv = viewMatrix * vec4(at_, 1.0);
@@ -327,10 +361,12 @@ export class BodyHair {
     private readonly lamps: THREE.DirectionalLight[],
   ) {
     const rnd = mulberry32(0x4a17);
-    const idx = body.indices;
+    const idx = body.indices, roots: number[] = [];
     const aV: number[] = [], aRoot: number[] = [], aLie: number[] = [], aShape: number[] = [];
     for (let t = 0; t + 2 < idx.length; t += 3) {
       const ia = idx[t], ib = idx[t + 1], ic = idx[t + 2];
+      // The fan closing the dress form at the top is a cut surface.
+      if (body.rowOf[body.rMap[ia]] === 0 || body.rowOf[body.rMap[ib]] === 0 || body.rowOf[body.rMap[ic]] === 0) continue;
       const a = ia * 3, b = ib * 3, c = ic * 3;
       const e1 = [rRest[b] - rRest[a], rRest[b + 1] - rRest[a + 1], rRest[b + 2] - rRest[a + 2]];
       const e2 = [rRest[c] - rRest[a], rRest[c + 1] - rRest[a + 1], rRest[c + 2] - rRest[a + 2]];
@@ -345,8 +381,9 @@ export class BodyHair {
       const g = growth(mx, my, mz, nx, ny, nz);
       const clear = (open(body.rMap[ia]) + open(body.rMap[ib]) + open(body.rMap[ic])) / 3;
       const want = g.per * 1e4 * area * ss(0.35, 0.7, clear);
-      const many = Math.floor(want) + (rnd() < want - Math.floor(want) ? 1 : 0);
-      if (many === 0) continue;
+      if (want <= 0) continue;
+      rootsOnFace(rRest, a, e1, e2, nx, ny, nz, want, rnd, roots);
+      if (roots.length === 0) continue;
       // the way the hair lies here, on the skin: the stream of the place, turned a little by an
       // unevenness a hand's breadth across
       const d11 = e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2], d12 = e1[0] * e2[0] + e1[1] * e2[1] + e1[2] * e2[2], d22 = e2[0] * e2[0] + e2[1] * e2[1] + e2[2] * e2[2];
@@ -358,9 +395,8 @@ export class BodyHair {
       tx /= tl; ty /= tl; tz /= tl;
       const bx = ny * tz - nz * ty, by = nz * tx - nx * tz, bz = nx * ty - ny * tx;
       const swirl = 1.4 * (noise3(mx * 14, my * 14, mz * 14) - 0.5);
-      for (let k = 0; k < many; k++) {
-        let u = rnd(), v = rnd();
-        if (u + v > 1) { u = 1 - u; v = 1 - v; }
+      for (let k = 0; k < roots.length; k += 2) {
+        const u = roots[k], v = roots[k + 1];
         const turn = swirl + 0.9 * (rnd() - 0.5), ct = Math.cos(turn), st = Math.sin(turn);
         const hx = tx * ct + bx * st, hy = ty * ct + by * st, hz = tz * ct + bz * st;
         const r1 = hx * e1[0] + hy * e1[1] + hz * e1[2], r2 = hx * e2[0] + hy * e2[1] + hz * e2[2];
@@ -421,7 +457,7 @@ export class BodyHair {
       uSkinPos: { value: this.pos }, uSkinNrm: { value: this.nrm },
       uRt0: rays.uRt0, uRt1: rays.uRt1, uRtW: rays.uRtW,
       uKnitBuf, uKnitMid, uHosOn, uSkirtOn,
-      uPixel: { value: 0.001 }, uDrawn: { value: count }, uEach: { value: 1 },
+      uPixel: { value: 0.001 }, uDrawn: { value: count }, uEach: { value: 1 }, uBend: { value: 1 },
       uThick: { value: 1 }, uLong: { value: 1 }, uDark: { value: 1 },
       uLampDir: { value: [0, 1, 2, 3].map(() => new THREE.Vector3(0, 1, 0)) },
       uLampE: { value: [0, 1, 2, 3].map(() => new THREE.Vector3()) },
@@ -451,11 +487,13 @@ export class BodyHair {
       u.uPixel.value = 2 / (camera.projectionMatrix.elements[5] * this.size.y);
       // From afar a hair covers a hundredth of a pixel and less: a share of them is drawn, each
       // standing for as many as were left out.
-      const share = Math.min(1, Math.max(LEAST, FINE_PIXEL / (this.range * u.uPixel.value)));
+      const pixel = this.range * u.uPixel.value;
+      const share = Math.min(1, Math.max(LEAST, FINE_PIXEL / pixel));
       u.uDrawn.value = Math.ceil(count * share);
       u.uEach.value = 1 / (0.95 * share);
       geo.instanceCount = u.uDrawn.value;
-      if (this.range * u.uPixel.value > STRAIGHT_PIXEL) geo.setDrawRange(SEG * 6, 6);
+      u.uBend.value = 1 - ss(FINE_PIXEL, STRAIGHT_PIXEL, pixel);
+      if (pixel >= STRAIGHT_PIXEL) geo.setDrawRange(SEG * 6, 6);
       else geo.setDrawRange(0, SEG * 6);
       this.lamps.forEach((l, i) => {
         if (i > 3) return;

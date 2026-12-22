@@ -3,6 +3,8 @@ import { DIM, TOES, toeAt } from '../body/sdf';
 import { H, STANCE } from '../body/figure';
 import { FACE, HEAD, LID, LIP_BOW, NOSTRIL_TURN } from '../body/headShape';
 import { SLEEVE_X, TOP, WAIST_SEAM } from '../body/upperMesh';
+import { DISPLAY_COLOR } from './renderer';
+import { SKIN_DEFORM } from './skinDeform';
 import { DETAIL_TILE } from './skinDetail';
 import { LIGHT_SIN, SCATTER_PARS, flatScatterLUT } from './skinScatter';
 import { RAY_W } from './rays';
@@ -190,8 +192,11 @@ ${NAILS}
   vec2 gx = ax.xy + ${f(COARSE_SHARE)} * (bx.xy * turn), gy = ay.xy + ${f(COARSE_SHARE)} * (by.xy * turn), gz = az.xy + ${f(COARSE_SHARE)} * (bz.xy * turn);
   float smooth_ = 1.0 - nail;
   skGrad = (tw.x * vec3(0.0, gx.y, gx.x) + tw.y * vec3(gy.x, 0.0, gy.y) + tw.z * vec3(gz.x, gz.y, 0.0)) * smooth_;
-  float all = tw.x * ax.z + tw.y * ay.z + tw.z * az.z + ${f(COARSE_SHARE * COARSE_SHARE)} * (tw.x * bx.z + tw.y * by.z + tw.z * bz.z);
-  skLost = max(all - (tw.x * dot(gx, gx) + tw.y * dot(gy, gy) + tw.z * dot(gz, gz)), 0.0) * smooth_;
+  // The two octaves store separate second moments. Subtracting the square of their
+  // combined slope would invent a cross term, even at full texture resolution.
+  vec3 fineLost = vec3(lostSlope(ax), lostSlope(ay), lostSlope(az));
+  vec3 coarseLost = vec3(lostSlope(bx), lostSlope(by), lostSlope(bz));
+  skLost = dot(tw, fineLost + ${f(COARSE_SHARE * COARSE_SHARE)} * coarseLost) * smooth_;
   float relief = (tw.x * ax.w + tw.y * ay.w + tw.z * az.w) * smooth_;
   vec4 pg = tw.x * texture2D(uPigment, q.zy) + tw.y * texture2D(uPigment, q.xz) + tw.z * texture2D(uPigment, q.xy);
   vec4 pg2 = tw.x * texture2D(uPigment, turn * q2.zy) + tw.y * texture2D(uPigment, turn * q2.xz) + tw.z * texture2D(uPigment, turn * q2.xy);
@@ -227,7 +232,7 @@ ${NAILS}
   // A vein under thin skin takes the red that goes deep enough to meet it and leaves the rest:
   // a soft line, bluer and greener than the skin beside it. They run along the limb.
   if (vTissue.x > 0.03) {
-    float along = smoothstep(0.1, 0.06, rp.y);
+    float along = 1.0 - smoothstep(0.06, 0.1, rp.y);
     float vein = mix(veinLine(rp * vec3(36.0, 9.0, 36.0) + 1.5 * wob), veinFoot(rp), along);
     // (not everywhere: but where the skin is thinnest, on the instep, hardly a stretch is without one)
     vein *= mix(smoothstep(0.3, 0.6, vLow.z), 1.0, 0.6 * vTissue.x) * vTissue.x;
@@ -259,7 +264,7 @@ ${NAILS}
     float lip = smoothstep(-0.45, 0.55, lipIn) * vFace.w;
     skLip = lip;
     vec3 lipC = c * vec3(0.88, 0.43, 0.47);
-    lipC = mix(lipC, lipC * vec3(0.80, 0.60, 0.64), smoothstep(3.6, 0.0, abs(lipSeam)));
+    lipC = mix(lipC, lipC * vec3(0.80, 0.60, 0.64), 1.0 - smoothstep(0.0, 3.6, abs(lipSeam)));
     // (the fine upright lines of the lips)
     lipC *= 1.0 - 0.10 * smoothstep(0.45, 0.8, vnoise(vec3(rp.x * 2600.0, rp.y * 300.0, 3.0)));
     c = mix(c, lipC, lip * 0.86);
@@ -383,23 +388,20 @@ ${NAILS}
 const SKIN_NORMAL = /* glsl */ `
 {
   skN = nonPerturbedNormal;
-  vec3 rX = dFdx(vRest), rY = dFdy(vRest);
-  vec3 sX = dFdx(-vViewPosition), sY = dFdy(-vViewPosition);
-  vec3 e1 = rX * inversesqrt(max(dot(rX, rX), 1e-24)), E1 = sX * inversesqrt(max(dot(sX, sX), 1e-24));
-  vec3 e2 = rY - dot(rY, e1) * e1, E2 = sY - dot(sY, E1) * E1;
-  float taut = sqrt(dot(E2, E2) * dot(sX, sX) / max(dot(e2, e2) * dot(rX, rX), 1e-30));
-  float slack = clamp(inversesqrt(max(taut, 1e-6)), 0.6, 1.0);
-  float keep = uRelief * slack * skDeep;
-  e2 *= inversesqrt(max(dot(e2, e2), 1e-24));
-  E2 *= inversesqrt(max(dot(E2, E2), 1e-24));
-  vec3 gMicro = keep * (dot(skGrad, e1) * E1 + dot(skGrad, e2) * E2), gMeso = uRelief * slack * (dot(skGradM, e1) * E1 + dot(skGradM, e2) * E2);
+${SKIN_DEFORM}
   normal = tiltBy(normalize(normal - gMicro - gMeso), skBulge);
   // Light that comes out of the skin has spread under it over a millimetre or more: the
   // furrows and pores, a tenth of that, are all but gone from it. Only the gloss on top shows them.
   skDN = tiltBy(normalize(skN - gMeso - uDiffDetail * gMicro), skBulge);
-  // how sharply the skin is curved here, 1/mm (the change of its normal over its own length)
+  // Largest normal change per metre, independent of the orientation of the screen
+  // axes. Express the two derivatives on the orthonormal surface frame, then take
+  // the largest singular value of the normal gradient. The LUT expects 1/mm.
   vec3 nX = dFdx(skN), nY = dFdy(skN);
-  skCurv = 0.001 * max(length(nX) * inversesqrt(max(dot(sX, sX), 1e-14)), length(nY) * inversesqrt(max(dot(sY, sY), 1e-14)));
+  vec3 dx = cross(sY, face) / max(sArea, 1e-15), dy = cross(face, sX) / max(sArea, 1e-15);
+  vec3 n1 = nX * dot(dx, E1) + nY * dot(dy, E1);
+  vec3 n2 = nX * dot(dx, E2) + nY * dot(dy, E2);
+  float xx = dot(n1, n1), yy = dot(n2, n2);
+  skCurv = valid * 0.001 * sqrt(0.5 * (xx + yy + length(vec2(xx - yy, 2.0 * dot(n1, n2)))));
   skLost *= keep * keep;
   float a2 = roughnessFactor * roughnessFactor;
   roughnessFactor = min(1.0, sqrt(sqrt(a2 * a2 + skLost)));
@@ -422,9 +424,9 @@ const SKIN_SHADE = /* glsl */ `
     knitView = knitPass(skKnit, abs(dot(skN, normalize(vViewPosition))));
   }
   reflectedLight.indirectDiffuse *= sky * knitSky;
-  // What hides the room from the skin is mostly more skin, and gives back some of the light on
-  // it, warmer than it came (render/rays.ts): through the knit twice, where the tights are on.
-  float giveBack = uHosOn > 0.5 ? exp(-2.0 * uTau) : 1.0;
+  // Approximate the two crossings at the neighbouring skin by the local knit depth.
+  // It goes to zero in a hole or above the waistband, and thins as the knit stretches.
+  float giveBack = exp(-2.0 * skKnit);
   reflectedLight.indirectDiffuse += uRtW * uBounce * giveBack * knitSky * vRt1.gba * material.diffuseColor * BRDF_Lambert(material.diffuseColor);
   reflectedLight.indirectSpecular *= sky * sky * knitView * skCavity;
   clearcoatSpecularIndirect *= sky * sky * knitView * skCavity;
@@ -578,6 +580,8 @@ varying vec3 vLow;
 varying vec3 vWob;
 uniform float uRtW;
 uniform int uRtShow;
+${DISPLAY_COLOR}
+float lostSlope(vec4 m) { return max(m.z - dot(m.xy, m.xy), 0.0); }
 uniform float uBounce;
 varying vec4 vRt0;
 varying vec4 vRt1;
@@ -654,8 +658,11 @@ if (eyeNear) {
     }));
     frag('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + SKIN_SHADE);
     frag('#include <dithering_fragment>', `#include <dithering_fragment>
-if (uRtShow > 0) gl_FragColor = vec4(vec3(uRtShow == 1 ? vRt0.r : uRtShow == 2 ? vRt0.g : uRtShow == 3 ? vRt0.b : uRtShow == 4 ? vRt0.a : vRt1.r), 1.0);`);
+if (uRtShow > 0) {
+  float visibility = uRtShow == 1 ? vRt0.r : uRtShow == 2 ? vRt0.g : uRtShow == 3 ? vRt0.b : uRtShow == 4 ? vRt0.a : vRt1.r;
+  gl_FragColor = vec4(displayColor(vec3(visibility)), 1.0);
+}`);
   };
-  m.customProgramCacheKey = () => 'skin-v31';
+  m.customProgramCacheKey = () => 'skin-v32';
   return { material: m, uniforms };
 }

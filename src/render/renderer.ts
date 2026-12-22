@@ -1,5 +1,42 @@
 import * as THREE from 'three';
 
+// The scene needs a colour attachment the tights and hair can blend into before
+// the final tone map. Three's output pass asks for four samples (up to the GL
+// limit). A renderable RGBA16F texture need not support that many samples.
+export function sceneOutput(gl: WebGL2RenderingContext) {
+  if (!gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) {
+    return { outputBufferType: THREE.UnsignedByteType, antialias: false };
+  }
+  const samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES));
+  const supports = (format: number) =>
+    gl.getInternalformatParameter(gl.RENDERBUFFER, format, gl.SAMPLES)?.includes(samples) === true;
+  return {
+    outputBufferType: THREE.HalfFloatType,
+    antialias: samples > 1 && supports(gl.RGBA16F) && supports(gl.DEPTH_COMPONENT24),
+  };
+}
+
+// The backdrop and the grey visibility readout are specified in display sRGB.
+// On the direct path Three tone maps in the material itself. In the linear
+// scene pass, undo Neutral's toe and exposure so the final pass reproduces them.
+export const DISPLAY_COLOR = /* glsl */ `
+#ifndef TONE_MAPPING
+uniform float toneMappingExposure;
+#endif
+vec3 displayColor(vec3 c) {
+  #ifdef TONE_MAPPING
+    return c;
+  #else
+    vec3 rgb = sRGBTransferEOTF(vec4(clamp(c, 0.0, 1.0), 1.0)).rgb;
+    float lo = min(rgb.r, min(rgb.g, rgb.b));
+    // Only the greys reach Neutral's shoulder. Limit white to the last 8-bit step.
+    if (lo > 0.76) rgb = vec3(0.52 + 0.0576 / max(1.0 - lo, 0.004));
+    float offset = lo < 0.04 ? 0.4 * sqrt(lo) - lo : 0.04;
+    return (rgb + offset) / max(toneMappingExposure, 1e-4);
+  #endif
+}
+`;
+
 const BG_VERT = /* glsl */ `
 varying vec2 vUv;
 void main() {
@@ -8,6 +45,7 @@ void main() {
 }`;
 
 const BG_FRAG = /* glsl */ `
+${DISPLAY_COLOR}
 varying vec2 vUv;
 uniform float uAspect;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
@@ -22,7 +60,7 @@ void main() {
   c = mix(c, outer, smoothstep(0.45, 1.15, r));
   c *= 1.0 - 0.18 * smoothstep(0.55, 1.0, vUv.y);
   c += (hash(gl_FragCoord.xy) - 0.5) / 255.0 * 1.5;
-  gl_FragColor = vec4(c, 1.0);
+  gl_FragColor = vec4(displayColor(c), 1.0);
 }`;
 
 export class Stage {
@@ -35,7 +73,13 @@ export class Stage {
   private bg: THREE.ShaderMaterial;
 
   constructor(public canvas: HTMLCanvasElement) {
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: true });
+    // Request MSAA only on the scene target. The canvas receives one full-screen
+    // triangle, and a second multisampled colour/depth buffer wastes GPU memory.
+    const context = canvas.getContext('webgl2', {
+      alpha: false, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: true,
+    });
+    if (!context) throw new Error('WebGL 2 is required');
+    const renderer = new THREE.WebGLRenderer({ canvas, context, ...sceneOutput(context) });
     this.renderer = renderer;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
