@@ -1,14 +1,16 @@
 // The parts that workers make at the start (src/body/makeParts.ts): the same as those the page
 // would make itself, handed out once, and made on the page where no worker brings them.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { MAKE } from '../src/body/parts';
+import { KNOBS } from '../src/body/figure';
+import type { Locks } from '../src/body/hairStrands';
 import { makeParts } from '../src/body/makeParts';
 import { PARTS, done, made } from '../src/body/prebuilt';
 import { surfaceNet, type NetMesh } from '../src/body/surfaceNets';
 import { Skinned } from '../src/body/upperBody';
-import { skinNet, skinPart, topNet, underNet } from '../src/body/upperMesh';
+import { skinNet, topNet, underNet } from '../src/body/upperMesh';
 import { LAMP_AT, LAMP_TO, towardLamps } from '../src/render/lamps';
 
 const same = (a: ArrayLike<number>, b: ArrayLike<number>) => { expect(a.length).toBe(b.length); let off = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) off++; expect(off).toBe(0); };
@@ -24,12 +26,88 @@ describe('parts made away from the page', () => {
   });
   it('without workers nothing is waited for', async () => {
     expect(typeof Worker).toBe('undefined');
-    await makeParts();
+    await makeParts()(...PARTS);
     expect(done.size).toBe(0);
+  });
+  it('each can be waited for by its name, and none for ever', async () => {
+    // (two workers that do nothing until they are told to)
+    interface Crew { at: string; apart: boolean; gone: boolean; onmessage(e: unknown): void; onerror(): void }
+    const crew: Crew[] = [], heard: string[] = [], turn = () => new Promise((ok) => { setTimeout(ok); });
+    vi.stubGlobal('Worker', class implements Crew {
+      at = ''; apart = true; gone = false;
+      constructor() { crew.push(this); }
+      onmessage() {}
+      onerror() {}
+      postMessage(m: { name: string; apart: boolean }) { this.at = m.name; this.apart = m.apart; }
+      terminate() { this.gone = true; }
+    });
+    vi.stubGlobal('navigator', { hardwareConcurrency: 3 });
+    const parts = makeParts();
+    // the hair brings the mesh of its mass with it where there are so few of them: nobody waits for that by itself
+    const rest = PARTS.filter((p) => p !== 'hair.net');
+    expect(crew.map((w) => w.at)).toEqual(rest.slice(0, 2));
+    expect(crew[0].apart).toBe(false);
+    await parts('hair.net');
+    for (const p of rest) void parts(p).then(() => { heard.push(p); });
+    // one hands over what it has made while the other is still at the part that takes longest
+    crew[1].onmessage({ data: { name: rest[1], part: 1 } });
+    await turn();
+    expect(heard).toEqual([rest[1]]);
+    expect(crew[1].at).toBe(rest[2]);
+    // it fails at the next one: that is not waited for any longer, and the other goes on with the rest
+    crew[1].onerror();
+    await turn();
+    expect(heard).toEqual([rest[1], rest[2]]);
+    expect(crew[1].gone).toBe(true);
+    crew[0].onmessage({ data: { name: rest[0], part: 2 } });
+    await turn();
+    expect(heard).toEqual([rest[1], rest[2], rest[0]]);
+    expect(crew[0].at).toBe(rest[3]);
+    // and once nobody is left at work nothing is waited for
+    crew[0].onerror();
+    await parts(...PARTS);
+    expect([...done.keys()]).toEqual([rest[1], rest[0]]);
+    done.clear();
+    // where there are many each has a part of its own at once
+    crew.length = 0;
+    vi.stubGlobal('navigator', { hardwareConcurrency: 16 });
+    makeParts();
+    expect(crew.map((w) => w.at)).toEqual([...PARTS]);
+    expect(crew[0].apart).toBe(true);
+    // and where none can be made nothing is waited for either
+    vi.stubGlobal('Worker', class { constructor() { throw new Error('no workers here'); } });
+    await makeParts()(...PARTS);
+    vi.unstubAllGlobals();
+  });
+  it('a worker hands over what it has made, and one that cannot says so in a way the page hears', async () => {
+    const sent: { name: string; part: unknown }[] = [], w = { postMessage: (m: { name: string; part: unknown }) => { sent.push(m); }, onmessage: (_: unknown) => {} };
+    vi.stubGlobal('self', w);
+    vi.useFakeTimers();
+    await import('../src/body/partWorker');
+    w.onmessage({ data: { name: 'skin.hands', knobs: KNOBS } });
+    await vi.dynamicImportSettled();
+    expect(sent.map((m) => m.name)).toEqual(['skin.hands']);
+    same((sent[0].part as NetMesh).pos, (MAKE['skin.hands']() as NetMesh).pos);
+    // (which figure it is it knows only from the page)
+    expect((globalThis as { __LONGING_FIGURE__?: unknown }).__LONGING_FIGURE__).toBe(KNOBS);
+    // (it is told whether another sees to the mesh of the hair's mass)
+    const hair = vi.spyOn(MAKE, 'hair').mockReturnValue(1);
+    w.onmessage({ data: { name: 'hair', knobs: KNOBS, apart: false } });
+    await vi.dynamicImportSettled();
+    expect(hair).toHaveBeenCalledWith(false);
+    expect(sent[1]).toEqual({ name: 'hair', part: 1 });
+    hair.mockRestore();
+    // (an error thrown there reaches `onerror` here; a promise that comes to nothing does not)
+    w.onmessage({ data: { name: 'no such part', knobs: KNOBS } });
+    await vi.dynamicImportSettled();
+    expect(() => vi.runAllTimers()).toThrow();
+    expect(sent).toHaveLength(2);
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
   it('the skin put together from them, with its bones, is the one the page would make', () => {
     const plain = new Skinned(skinNet());
-    for (const p of ['skin.face', 'skin.back', 'skin.hands'] as const) done.set(p, structuredClone(MAKE[p]()));
+    for (const p of ['skin.head', 'skin.chest', 'skin.hands'] as const) done.set(p, structuredClone(MAKE[p]()));
     const net = skinNet(), s = new Skinned(net);
     expect(done.size).toBe(0);
     expect(net.bones).toBeDefined();
@@ -42,6 +120,12 @@ describe('parts made away from the page', () => {
     expect(t.open.length).toBe(t.net.n);
     for (const v of t.open) { expect(v).toBeGreaterThanOrEqual(0.3 - 1e-6); expect(v).toBeLessThanOrEqual(1 + 1e-6); }
   });
+  it('the mesh of the mass of the hair is the same with its locks and without', () => {
+    const bound = MAKE['hair.net']() as NetMesh, hair = MAKE.hair(false) as { locks: Locks; net: NetMesh };
+    same(hair.net.pos, bound.pos);
+    same(hair.net.indices, bound.indices);
+    expect((MAKE.hair() as { net?: NetMesh }).net).toBeUndefined();
+  }, 20000);
   it('the hair is lit from where the lamps stand', () => {
     Object.values(LAMP_AT).forEach((p, i) => {
       const d = new THREE.Vector3(...p).sub(new THREE.Vector3(...LAMP_TO)).normalize().toArray();

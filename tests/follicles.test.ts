@@ -3,6 +3,7 @@ import { BodyMesh } from '../src/body/bodyMesh';
 import { BodyHair } from '../src/render/bodyHair';
 import { DETAIL_TILE, makeSkinPigment } from '../src/render/skinDetail';
 import { toRender } from '../src/render/skinRegions';
+import { turned } from './glsl';
 
 it('anchors the down on the pores visible in the rest-space pigment map', () => {
   const body = new BodyMesh();
@@ -35,4 +36,6 @@ it('anchors the down on the pores visible in the rest-space pigment map', () => 
   expect(positive).toBeGreaterThan(45000);
   expect(negative).toBeGreaterThan(45000);
   expect(aligned / hair.count).toBeGreaterThan(0.99);
+  // (and its shader gives every smoothstep its edges in order: glsl.ts)
+  expect(turned(hair.mesh.material.vertexShader + hair.mesh.material.fragmentShader)).toEqual([]);
 });

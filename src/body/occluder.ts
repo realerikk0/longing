@@ -4,9 +4,13 @@
 // triangles has to be fitted anew whenever the figure moves. So the rays are not sent against
 // the skin and the top as they are drawn, some quarter of a million triangles, but against one coarse
 // mesh of both, a little way inside them: far enough that no ray that starts on the skin itself
-// begins behind it.
+// begins behind it. (The ears are left out of it: a sheet as thin as they are would lie between
+// their own two sides. What they keep from themselves is painted: render/facePaint.ts. Where they
+// stand on the head the mesh has a dent, as the skin goes in there behind and before their root.)
 
 import { UP } from './figure';
+import { headDist, headHalf } from './headModel';
+import { HEAD } from './headShape';
 import { made } from './prebuilt';
 import { type NetMesh, surfaceNet } from './surfaceNets';
 import { Skinned, type UpperRig } from './upperBody';
@@ -18,10 +22,35 @@ const INSIDE = 0.0014, CLOTH = 0.0030;
 /** its cells: the trunk and the arms; the head and the hands */
 const COARSE = 0.009, FINE = 0.0045;
 
+/**
+ * How much further in it lies about the root of the ear, metres. The distance to the head without
+ * its ears runs smoothly over the place where they stand, but behind them the skin goes down as
+ * much as 5 mm under that. How far is read off the mesh, over height and depth (the head's frame).
+ */
+const DENT = { y: 0.055, z: -0.055, ny: 17, nz: 17, h: 0.005 };
+let dents: Float32Array | null = null;
+function earDent(x: number, y: number, z: number): number {
+  const { ny, nz, h } = DENT;
+  if (!dents) {
+    dents = new Float32Array(ny * nz);
+    const { pos, n } = headHalf();
+    for (let v = 0; v < n * 3; v += 3) {
+      const u = (pos[v + 1] - DENT.y) / h, w = (pos[v + 2] - DENT.z) / h;
+      if (pos[v] < 0.045 || u < 1 || w < 1 || u > ny - 2 || w > nz - 2) continue;
+      const deep = -headDist(pos[v], pos[v + 1], pos[v + 2]);
+      for (let i = Math.floor(u); i <= Math.floor(u) + 1; i++) for (let k = Math.floor(w); k <= Math.floor(w) + 1; k++) dents[i * nz + k] = Math.max(dents[i * nz + k], deep);
+    }
+  }
+  const u = ((y - HEAD.y0) / HEAD.s - DENT.y) / h, w = ((z - HEAD.z0) / HEAD.s - DENT.z) / h, i = Math.floor(u), k = Math.floor(w), a = u - i, b = w - k;
+  if (x < 0.045 || i < 0 || k < 0 || i > ny - 2 || k > nz - 2) return 0;
+  const o = i * nz + k;
+  return HEAD.s * ((dents[o] * (1 - b) + dents[o + 1] * b) * (1 - a) + (dents[o + nz] * (1 - b) + dents[o + nz + 1] * b) * a);
+}
+
 /** the coarse mesh at rest; `top`: with the top on */
 export function occluderNet(top: boolean): NetMesh {
   const f = (x: number, y: number, z: number) => {
-    const d = sdfUpper(x, y, z) + INSIDE;
+    const d = sdfUpper(x, y, z, 0, false) + INSIDE + earDent(x, y, z);
     if (!top) return d;
     // (the edge of the cloth is a slope here, not a step)
     const in_ = y > TOP.neckTop ? 0 : Math.min(outsideNeck(x, y, z), TOP.cuff - pastWrist(x, y, z));
@@ -33,7 +62,8 @@ export function occluderNet(top: boolean): NetMesh {
     box: [0, w[1] - 0.06, -0.16, far, chin + 0.02, 0.16], h: COARSE, mirror: true,
     keep: (x, y, z) => y < chin + COARSE && (y > low || Math.abs(x) > SLEEVE_X) && pastWrist(x, y, z) < COARSE - 0.02,
   });
-  const head = surfaceNet(f, { box: [0, chin - 0.01, -0.14, 0.11, UP.vertex + 0.012, 0.14], h: FINE, mirror: true, keep: (_x, y) => y > chin });
+  // (its cells go with the head, wherever that stands: between them it dips into lips and nostrils)
+  const head = surfaceNet(f, { box: [0, chin - 0.01, HEAD.z0 - 0.152, 0.11, UP.vertex + 0.012, HEAD.z0 + 0.128], h: FINE, mirror: true, keep: (_x, y) => y > chin });
   const hands = surfaceNet(f, {
     box: [w[0] - 0.06, w[1] + ARM_A[1] * reach - 0.02, -0.075, w[0] + ARM_A[0] * reach + 0.04, w[1] + 0.06, 0.095], h: FINE, mirror: true,
     keep: (x, y, z) => pastWrist(x, y, z) > -0.02,

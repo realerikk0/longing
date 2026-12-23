@@ -104,7 +104,7 @@ float skirtVisibility(vec3 p, vec3 n) {
   // the hem as an edge over the point: the lower it hangs past the point, the less sky is left
   float vis = 0.5 * (1.0 - down / sqrt(down * down + max(out_, 0.006) * max(out_, 0.006)));
   // not under the sheet at all: above where it hangs from, or facing away from it
-  float under = smoothstep(0.012, -0.012, dot(top - p, along)) * smoothstep(-0.03, 0.01, out_);
+  float under = (1.0 - smoothstep(-0.012, 0.012, dot(top - p, along))) * smoothstep(-0.03, 0.01, out_);
   return mix(1.0, vis, under * uSkirtOn);
 }
 `;
@@ -214,12 +214,12 @@ export const WALE_PARS = /* glsl */ `
 uniform vec3 uFoot[2];
 vec3 waleWay(vec3 rest) {
   int s = rest.x < 0.0 ? 3 : 0;
-  vec3 w = mix(vec3(0.0, -1.0, 0.0), normalize(uLeg[s + 1] - uLeg[s]), smoothstep(${f(H.hipJoint + 0.03)}, ${f(CROTCH_Y - 0.02)}, rest.y));
-  w = mix(w, normalize(uLeg[s + 2] - uLeg[s + 1]), smoothstep(${f(KNEE_Y + 0.06)}, ${f(KNEE_Y - 0.06)}, rest.y));
+  vec3 w = mix(vec3(0.0, -1.0, 0.0), normalize(uLeg[s + 1] - uLeg[s]), (1.0 - smoothstep(${f(CROTCH_Y - 0.02)}, ${f(H.hipJoint + 0.03)}, rest.y)));
+  w = mix(w, normalize(uLeg[s + 2] - uLeg[s + 1]), (1.0 - smoothstep(${f(KNEE_Y - 0.06)}, ${f(KNEE_Y + 0.06)}, rest.y)));
   // Below the ankle they turn to run along the foot. (Between the two the way is a slant one,
   // and what is left of it on the surface is right: down the back of the heel, forward under it,
   // slanting around its sides and over the instep.)
-  return normalize(mix(w, uFoot[s / 3], smoothstep(${f(0.135 * FOOT)}, ${f(0.035 * FOOT)}, rest.y)));
+  return normalize(mix(w, uFoot[s / 3], (1.0 - smoothstep(${f(0.035 * FOOT)}, ${f(0.135 * FOOT)}, rest.y))));
 }
 `;
 
@@ -433,11 +433,34 @@ vec3 tiltBy(vec3 n, vec2 dh) {
 }
 `;
 
+/**
+ * What a shader hands from the corners of a triangle to its pixels is worked out at the middle of the
+ * pixel, and at the edge of a triangle that may lie beside it. Where skin turns away from the viewer,
+ * at the rim of a finger or a nostril, beside it is far off: the pixel gets a place, a normal and a
+ * shadow of nowhere, and now and then the whole light of the key lamp, as one bright dot. With this
+ * it is worked out inside the triangle. (three.js writes `varying`, and says before the shader what
+ * that stands for; nothing changes for a pixel that lies in the triangle altogether.)
+ */
+export function insideEdges(sh: { vertexShader: string; fragmentShader: string }) {
+  sh.vertexShader = `#undef varying\n#define varying centroid out\n${sh.vertexShader}`;
+  sh.fragmentShader = `#undef varying\n#define varying centroid in\n${sh.fragmentShader}`;
+}
+
 /** swap a piece of a three.js shader chunk, loudly when the chunk no longer has it */
 export function swap(src: string, from: string, to: string): string {
   if (!src.includes(from)) throw new Error('shader: three.js chunk changed: ' + from);
   return src.replace(from, to);
 }
+
+/**
+ * A pixel is thrown away at the very end of the shader, not where it is found out that it should be.
+ * Pixels are worked out in squares of four, and once one of them has stopped every later difference
+ * between neighbours (dFdx, fwidth, the size a texture is read at) is undefined for the other three:
+ * along the edges of what was cut away some graphics cards drew black dashes. So a shader sets
+ * `cutAway` (CUT_PARS declares it) and goes on; cutLast lets it act on that.
+ */
+export const CUT_PARS = 'bool cutAway = false;\n';
+export const cutLast = (fragment: string): string => swap(fragment, '#include <dithering_fragment>', '#include <dithering_fragment>\nif (cutAway) discard;');
 
 /**
  * The loop over the directional lights, with hooks, each an expression in
@@ -447,14 +470,9 @@ export function swap(src: string, from: string, to: string): string {
  */
 export function lightsBegin(hooks: { unshadowed?: string; every?: string; shadowed?: (shadow: string) => string }): string {
   let src = THREE.ShaderChunk.lights_fragment_begin;
+  // (first what stands behind the shadow, for once that is wrapped its end can no longer be told)
   const anchor = /vDirectionalShadowCoord\[ i \] \) : 1\.0;\s*#endif/;
   if (!anchor.test(src)) throw new Error('shader: three.js chunk changed: the loop over the directional lights');
-  if (hooks.shadowed) {
-    const line = /directLight\.color \*= (\( directLight\.visible && receiveShadow \) \? getShadow\( directionalShadowMap\[ i \][^;]*vDirectionalShadowCoord\[ i \] \) : 1\.0);/;
-    if (!line.test(src)) throw new Error('shader: three.js chunk changed: the shadow of a directional light');
-    const wrap = hooks.shadowed;
-    src = src.replace(line, (_m, shadow: string) => `directLight.color *= ${wrap(shadow)};`);
-  }
   let add = '';
   if (hooks.unshadowed) add += `
 		#if ! defined( USE_SHADOWMAP ) || ( UNROLLED_LOOP_INDEX >= NUM_DIR_LIGHT_SHADOWS )
@@ -462,5 +480,12 @@ export function lightsBegin(hooks: { unshadowed?: string; every?: string; shadow
 		#endif`;
   if (hooks.every) add += `
 		directLight.color *= ${hooks.every};`;
-  return src.replace(/vDirectionalShadowCoord\[ i \] \) : 1\.0( \))?;\s*#endif/, (m) => m + add);
+  src = src.replace(anchor, (m) => m + add);
+  if (hooks.shadowed) {
+    const line = /directLight\.color \*= (\( directLight\.visible && receiveShadow \) \? getShadow\( directionalShadowMap\[ i \][^;]*vDirectionalShadowCoord\[ i \] \) : 1\.0);/;
+    if (!line.test(src)) throw new Error('shader: three.js chunk changed: the shadow of a directional light');
+    const wrap = hooks.shadowed;
+    src = src.replace(line, (_m, shadow: string) => `directLight.color *= ${wrap(shadow)};`);
+  }
+  return src;
 }

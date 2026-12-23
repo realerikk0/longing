@@ -136,12 +136,18 @@ const AIST_UP = {
   suprasternale: 1285.7 * (1578.3 / 1591.3),
   chin: 1578.3 - 218.0 * (1578.3 / 1584.9),
 };
+/**
+ * How much nearer her head stands to her shoulders than theirs (mm, on the women of the heights
+ * above). They were told to stand to attention with their gaze level; she stands at ease and
+ * carries her head lower.
+ */
+const NEARER = 14.5;
 function upper(k: Knobs) {
   const S = k.stature / (AIST.stature / 1000), crotch = (AIST.crotch / 1000) * S * k.leg;
   const above = (mm: number) => crotch + ((mm - AIST.crotch) / 1000) * S;
   return {
-    vertex: above(AIST.stature),
-    chin: above(AIST_UP.chin),
+    vertex: above(AIST.stature - NEARER),
+    chin: above(AIST_UP.chin - NEARER),
     cervicale: above(AIST_UP.cervicale),
     neckSide: above(AIST_UP.neckSide),
     suprasternale: above(AIST_UP.suprasternale),

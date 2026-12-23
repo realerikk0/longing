@@ -10,3 +10,10 @@ export const towardLamps = (): number[][] => Object.values(LAMP_AT).map((p) => {
   const d = p.map((v, k) => v - LAMP_TO[k]), l = Math.hypot(d[0], d[1], d[2]);
   return d.map((v) => v / l);
 });
+
+/**
+ * The way to a broad soft light before the face, a little over her eyes and off to her right, where the
+ * key stands too: far enough aside that the farther cheek and the flank of the nose go into a soft
+ * shade. It is no lamp of the scene but part of the skin's own shading (faceSkin.ts), from the chest up.
+ */
+export const FACE_LIGHT = (() => { const d = [-0.64, 0.13, 0.86], l = Math.hypot(d[0], d[1], d[2]); return d.map((v) => v / l); })();

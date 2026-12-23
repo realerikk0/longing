@@ -72,6 +72,8 @@ export class Stage {
   /** the floor: it shows nothing of itself, only the shadows on it */
   floor: THREE.Mesh<THREE.PlaneGeometry, THREE.ShadowMaterial>;
   private bg: THREE.ShaderMaterial;
+  /** the scene is drawn into a picture of linear light first, and onto the canvas from there */
+  private linear: boolean;
 
   constructor(public canvas: HTMLCanvasElement) {
     // Request MSAA only on the scene target. The canvas receives one full-screen
@@ -80,7 +82,8 @@ export class Stage {
       alpha: false, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: true,
     });
     if (!context) throw new Error('WebGL 2 is required');
-    const renderer = new THREE.WebGLRenderer({ canvas, context, ...sceneOutput(context) });
+    const output = sceneOutput(context), renderer = new THREE.WebGLRenderer({ canvas, context, ...output });
+    this.linear = output.outputBufferType !== THREE.UnsignedByteType;
     this.renderer = renderer;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -88,6 +91,8 @@ export class Stage {
     renderer.toneMappingExposure = 1.0;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
+    // (asked now, while the card has nothing to do, and kept by three.js: any question put to it later waits until it is done with all it was given)
+    renderer.capabilities.getMaxAnisotropy();
 
     this.bg = new THREE.ShaderMaterial({
       vertexShader: BG_VERT,
@@ -153,6 +158,23 @@ export class Stage {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.bg.uniforms.uAspect.value = w / h;
+  }
+
+  /**
+   * Have the programs of all that is in the scene put together before the first picture wants them:
+   * the graphics card does that beside whatever the page is doing.
+   */
+  prepare() {
+    const r = this.renderer;
+    // (without the card there is nothing to make them on, and older browsers then hand out shaders that three.js
+    // stumbles over: the first picture makes the programs itself)
+    if (r.getContext().isContextLost()) return;
+    // (a program that draws into the linear picture is another than one that draws onto the canvas)
+    const into = this.linear ? new THREE.WebGLRenderTarget(1, 1) : null;
+    r.setRenderTarget(into);
+    r.compile(this.scene, this.camera);
+    r.setRenderTarget(null);
+    into?.dispose();
   }
 
   render() {

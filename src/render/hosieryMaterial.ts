@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { NU } from '../body/bodyMesh';
-import { COURSES, GLSL_NOISE, KNIT_PARS, SHARED, SURROUND_FRAG_PARS, SURROUND_VERT, SURROUND_VERT_PARS, WALE_PARS, lightsBegin, swap } from './shade';
+import { COURSES, CUT_PARS, GLSL_NOISE, KNIT_PARS, SHARED, SURROUND_FRAG_PARS, SURROUND_VERT, SURROUND_VERT_PARS, WALE_PARS, cutLast, lightsBegin, swap } from './shade';
 import { KNIT_VERT_PARS } from './knitMesh';
 import { WALES } from '../sim/hosiery';
 
@@ -95,7 +95,7 @@ vec3 yarnRoom(vec3 across) {
 const HOS_COLOR = /* glsl */ `
 {
   vec4 k = knitAt(vHuv, vHSide, vStretch.x, vRest, vLay.x);
-  if (k.x <= 0.0) discard;
+  if (k.x <= 0.0) cutAway = true;
   // the stitches at the size they have, shown where a pixel is fine enough to hold them. (The
   // wales are counted along the row by its length: the columns of the mesh are not all as wide.)
   vec2 kf = vec2(vLay.x * ${f(WALES)}, vHuv.y * uGrid.y * ${f(COURSES)});
@@ -269,9 +269,6 @@ export function makeHosieryMaterial() {
     depthWrite: false,
     side: THREE.FrontSide,
     envMapIntensity: 1,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -2,
   });
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, SHARED, uniforms);
@@ -291,8 +288,16 @@ ${SURROUND_VERT_PARS}`);
     sh.vertexShader = swap(sh.vertexShader, '#include <begin_vertex>', `vec3 transformed = kPos;
 vHSide = aSide; vStretch = kStr; vHuv = uv; vLay = aLay; vRest = aRest;
 ${SURROUND_VERT}`);
+    // The knit rests 0.6 mm off the skin, and in the folds of a bent leg the flat faces of the two meshes lie further
+    // out than that. So it is drawn as if it were 0.8 mm nearer to the eye: where it is on the screen stays, what it
+    // lies before does not. (Not by the card's own offset. The part of that which grows with the slope of a triangle
+    // knows no bounds at the outline of the hips, and the tights stood before waistband and skirt there as a row of
+    // dots; without that part bare skin showed in the folds.)
+    sh.vertexShader = swap(sh.vertexShader, '#include <project_vertex>', `#include <project_vertex>
+gl_Position = projectionMatrix * vec4(mvPosition.xyz * (1.0 - 0.0008 / length(mvPosition.xyz)), 1.0);`);
     const frag = (from: string, to: string) => { sh.fragmentShader = swap(sh.fragmentShader, from, to); };
-    frag('#include <lights_physical_pars_fragment>', '#include <lights_physical_pars_fragment>\n' + HOS_PARS);
+    sh.fragmentShader = cutLast(sh.fragmentShader);
+    frag('#include <lights_physical_pars_fragment>', '#include <lights_physical_pars_fragment>\n' + CUT_PARS + HOS_PARS);
     frag('#include <color_fragment>', '#include <color_fragment>\n' + HOS_COLOR);
     frag('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + HOS_NORMAL);
     frag('#include <lights_fragment_begin>', lightsBegin({ shadowed: (shadow) => `( ${shadow} ) * hosBend( directLight.direction )`, unshadowed: 'hosLit( directLight.direction )', every: 'yarnLight( directLight.direction, directLight.color )' }));
@@ -308,7 +313,7 @@ ${SURROUND_VERT}`);
 }
 #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'hosiery-v18';
+  m.customProgramCacheKey = () => 'hosiery-v21';
   return { material: m, uniforms };
 }
 

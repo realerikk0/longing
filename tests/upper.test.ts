@@ -2,10 +2,13 @@
 //
 // 1. Its measures against the women of the AIST/HQL 2003 survey (see docs/optimization-plan.md),
 //    lengths scaled to the stature of the figure; where the slim build of the default figure
-//    departs from the survey's mean (bust, breasts, upper arm), against Size Korea's slim group.
-// 2. The meshes: closed where they should be, on their surfaces, the same on both sides.
+//    departs from the survey's mean (bust, breasts, upper arm, wrist), against Size Korea's slim group.
+// 2. The meshes: closed where they should be, on their surfaces, the same on both sides (but for the
+//    creases of the sleeves), the collar and the cuffs lying on the skin.
 // 3. The bones: nothing moves at rest, bones keep their lengths, the two sides mirror each other,
 //    the head stays up over a pelvis that tips.
+// 4. The shoulders with the arms hanging, as the page shows them: how they slope, how broad they
+//    are, how little the top adds, and that they keep their form when the arms move.
 
 import * as THREE from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
@@ -16,7 +19,7 @@ import { type NetMesh } from '../src/body/surfaceNets';
 import { ARM_BONES, type ArmPose, NUB, Skinned, UB, UpperRig, easyArm } from '../src/body/upperBody';
 import { BodyMesh } from '../src/body/bodyMesh';
 import { Occluder } from '../src/body/occluder';
-import { TOP, WAIST_SEAM, sdfTop, topLoose, pastWrist, skinNet, topCovers, topNet, underNet } from '../src/body/upperMesh';
+import { SLEEVE_X, TOP, WAIST_SEAM, outsideNeck, sdfTop, topLoose, pastWrist, skinNet, topCovers, topNet, underNet } from '../src/body/upperMesh';
 import { ARM_A, ARM_F, ARM_P, FINGERS, FORE, JOINT, LEN, UPPER_ARM, sdfUpper } from '../src/body/upperShape';
 import { Y_WAIST } from '../src/sim/skirt';
 
@@ -94,6 +97,24 @@ describe('upper body: measures (AIST/HQL 2003, women, lengths x stature)', () =>
     const up = bp[1] + (UP.suprasternale - bp[1]) / 3;
     expect(front(bp[0], up)).toBeGreaterThan(front(0, up) + 0.004);
   });
+  it('the pit of the throat is shallow, and collarbones and tendons rise softly from it', () => {
+    const front = (x: number, y: number) => { let z = 0.2; for (let k = 0; k < 30; k++) z -= sdfUpper(x, y, z) * 0.8; return z; };
+    const S = UP.suprasternale, from = (y: number) => front(0, S + y);
+    // the inner ends of the collarbones stand before it by about 3 mm (a finger's tip lies in it, no more)
+    let deep = 0;
+    for (let y = -0.004; y < 0.015; y += 0.003) for (let x = 0.014; x < 0.023; x += 0.002) deep = Math.max(deep, front(x, S + y) - from(y));
+    expect(deep).toBeGreaterThan(0.002);
+    expect(deep).toBeLessThan(0.004);
+    // Nowhere within 30 mm of the middle does the skin rise by more than one in 2.5, or turn by more than 20 degrees
+    // within 4 mm: a lamp that stands to the side draws a bright hook along what is sharper than that.
+    let steep = 0, turn = 0;
+    for (let y = -0.020; y < 0.021; y += 0.004) for (let x = 0.002; x < 0.031; x += 0.002) {
+      const a = (front(x, S + y) - front(Math.abs(x - 0.004), S + y)) / 0.004, b = (front(x + 0.004, S + y) - front(x, S + y)) / 0.004;
+      steep = Math.max(steep, Math.abs(b)); turn = Math.max(turn, Math.abs(Math.atan(b) - Math.atan(a)));
+    }
+    expect(steep).toBeLessThan(0.4);
+    expect((turn * 180) / Math.PI).toBeLessThan(20);
+  });
   it('neck girth, at its narrowest', () => {
     let least = 1;
     const t = (20 * Math.PI) / 180;
@@ -113,19 +134,18 @@ describe('upper body: measures (AIST/HQL 2003, women, lengths x stature)', () =>
   });
   it('wrist girth, breadth and thickness', () => {
     const p = arm(UPPER_ARM + FORE);
-    within(girth(p), 0.1505 * LEN, 0.06, 'wrist girth');
+    // (the slim build: the survey's mean less 8 %, as the upper arm has it and as the hand is less broad)
+    within(girth(p), 0.1505 * 0.92 * LEN, 0.06, 'wrist girth');
     within(extent(p, 1), 0.0513 * LEN, 0.12, 'wrist breadth');
     within(extent(p, 0), 0.0357 * LEN, 0.12, 'wrist thickness');
   });
-  it('hand: length with the fingers out straight, breadth and thickness at the knuckles', () => {
+  // (its breadth and thickness are those of the mesh that is drawn, which the shape here only stands in for: hand.test.ts)
+  it('hand: length with the fingers out straight', () => {
     const f = FINGERS[2];
     let len = f.r[3];
     for (let k = 0; k < 3; k++) len += Math.hypot(f.joint[k + 1][0] - f.joint[k][0], f.joint[k + 1][1] - f.joint[k][1], f.joint[k + 1][2] - f.joint[k][2]);
     len += pastWrist(f.joint[0][0], f.joint[0][1], f.joint[0][2]);
     within(len, 0.173 * LEN, 0.05, 'hand length');
-    const p = arm(UPPER_ARM + FORE + 0.075 * LEN);
-    within(extent(p, 1), 0.074 * LEN, 0.07, 'hand breadth');
-    within(extent(p, 0), 0.026 * LEN, 0.12, 'hand thickness');
   });
   it('the arm from the acromion to the wrist', () => {
     // (taken between landmarks on the skin: the shoulder joint lies below the acromion)
@@ -197,31 +217,82 @@ describe('upper body: meshes', () => {
   });
   it('lie on their surfaces, normals outward', () => {
     let worst = 0, inward = 0;
-    for (let v = 0; v < skin.n; v++) {
+    // (the head and the hands are meshes of their own, headModel.ts and handModel.ts: the distance only stands for them, to some millimetres)
+    const last = skin.n - skin.hands.n;
+    for (let v = skin.head.n; v < last; v++) {
       const x = skin.pos[v * 3], y = skin.pos[v * 3 + 1], z = skin.pos[v * 3 + 2];
       worst = Math.max(worst, Math.abs(sdfUpper(Math.abs(x), y, z)));
       const e = 0.002;
       if (sdfUpper(Math.abs(x + skin.nrm[v * 3] * e), y + skin.nrm[v * 3 + 1] * e, z + skin.nrm[v * 3 + 2] * e) < 0) inward++;
     }
     expect(worst).toBeLessThan(0.0004);
-    expect(inward / skin.n).toBeLessThan(0.002);
+    expect(inward / (last - skin.head.n)).toBeLessThan(0.002);
     worst = 0;
-    let under = 1;
-    for (let v = 0; v < top.n; v++) {
-      const x = Math.abs(top.pos[v * 3]), y = top.pos[v * 3 + 1], z = top.pos[v * 3 + 2];
-      worst = Math.max(worst, Math.abs(sdfTop(x, y, z)));
-      under = Math.min(under, sdfUpper(x, y, z));
+    let under = 1, loins = 0;
+    // (the body of the top; its collar and its cuffs are strips of their own: see below. The two sleeves have creases of their own, so the side is asked for)
+    for (let v = 0; v < top.body.n; v++) {
+      const x = top.pos[v * 3], y = top.pos[v * 3 + 1], z = top.pos[v * 3 + 2], off = Math.abs(sdfTop(x, y, z));
+      if (Math.abs(x) < SLEEVE_X && y < UP.underbust + 0.010) loins = Math.max(loins, off); else worst = Math.max(worst, off);
+      under = Math.min(under, sdfUpper(Math.abs(x), y, z));
     }
-    // (a vertex is a mean over its cell, and the folds above the cuffs are three cells from crest to crest:
-    // in the deepest of them a vertex or two stands over a millimetre off, everywhere else it is a fraction of one)
-    expect(worst).toBeLessThan(0.0015);
-    // the cloth is nowhere nearer the skin than a cuff drawn over the ball of the thumb
+    // (a vertex is a mean over its cell, and the creases are laid on along the way it faces)
+    expect(worst).toBeLessThan(0.0010);
+    // (from under the breasts to the waistband the cloth goes evenly over what is short in the loins)
+    expect(loins).toBeLessThan(0.0015);
+    // the cloth is nowhere nearer the skin than where it comes down under the foot of a band
     expect(under).toBeGreaterThan(0.0012);
+  });
+  it('the collar lies on the neck and the chest all the way round', () => {
+    // its edge is let into the skin by half a millimetre and follows the neck opening; from there it
+    // rises to what a doubled band of ribbing is thick, and nowhere stands off
+    let edge = 0, low = 1, high = 0;
+    const end = top.body.n + top.collar.n;
+    for (let v = top.body.n; v < end; v++) {
+      const x = Math.abs(top.pos[v * 3]), y = top.pos[v * 3 + 1], z = top.pos[v * 3 + 2], off = sdfUpper(x, y, z), out = top.band[v * 2];
+      if (out === 0 && off < 0) edge = Math.max(edge, Math.abs(outsideNeck(x, y, z)));
+      if (out > 0.2 * TOP.band && out < 0.9 * TOP.band) low = Math.min(low, off);
+      high = Math.max(high, off);
+      expect(off).toBeGreaterThan(-0.0008);
+    }
+    expect(edge).toBeLessThan(0.0008);
+    expect(low).toBeGreaterThan(0.0020);
+    expect(high).toBeLessThan(0.0040);
+    // and the body of the top reaches under its foot, so that there is no gap between the two
+    let gap = 0;
+    for (let v = top.body.n; v < end; v++) {
+      if (top.band[v * 2] < TOP.band) continue;
+      let near = 1;
+      for (let b = 0; b < top.body.n; b++) near = Math.min(near, Math.hypot(top.pos[v * 3] - top.pos[b * 3], top.pos[v * 3 + 1] - top.pos[b * 3 + 1], top.pos[v * 3 + 2] - top.pos[b * 3 + 2]));
+      gap = Math.max(gap, near);
+    }
+    expect(gap).toBeLessThan(0.005);
+  });
+  it('the cuffs close on the wrists with a round edge, and the sleeves end over their feet', () => {
+    const wrist = 0.0008, loop = new Map<number, number>();
+    let edge = 0, high = 0, gap = 0;
+    for (let v = top.body.n + top.collar.n; v < top.n; v++) {
+      const x = top.pos[v * 3], y = top.pos[v * 3 + 1], z = top.pos[v * 3 + 2], off = sdfUpper(Math.abs(x), y, z), out = top.band[v * 2], along = TOP.cuff - pastWrist(x, y, z);
+      // what is let into the skin is the edge, at the line where the cuff ends: it stands off nowhere, or one would see in under it
+      if (off < 0) { edge = Math.max(edge, Math.abs(along)); loop.set(Math.sign(x), (loop.get(Math.sign(x)) ?? 0) + 1); }
+      expect(off).toBeGreaterThan(-wrist);
+      // (over what is hollow beside the tendons of the wrist the ribbing goes straight)
+      if (out > 0.002 && out < 0.9 * TOP.cuffBand) { expect(off).toBeGreaterThan(0.0012); high = Math.max(high, off); }
+      if (out < TOP.cuffBand) continue;
+      let near = 1;
+      for (let b = 0; b < top.body.n; b++) near = Math.min(near, Math.hypot(x - top.pos[b * 3], y - top.pos[b * 3 + 1], z - top.pos[b * 3 + 2]));
+      gap = Math.max(gap, near);
+    }
+    expect(edge).toBeLessThan(0.0008);
+    // all the way round both wrists
+    expect([loop.get(1), loop.get(-1)]).toEqual([loop.get(1), loop.get(1)]);
+    expect(loop.get(1)).toBeGreaterThanOrEqual(70);
+    expect(high).toBeLessThan(0.0045);
+    expect(gap).toBeLessThan(0.005);
   });
   it('the top hangs loose where it is loose, and lies on the skin at its edges', () => {
     let most = 0;
     for (let v = 0; v < top.n; v++) {
-      const d = topLoose(Math.abs(top.pos[v * 3]), top.pos[v * 3 + 1], top.pos[v * 3 + 2]);
+      const d = topLoose(top.pos[v * 3], top.pos[v * 3 + 1], top.pos[v * 3 + 2]);
       expect(d).toBeGreaterThanOrEqual(-0.0005);
       most = Math.max(most, d);
     }
@@ -229,12 +300,12 @@ describe('upper body: meshes', () => {
     expect(most).toBeLessThan(0.014);
     // (it goes into the waistband, and closes about the wrist)
     for (let a = 0; a < 6.3; a += 0.2) {
-      expect(topLoose(Math.abs(0.13 * Math.sin(a)), TOP.hem + 0.02, 0.09 * Math.cos(a))).toBeLessThan(0.0005);
+      expect(topLoose(0.13 * Math.sin(a), TOP.hem + 0.02, 0.09 * Math.cos(a))).toBeLessThan(0.0005);
       const w = JOINT.wrist, r = 0.024, q = [w[0] - ARM_A[0] * 0.03 + r * Math.cos(a) * -ARM_A[1], w[1] - ARM_A[1] * 0.03 + r * Math.cos(a) * ARM_A[0], w[2] + r * Math.sin(a)];
-      expect(topLoose(q[0], q[1], q[2])).toBeLessThan(0.0005);
+      for (const side of [1, -1]) expect(topLoose(q[0] * side, q[1], q[2])).toBeLessThan(0.0005);
     }
   });
-  it('are the same on both sides', () => {
+  it('are the same on both sides, but for the creases of the sleeves', () => {
     for (const net of [skin, top]) {
       let left = 0, right = 0, sum = 0;
       for (let v = 0; v < net.n; v++) {
@@ -243,7 +314,31 @@ describe('upper body: meshes', () => {
         sum += x;
       }
       expect(left).toBe(right);
-      expect(Math.abs(sum)).toBeLessThan(1e-3);
+      // (the creases move a place of a sleeve by up to some 3 mm, most of them by nothing: in the mean by less than a tenth of one)
+      expect(Math.abs(sum) / net.n).toBeLessThan(net === top ? 1e-4 : 1e-7);
+    }
+    // no two folds of the sleeves are alike: at the elbow and above the cuff the one arm is not the mirror image of the other
+    let apart = 0;
+    for (let a = 0; a < 6.3; a += 0.3) for (let t = UPPER_ARM - 0.02; t < UPPER_ARM + FORE - TOP.cuffBand - 0.01; t += 0.005) {
+      const r = 0.036, s = JOINT.shoulder, q = [s[0] + ARM_A[0] * t + ARM_P[0] * r * Math.cos(a), s[1] + ARM_A[1] * t + ARM_P[1] * r * Math.cos(a), s[2] + r * Math.sin(a)];
+      apart = Math.max(apart, Math.abs(topLoose(q[0], q[1], q[2]) - topLoose(-q[0], q[1], q[2])));
+    }
+    expect(apart).toBeGreaterThan(0.0015);
+  });
+  it('a fold of a sleeve goes round one side of the arm, and is lost before it has gone all the way', () => {
+    // how much the cloth goes up and down along the arm at the elbow, on each side of it
+    const relief = (side: number, a: number): number => {
+      let lo = 1, hi = 0;
+      for (let t = 0.235; t < 0.302; t += 0.002) {
+        const r = 0.036, s = JOINT.shoulder, v = topLoose(side * (s[0] + ARM_A[0] * t + ARM_P[0] * r * Math.cos(a)), s[1] + ARM_A[1] * t + ARM_P[1] * r * Math.cos(a), s[2] + r * Math.sin(a));
+        lo = Math.min(lo, v); hi = Math.max(hi, v);
+      }
+      return hi - lo;
+    };
+    for (const side of [1, -1]) {
+      const all = Array.from({ length: 21 }, (_, i) => relief(side, i * 0.3));
+      expect(Math.max(...all)).toBeGreaterThan(0.0018);
+      expect(Math.min(...all)).toBeLessThan(0.5 * Math.max(...all));
     }
   });
   it('the skin goes on under the edges of the top, and the top stops where it should', () => {
@@ -325,7 +420,7 @@ describe('upper body: meshes', () => {
   });
 });
 
-const ZERO: ArmPose = { down: 0, fwd: 0, twist: 0, elbow: 0, turn: 0, wrist: 0, curl: [0, 0, 0, 0, 0] };
+const ZERO: ArmPose = { down: 0, fwd: 0, twist: 0, elbow: 0, turn: 0, wrist: 0, drop: 0, curl: [0, 0, 0, 0, 0] };
 
 describe('upper body: bones', () => {
   const skel = new Skeleton();
@@ -379,8 +474,8 @@ describe('upper body: bones', () => {
       expect(rig.o[m * 3 + 1]).toBeCloseTo(rig.o[b * 3 + 1], 9);
       expect(rig.o[m * 3 + 2]).toBeCloseTo(rig.o[b * 3 + 2], 9);
     }
-    // and the hands hang clear of the hips
-    expect(rig.o[UB.HAND * 3]).toBeGreaterThan(0.24);
+    // and the hands hang clear of the hips, which reach 166 mm to either side (and of the skirt: hand.test.ts)
+    expect(rig.o[UB.HAND * 3]).toBeGreaterThan(0.166 + 0.025);
   });
   it('the skin stays whole where the arms bend: no edge stretches to twice its length', () => {
     rig.arm = [easyArm(), easyArm()];
@@ -397,6 +492,36 @@ describe('upper body: bones', () => {
     expect(most).toBeLessThan(2);
     expect(least).toBeGreaterThan(0.4);
   });
+  it('between two steps, what goes with the head alone is where the skin of the head is shown', () => {
+    // (a display of more than sixty pictures a second shows the skin between two steps: the eyes, the lashes and the hair go by `between`)
+    const lean = [0.02, 0.05];
+    for (const a of lean) {
+      skel.pelvis.roll = a; rig.look = [4 * a, a, -a];
+      skel.update();
+      rig.update(skel);
+      sk.skin(rig);
+    }
+    let went = 0;
+    for (const at of [0, 0.25, 0.6, 1]) {
+      const { R, T } = rig.between(at), a = UB.HEAD * 9, t = UB.HEAD * 3;
+      let worst = 0, n = 0;
+      for (let v = 0; v < sk.n; v++) {
+        if (sk.wIdx[v * 4] !== UB.HEAD || sk.wVal[v * 4] < 1) continue;
+        const o = v * 3, [x, y, z] = [sk.rest[o], sk.rest[o + 1], sk.rest[o + 2]];
+        for (let k = 0; k < 3; k++) {
+          const seen = sk.prevPos[o + k] + (sk.pos[o + k] - sk.prevPos[o + k]) * at;
+          worst = Math.max(worst, Math.abs(R[a + k * 3] * x + R[a + k * 3 + 1] * y + R[a + k * 3 + 2] * z + T[t + k] - seen));
+          went = Math.max(went, Math.abs(sk.pos[o + k] - sk.prevPos[o + k]));
+        }
+        n++;
+      }
+      expect(n).toBeGreaterThan(10_000);
+      expect(worst, `${at}`).toBeLessThan(1e-6);
+    }
+    expect(went).toBeGreaterThan(0.005);
+    skel.pelvis.roll = 0; rig.look = [0, 0, 0];
+    skel.update();
+  });
   it('the head stays up over a pelvis that tips', () => {
     skel.pelvis.roll = 0.12;
     skel.update();
@@ -408,6 +533,88 @@ describe('upper body: bones', () => {
     expect(2 * Math.acos(Math.min(1, Math.abs(rig.q[3])))).toBeCloseTo(0.12, 6);
     skel.pelvis.roll = 0;
     skel.update();
+  });
+});
+
+describe('upper body: the shoulders with the arms hanging', () => {
+  const skel = new Skeleton(), rig = new UpperRig(skel);
+  const under = new Skinned(underNet()), top = new Skinned(topNet()), bare = [new Skinned(skinNet()), under], worn = [top];
+  const pose = (p: Partial<ArmPose>) => {
+    rig.arm = [{ ...easyArm(), ...p }, { ...easyArm(), ...p }];
+    rig.update(skel);
+    for (const m of [...bare, ...worn]) m.skin(rig, true);
+  };
+  /** the outline from the front, below the chin: how high the figure is at a breadth x (across: 0), or how far out at a height y (1) */
+  const outline = (ms: Skinned[], across: 0 | 1, at: number) => {
+    let most = -1;
+    for (const m of ms) for (let t = 0; t < m.indices.length; t += 3) for (let k = 0; k < 3; k++) {
+      const a = m.indices[t + k] * 3, b = m.indices[t + (k + 1) % 3] * 3, p = m.pos[a + across] - at, q = m.pos[b + across] - at, o = 1 - across;
+      if ((p < 0) === (q < 0) || m.pos[a + 1] > UP.chin - 0.02) continue;
+      most = Math.max(most, m.pos[a + o] + ((m.pos[b + o] - m.pos[a + o]) * p) / (p - q));
+    }
+    return most;
+  };
+  const slope = (ms: Skinned[], x0: number, x1: number) => (Math.atan2(outline(ms, 0, x0) - outline(ms, 0, x1), x1 - x0) * 180) / Math.PI;
+
+  it('they slope as the shoulders of young women do, evenly from the neck to the tip', () => {
+    // The survey has 27.7 and 27.4 degrees (right, left; SD 6 to 8) between the root of the neck and the
+    // tip of the shoulder, or 24.5 from the length and the drop of that line; scans of 63 students of 18 to
+    // 22 have 22.5 and 23.3 (SD 4). Taken here between 75 and 150 mm from the middle
+    pose({});
+    for (const [what, ms, from] of [['bare', bare, 0.075], ['with the top on', worn, 0.090]] as const) {
+      const all = slope(ms, from, 0.150);
+      expect(all, what).toBeGreaterThan(21);
+      expect(all, what).toBeLessThan(27);
+      // no dip and no ball: every stretch of 15 mm of it slopes as the whole does, or nearly
+      for (let x = from; x < 0.149; x += 0.015) expect(Math.abs(slope(ms, x, x + 0.015) - all), `${what}, ${(x * 1000).toFixed(0)} mm out`).toBeLessThan(4.5);
+      // and from there it turns down over the shoulder, never up
+      let was = 0;
+      for (let x = 0.150; x < 0.185; x += 0.007) { const now = slope(ms, x, x + 0.007); expect(now).toBeGreaterThan(was); was = now; }
+    }
+  });
+  it('they are as broad as on a slim woman of this stature, and the top adds a few millimetres', () => {
+    pose({});
+    // across the deltoids, 60 mm below the tip of the shoulder: 395 mm were meant (docs/optimization-plan.md)
+    const at = (ms: Skinned[], below: number) => 2 * outline(ms, 1, UP.acromion - below);
+    within(at(bare, 0.060), 0.395, 0.025, 'breadth across the deltoids');
+    // further down the arms go on, a little outward: nowhere over the length of the deltoid is it broader than 405
+    for (let d = 0; d <= 0.13; d += 0.01) {
+      expect(at(bare, d)).toBeLessThan(0.405);
+      expect(at(worn, d) - at(bare, d), `${(d * 1000).toFixed(0)} mm below the acromion`).toBeLessThan(0.0085);
+    }
+    for (let x = 0.105; x < 0.17; x += 0.01) expect(outline(worn, 0, x) - outline(bare, 0, x)).toBeLessThan(0.0045);
+  });
+  it('they keep their form with the arms swung to and fro and raised to the side', () => {
+    const d = Math.PI / 180, s = JOINT.shoulder;
+    const cross = (m: Skinned, p: Float32Array, t: number) => {
+      const [a, b, c] = [0, 1, 2].map((k) => m.indices[t + k] * 3), u = [0, 1, 2].map((k) => p[b + k] - p[a + k]), v = [0, 1, 2].map((k) => p[c + k] - p[a + k]);
+      return [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    };
+    for (const p of [{}, { fwd: 25 * d }, { fwd: -25 * d }, { down: -20 * d, fwd: 0 }]) {
+      pose(p);
+      for (const m of [under, top]) {
+        let turned = 0;
+        const size: number[] = [];
+        for (let t = 0; t < m.indices.length; t += 3) {
+          const v = m.indices[t] * 3;
+          if (Math.hypot(Math.abs(m.rest[v]) - s[0], m.rest[v + 1] - s[1], m.rest[v + 2] - s[2]) > 0.16) continue;
+          const now = cross(m, m.pos, t);
+          let out = 0;
+          for (let k = 0; k < 9; k++) out += now[k % 3] * m.nrm[m.indices[t + Math.floor(k / 3)] * 3 + (k % 3)];
+          if (out < 0) turned++;
+          // (over the shoulder, down to where the fold of the armpit begins before it and behind it)
+          const was = m.rest[v + 1] < UP.axilla + 0.035 ? 0 : Math.hypot(...cross(m, m.rest, t));
+          if (was > 2e-6) size.push(Math.hypot(...now) / was);
+        }
+        size.sort((a, b) => a - b);
+        expect(size.length).toBeGreaterThan(5000);
+        // no face turns over, in the fold of the armpit either (with the arm forward one or two of the top's stand upright there)
+        expect(turned).toBeLessThan(5);
+        // the skin is nowhere drawn together to less than half, nor out to more than twice of what it is
+        expect(size[Math.floor(size.length * 0.01)]).toBeGreaterThan(0.5);
+        expect(size[Math.floor(size.length * 0.99)]).toBeLessThan(1.8);
+      }
+    }
   });
 });
 

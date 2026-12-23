@@ -33,6 +33,11 @@ export interface NetOptions {
 
 /** cubes to a block: a block whose middle is far from the surface is not looked into */
 const BLOCK = 4;
+/** how far each node of a block is from its middle, and the diagonal of a cube more, in cubes: a node's number is a + (BLOCK + 1) (b + (BLOCK + 1) c) */
+const REACH = Float64Array.from({ length: (BLOCK + 1) ** 3 }, (_, n) => {
+  const a = n % (BLOCK + 1), b = Math.floor(n / (BLOCK + 1)) % (BLOCK + 1), c = Math.floor(n / (BLOCK + 1) ** 2);
+  return Math.hypot(a - BLOCK / 2, b - BLOCK / 2, c - BLOCK / 2) + Math.sqrt(3);
+});
 
 export function surfaceNet(sdf: (x: number, y: number, z: number) => number, opt: NetOptions): NetMesh {
   const h = opt.h, slack = opt.slack ?? 1.4, mirror = opt.mirror ?? false;
@@ -62,7 +67,7 @@ export function surfaceNet(sdf: (x: number, y: number, z: number) => number, opt
     const ie = i + BLOCK === nx ? BLOCK : BLOCK - 1, je = j + BLOCK === ny ? BLOCK : BLOCK - 1, ke = k + BLOCK === nz ? BLOCK : BLOCK - 1;
     for (let c = 0; c <= ke; c++) for (let b = 0; b <= je; b++) for (let a = 0; a <= ie; a++) {
       // (a node of which the middle of the block says that no cube at it can have the surface in it is not asked for either)
-      const skip = whole || Math.abs(d) > slack * h * (Math.hypot(a - BLOCK / 2, b - BLOCK / 2, c - BLOCK / 2) + Math.sqrt(3));
+      const skip = whole || Math.abs(d) > slack * h * REACH[a + (BLOCK + 1) * (b + (BLOCK + 1) * c)];
       val[node(i + a, j + b, k + c)] = skip ? d : f(x0 + (i + a) * h, y0 + (j + b) * h, z0 + (k + c) * h);
     }
   }

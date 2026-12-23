@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLSL_NOISE, swap } from './shade';
+import { CUT_PARS, GLSL_NOISE, cutLast, swap } from './shade';
 import { bodyRing } from '../body/bodyMesh';
 import { SU, Y_WAIST } from '../sim/skirt';
 
@@ -17,7 +17,7 @@ varying float vOut;
 
 const FRAG_PARS = /* glsl */ `
 ${GLSL_NOISE}
-// the ribs of the twill: up to the right, steeper than the diagonal, 0.85 mm apart
+${CUT_PARS}// the ribs of the twill: up to the right, steeper than the diagonal, 0.85 mm apart
 const vec2 RIB = vec2(0.891, 0.454) / 0.00085;
 // which side of the cloth is seen (1: the right side), and from where (1: from outside the skirt)
 float clothRight;
@@ -70,13 +70,20 @@ const COLOR = /* glsl */ `
   // too, and its wrong side is never seen from outside but through that one. (Kept there as
   // well, it showed wherever the two lay out of order, in cloth bunched in the hand: a pale
   // hairline down the fold, lit as the panel under it would be.)
-  if (seenOut > 0.5 && !riser && vFold.x < (gl_FrontFacing ? -0.0004 : 0.0) && ((!gl_FrontFacing && vFold.w < 0.005) || vFold.y - min(vOver.x * -vFold.x, vOver.y) < 0.0004)) discard;
+  float clearOf = vFold.y - min(vOver.x * -vFold.x, vOver.y), last = gl_FrontFacing ? -0.0004 : 0.0, dClear = fwidth(clearOf), dOut = fwidth(vOut);
+  vec4 dFold = fwidth(vFold);
+  if (seenOut > 0.5 && !riser && vFold.x < last && ((!gl_FrontFacing && vFold.w < 0.005) || clearOf < 0.0004)) {
+    // (No more is worked out for it here, for a good part of the cloth lies there, but only where the other three
+    // pixels of its square lie there as well, by more than any of this changes within the square: see cutLast.)
+    if (abs(vOut) > dOut && abs(vFold.z - 0.99) > dFold.z && abs(vFold.z) > dFold.z && vFold.x < last - dFold.x && ((!gl_FrontFacing && vFold.w < 0.005 - dFold.w) || clearOf < 0.0004 - dClear)) discard;
+    cutAway = true;
+  }
   vec3 pc = vec3(vCloth, 0.0);
   // screen-door fade for pieces that have fallen off
-  if (vFade < 0.999 && hash31(vec3(gl_FragCoord.xy, 1.0)) > vFade) discard;
+  if (vFade < 0.999 && hash31(vec3(gl_FragCoord.xy, 1.0)) > vFade) cutAway = true;
   // ragged edge along tears
   float fr = vnoise(pc * 1000.0) * 0.6 + vnoise(pc * 2700.0) * 0.4;
-  if (vTear > 0.01 && fr < vTear * 0.42 - 0.1) discard;
+  if (vTear > 0.01 && fr < vTear * 0.42 - 0.1) cutAway = true;
   float fray = smoothstep(0.25, 0.9, vTear);
   // heathered wool, and the ribs of its twill where they are wide enough to see
   float sp = vnoise(pc * 900.0);
@@ -223,8 +230,9 @@ if (aFold.x < 0.0 && aFold.z > 0.0 && vOut > 0.0) {
     frag('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + ROUGH);
     frag('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + NORMAL);
     frag('#include <opaque_fragment>', SHADE);
+    sh.fragmentShader = cutLast(sh.fragmentShader);
   };
-  m.customProgramCacheKey = () => (band ? 'skirt-band-v15' : 'skirt-v15');
+  m.customProgramCacheKey = () => (band ? 'skirt-band-v16' : 'skirt-v16');
   return m;
 }
 
@@ -235,8 +243,10 @@ if (aFold.x < 0.0 && aFold.z > 0.0 && vOut > 0.0) {
 export function makeWaistband(): THREE.Mesh {
   const N = SU;
   // up the band, from the lip under its lower edge to the roll of its upper one: height over the waist seam, off the body
+  // (the lip goes inward and up: were it to hang a hair's breadth under the edge, it would be seen from above as a
+  // dark line a quarter of a pixel wide, here one dash of it and there another)
   const FACE = 6, y0 = -0.004, y1 = 0.03, o0 = 0.0098, o1 = 0.005;
-  const prof: number[][] = [[y0 + 0.0004, 0.0068, 0], [y0 - 0.0004, 0.0086, 0]];
+  const prof: number[][] = [[y0 + 0.0014, 0.0068, 0], [y0 + 0.0003, 0.0088, 0]];
   for (let k = 0; k <= FACE; k++) {
     const t = k / FACE;
     prof.push([y0 + (y1 - y0) * t, o0 + (o1 - o0) * t + 0.0003 * Math.sin(Math.PI * t), t]);

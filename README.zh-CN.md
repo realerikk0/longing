@@ -107,6 +107,7 @@ npm run dev
 
 - 「织物实验室」 by @liyue_ai
 - 樱花兔
+- 头部和双手的形体以 Blender Studio 的 [Human Base Meshes](https://www.blender.org/download/demo-files/#assets)（CC0）里 Dan Ulrich 的 “Body Female - Realistic” 为底模
 
 ## 许可
 

@@ -169,6 +169,10 @@ export class Studio {
     patchShadowFilter();
     const { renderer, scene } = stage;
     this.light();
+    // The browser may take the graphics card away from a page and give it back. three.js sends again what it was
+    // handed, but this light was worked out on the card. (It is asked for from the first moment on: the page is
+    // still waiting for its parts when somebody opens it and looks at something else.)
+    stage.canvas.addEventListener('webglcontextrestored', () => this.light());
     // Exposed for skin of its measured tone, which is darker than a painted mannequin's.
     renderer.toneMappingExposure = 1.5;
     const white = new THREE.Color(1, 1, 1);

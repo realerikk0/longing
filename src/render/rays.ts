@@ -48,8 +48,20 @@ const FAST = 0.003;
 const ROUNDS_STILL = 2;
 /** while things move, a picture sends one ray of each kind from one point in this many */
 const SLICES = 4;
-/** and those of the skin above the waist, two thirds of all points, wait this many times as long: nothing there swings, and what light it gets hardly changes */
+/** and those of the skin above the waist, two thirds of all points, wait this many times as long: what light it gets hardly changes */
 const SLOWER = 4;
+/**
+ * There the average is over about this many rays while things move, and half as many where the
+ * skin goes at FAST: the figure breathes for as long as she lives, so this is what one sees of
+ * neck and face, and the grain of a dozen rays is a rash on them. Until a point has had so many
+ * it waits no longer than those of the legs: some three seconds from the start.
+ * (But the hands go in and out of the shade of the skirt: while they swing, or an arm opens, theirs
+ * is over fewer, down to MOVING at FAST. With all of them a hand would carry the shade it hung in
+ * about for half a minute.)
+ */
+const MOVING_CALM = 48;
+/** by so many places it is told how far the hands go */
+const HAND_PLACES = 16;
 /** the panels a ray is sent to: the key, the two strips behind, the card at the front right */
 const LIT = [PANELS.key, PANELS.rim, PANELS.rimLeft, PANELS.fill];
 /** the softboxes as the light on the skin is reckoned: those, and the one overhead */
@@ -87,11 +99,18 @@ uniform int uRounds;
 uniform int uSlice;
 uniform int uSlices;
 // from the row uCalm on it is the skin above the waist, on which the light changes slowly: while things
-// move its rows wait SLOWER times as long for their turn (uTick: pictures since things began to move)
+// move its rows wait uSlower times as long for their turn (uTick: pictures since things began to move),
+// and it has an average and a place in the sequence of rays of its own
 uniform int uCalm;
 uniform int uTick;
+uniform int uSlower;
 uniform float uFirst;
 uniform float uKeep;
+uniform float uFirstCalm;
+uniform float uKeepCalm;
+// the points of the hands (from .x, up to .y), and what they keep: they are among those, but move
+uniform ivec2 uHands;
+uniform float uKeepHands;
 uniform vec3 uPanC[4];
 uniform vec3 uPanX[4];
 uniform vec3 uPanY[4];
@@ -222,10 +241,11 @@ void main() {
   if (id >= uCount) { out0 = vec4(1.0); out1 = vec4(1.0, 0.0, 0.0, 0.0); return; }
   // (by whole rows: the card works on neighbouring points together, and a point that waits
   // for its neighbours' rays saves nothing)
-  bool calm = uKind == 0 && uSlices > 1 && c.y >= uCalm;
-  if (calm ? c.y % (uSlices * ${SLOWER}) != uTick % (uSlices * ${SLOWER}) : c.y % uSlices != uSlice) { out0 = was0; out1 = was1; return; }
+  bool calm = uKind == 0 && c.y >= uCalm;
+  int wait = uSlices * (calm ? uSlower : 1);
+  if (c.y % wait != (calm ? uTick % wait : uSlice)) { out0 = was0; out1 = was1; return; }
   // (the sequence is even only if none of its steps are left out)
-  float first = calm ? floor(uFirst / ${SLOWER}.0) : uFirst;
+  float first = calm ? uFirstCalm : uFirst, keep = !calm ? uKeep : id >= uHands.x && id < uHands.y ? uKeepHands : uKeepCalm;
   vec3 n = texelFetch(uNrm, c, 0).xyz;
   vec3 p = texelFetch(uPos, c, 0).xyz + n * 0.002;
   vec3 t = normalize(cross(n, abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0))), b = cross(n, t);
@@ -253,7 +273,7 @@ void main() {
       if (nearest(p, d, far_, hit, at)) {
         // The first pass after a change of clothes has no light to borrow yet.
         vec3 who = vec3(texelFetch1D(bvh.position, hit.x).w, texelFetch1D(bvh.position, hit.y).w, texelFetch1D(bvh.position, hit.z).w);
-        if (uKeep > 0.0 && min(who.x, min(who.y, who.z)) >= 0.0)
+        if (keep > 0.0 && min(who.x, min(who.y, who.z)) >= 0.0)
           back += at.x * lightOn(who.x) + at.y * lightOn(who.y) + at.z * lightOn(who.z);
       } else if (!floor_) got0.x += 1.0;
     } else got0.x += floor_ || blocked(p, d, uSkyFar) ? 0.0 : 1.0;
@@ -266,21 +286,24 @@ void main() {
   }
   float k = 1.0 / float(uRounds);
   if (uKind != 0) { got0.zw = vec2(float(uRounds)); got1 = float(uRounds); back = vec3(0.0); }
-  out0 = mix(got0 * k, was0, uKeep);
+  out0 = mix(got0 * k, was0, keep);
   // (the light given back is a mean over rays sent as often as their cosine: the irradiance)
-  out1 = mix(vec4(got1, back) * k, was1, uKeep);
+  out1 = mix(vec4(got1, back) * k, was1, keep);
 }
 `;
 
 /** points that send rays, and the averages of what their rays found */
 class Probe {
-  /** rays of each kind in each point's average now */
+  /** rays of each kind in each point's average now; in that of each point where the light changes slowly; and in that of those on the hands */
   n = 0;
+  calm = 0;
+  hands = 0;
   /** what the rays found so far: (sky, key, rim, left rim) and (fill, -, -, -) per point */
   readonly found = { tex0: { value: null as THREE.Texture | null }, tex1: { value: null as THREE.Texture | null } };
   readonly pos: THREE.DataTexture;
   readonly nrm: THREE.DataTexture;
   private seq = 0;
+  private seqCalm = 0;
   private flip = 0;
   private readonly targets: THREE.WebGLRenderTarget[];
   /** how many of the points are in use (the first so many): the others send no rays */
@@ -311,10 +334,11 @@ class Probe {
   }
 
   reset() {
-    this.n = this.seq = 0;
+    this.n = this.seq = this.calm = this.hands = this.seqCalm = 0;
   }
 
-  trace(renderer: THREE.WebGLRenderer, mat: THREE.ShaderMaterial, scene: THREE.Scene, cam: THREE.Camera, rounds: number, slice = 0, slices = 1) {
+  /** `slower`: how many times as long the points wait where the light changes slowly; `first`: the first picture of a turn of theirs */
+  trace(renderer: THREE.WebGLRenderer, mat: THREE.ShaderMaterial, scene: THREE.Scene, cam: THREE.Camera, rounds: number, slice = 0, slices = 1, slower = 1, first = slice === 0) {
     const prev = this.targets[this.flip], next = this.targets[1 - this.flip];
     const u = mat.uniforms;
     u.uPos.value = this.pos;
@@ -331,12 +355,19 @@ class Probe {
     // Reserve the sample for all the slices at once. If the motion stops half way through,
     // the next whole pass must not repeat it on the rows that have already had it.
     if (slice === 0) this.seq = (this.seq + rounds) % 4096;
+    if (first) this.seqCalm = (this.seqCalm + rounds) % 4096;
     u.uFirst.value = (this.seq + 4096 - rounds) % 4096;
+    u.uFirstCalm.value = (this.seqCalm + 4096 - rounds) % 4096;
     u.uKeep.value = this.n / (this.n + rounds);
+    u.uKeepCalm.value = this.calm / (this.calm + rounds);
+    u.uKeepHands.value = this.hands / (this.hands + rounds);
+    u.uSlower.value = slower;
     renderer.setRenderTarget(next);
     renderer.render(scene, cam);
     this.flip = 1 - this.flip;
     this.n += rounds / slices;
+    this.calm += rounds / (slices * slower);
+    this.hands += rounds / (slices * slower);
     this.found.tex0.value = next.textures[0];
     this.found.tex1.value = next.textures[1];
   }
@@ -392,9 +423,15 @@ export class Rays {
   private refitted = false;
   /** consecutive pictures drawn while things moved */
   private tick = 0;
+  /** how many times as long the points wait now where the light changes slowly, and the picture their turn began with */
+  private slower = 1;
+  private turn = 0;
   private settling = 0;
   /** samples since the last reset, independent of the shorter blend window during motion */
   private warmup = 0;
+  /** some vertices on the hands, and where they were at the last picture */
+  private handPlaces: number[] = [];
+  private handWas = new Float32Array(0);
 
   constructor(
     renderer: THREE.WebGLRenderer,
@@ -437,8 +474,13 @@ export class Rays {
         uSlices: { value: 1 },
         uCalm: { value: 1 << 30 },
         uTick: { value: 0 },
+        uSlower: { value: 1 },
         uFirst: { value: 0 },
         uKeep: { value: 0 },
+        uFirstCalm: { value: 0 },
+        uKeepCalm: { value: 0 },
+        uHands: { value: new THREE.Vector2() },
+        uKeepHands: { value: 0 },
         uPanC: { value: panel((o) => o.position.clone()) },
         uPanX: { value: panel((o, p) => new THREE.Vector3().setFromMatrixColumn(o.matrixWorld, 0).normalize().multiplyScalar(p.w / 2)) },
         uPanY: { value: panel((o, p) => new THREE.Vector3().setFromMatrixColumn(o.matrixWorld, 1).normalize().multiplyScalar(p.h / 2)) },
@@ -502,6 +544,27 @@ export class Rays {
     this.mat.uniforms.uCalm.value = Math.ceil(n / RAY_W);
   }
 
+  /** the hands are these vertices of the skin, from the first up to the second */
+  set hands([from, to]: [number, number]) {
+    this.mat.uniforms.uHands.value.set(from, to);
+    // (some places on both of them tell how far they go)
+    this.handPlaces = Array.from({ length: HAND_PLACES }, (_, i) => from + Math.floor(((i + 0.5) * (to - from)) / HAND_PLACES));
+    this.handWas = new Float32Array(HAND_PLACES * 3);
+    this.handsWent();
+  }
+  /** how far the hands went since the last picture: on any axis, up to FAST */
+  private handsWent(): number {
+    let far = 0;
+    this.handPlaces.forEach((v, i) => { for (let k = 0; k < 3; k++) { const p = this.skinPos[v * 3 + k]; far = Math.max(far, Math.abs(p - this.handWas[i * 3 + k])); this.handWas[i * 3 + k] = p; } });
+    return Math.min(FAST, far);
+  }
+
+  /** what the card held of the rays is lost: send them all anew */
+  forget() {
+    this.resetHistory();
+    this.stale = true;
+  }
+
   /** the meshes have been cut or joined anew: build the tree again before the next rays */
   reshape() {
     this.stale = true;
@@ -516,7 +579,7 @@ export class Rays {
       u.uLampDir.value[i].subVectors(l.position, l.target.position).normalize();
       u.uLampE.value[i].set(l.color.r, l.color.g, l.color.b).multiplyScalar(l.intensity);
     });
-    const parts = this.parts();
+    const parts = this.parts(), hands = this.handsWent();
     const shape = parts.map((p) => `${p.pos.length}:${p.count}`).join(' ');
     let moved = true, travel = FAST;
     if (this.stale || shape !== this.shape) {
@@ -545,10 +608,19 @@ export class Rays {
     }
     if (moved && this.warmup > 0) {
       this.skin.n = Math.min(this.skin.n, MOVING / (1 + (MOVING / MOVING_FAST - 1) * travel / FAST));
+      const most = MOVING_CALM / (1 + travel / FAST);
+      this.skin.calm = Math.min(this.skin.calm, most);
+      this.skin.hands = Math.min(this.skin.hands, MOVING_CALM / (1 + (MOVING_CALM / MOVING - 1) * hands / FAST));
       this.floor.n = Math.min(this.floor.n, MOVING);
       this.settling = 5;
-      this.mat.uniforms.uTick.value = this.tick;
-      this.trace(renderer, 1, this.tick++ % SLICES, SLICES);
+      // (how long they wait changes only from one turn of theirs to the next)
+      if (this.tick === 0 || this.tick - this.turn >= SLICES * this.slower) {
+        this.turn = this.tick;
+        this.slower = this.skin.calm < 0.9 * most ? 1 : SLOWER;
+      }
+      const at = this.tick - this.turn;
+      this.mat.uniforms.uTick.value = at;
+      this.trace(renderer, 1, this.tick++ % SLICES, SLICES, this.slower, at === 0);
     } else this.trace(renderer, ROUNDS_STILL);
   }
 
@@ -567,7 +639,7 @@ export class Rays {
     this.refitted = true;
   }
 
-  private trace(renderer: THREE.WebGLRenderer, rounds: number, slice = 0, slices = 1) {
+  private trace(renderer: THREE.WebGLRenderer, rounds: number, slice = 0, slices = 1, slower = 1, first = slice === 0) {
     if (!this.pending) return;
     if (slices === 1) {
       this.tick = 0;
@@ -576,11 +648,14 @@ export class Rays {
       if (this.settling > 0) {
         this.settling--;
         this.skin.n = Math.min(this.skin.n, rounds);
+        // (where it hardly changed there is nothing to forget: the grain of a few rays would show)
+        this.skin.calm = Math.min(this.skin.calm, MOVING_CALM / 2);
+        this.skin.hands = Math.min(this.skin.hands, MOVING);
         this.floor.n = Math.min(this.floor.n, rounds);
       }
     }
     const was = renderer.getRenderTarget();
-    for (const p of [this.skin, this.floor]) if (p.pending) p.trace(renderer, this.mat, this.scene, this.flat, rounds, slice, slices);
+    for (const p of [this.skin, this.floor]) if (p.pending) p.trace(renderer, this.mat, this.scene, this.flat, rounds, slice, slices, slower, first);
     renderer.setRenderTarget(was);
     const u = this.uniforms;
     u.uRt0.value = this.skin.found.tex0.value;

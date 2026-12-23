@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { HEAD } from '../body/headShape';
-import { UB, type UpperRig } from '../body/upperBody';
+import { UB, type Stand } from '../body/upperBody';
 
 // The head as a picture taken of a head: a cloud of Gaussian splats (.spz, .ply, .splat,
 // .ksplat, .sog) in place of the head that headShape.ts makes by rule.
@@ -144,7 +144,7 @@ export class HeadSplat {
   }
 
   /** go with the head */
-  update(rig: UpperRig): void {
+  update(rig: Stand): void {
     const R = rig.R, T = rig.T, b = UB.HEAD, r = b * 9, t = b * 3;
     this.bone.set(R[r], R[r + 1], R[r + 2], T[t], R[r + 3], R[r + 4], R[r + 5], T[t + 1], R[r + 6], R[r + 7], R[r + 8], T[t + 2], 0, 0, 0, 1);
     this.group.matrix.multiplyMatrices(this.bone, this.rest);

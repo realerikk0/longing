@@ -1,133 +1,239 @@
 import * as THREE from 'three';
-import { FACE, HEAD, LID, browInside, sdfHead } from '../body/headShape';
+import { faceFront } from '../body/headModel';
+import { BROW_ENDS, FACE, HEAD, browAt, lidEdges } from '../body/headShape';
+import { lidAxis, lidTurn } from './facePaint';
+import { DISPLAY_COLOR } from './renderer';
 
-// The short hairs of the face: the eyebrows and the lashes, each hair on its own.
+// The short hairs of the face: the lashes and the eyebrows, each hair on its own.
 //
-// A hair is a curved ribbon that turns its breadth to the camera, tapering to a point. As with
-// the hair of the head (headHair.ts) none is drawn thinner than a pixel: from further off fewer
-// are drawn instead, and the brow keeps its density.
+// A hair is a narrow ribbon along a curve, turned with its breadth to the camera. From where a
+// face is looked at nearly all of them are thinner than a pixel. Such a hair is drawn a good
+// pixel wide and covers only so much of what is behind it as it would of that pixel: so the hairs
+// together are as dense from afar as from near by, and none of them stands out as a stroke.
+//
+// They give no light of their own but take it from what is behind them: its colour is multiplied
+// by theirs. So a brow in the shade is as much in the shade as the skin it grows on, and the
+// hairs may be drawn in any order.
 
-/** one hair: points along it (metres), how wide it is at the root */
-export interface Hair { p: number[][]; wide: number }
-
-const POINTS = 6;
+/**
+ * One hair: points along it from its root (metres), how wide it is where it is widest, how light it
+ * is (0: the darker of the two colours it is drawn with, 1: the lighter); if it stands on a lid, how
+ * far it turns when the lid is shut (radians), and the height of the axis it turns about.
+ */
+export interface Hair { p: number[][]; wide: number; light: number; lid?: [number, number] }
 
 export function hairGeometry(hairs: Hair[]): THREE.BufferGeometry {
-  const n = hairs.length, pos = new Float32Array(n * POINTS * 6), dir = new Float32Array(n * POINTS * 6), at = new Float32Array(n * POINTS * 8), idx: number[] = [];
-  // (which of them are left out from afar: any, all over)
-  const order = hairs.map((_, i) => ((i * 0.6180339887 + 0.31) % 1));
-  hairs.forEach((h, i) => {
-    for (let k = 0; k < POINTS; k++) {
-      // (a curve through three points: the start, the middle's pull, the end)
-      const t = k / (POINTS - 1), [a, b, c] = h.p, u = 1 - t;
-      const p = [0, 1, 2].map((m) => u * u * a[m] + 2 * u * t * b[m] + t * t * c[m]);
-      const d = [0, 1, 2].map((m) => 2 * u * (b[m] - a[m]) + 2 * t * (c[m] - b[m]));
+  // (in such an order that any first so many of them are spread over all of the place: from afar fewer are drawn)
+  const list = hairs.map((h, i) => ({ h, k: (i * 0.6180339887) % 1 })).sort((a, b) => a.k - b.k).map((q) => q.h);
+  const K = list[0].p.length, n = list.length * K * 2;
+  const pos = new Float32Array(n * 3), dir = new Float32Array(n * 3), at = new Float32Array(n * 3), lids = new Float32Array(n * 2), idx: number[] = [];
+  list.forEach(({ p, wide, light, lid }, i) => {
+    const whole = [0, 1, 2].map((m) => p[K - 1][m] - p[0][m]), long = Math.hypot(whole[0], whole[1], whole[2]) || 1;
+    for (let k = 0; k < K; k++) {
+      const a = p[Math.max(0, k - 1)], b = p[Math.min(K - 1, k + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) || 1, t = k / (K - 1);
+      // (a little of the way from end to end is mixed into the way it runs here: where it points at the camera its breadth would have no side to turn to)
+      const d = [0, 1, 2].map((m) => (b[m] - a[m]) / l + (0.3 * whole[m]) / long);
+      // it is a little finer at its root, and runs out to nothing
+      const here = wide * Math.min(1, 0.45 + 3 * t) * (1 - t ** 1.2);
       for (let e = 0; e < 2; e++) {
-        const v = (i * POINTS + k) * 2 + e;
-        pos.set(p, v * 3); dir.set(d, v * 3);
-        at.set([e * 2 - 1, h.wide * (1 - 0.85 * t * t), order[i], t], v * 4);
+        const v = (i * K + k) * 2 + e;
+        pos.set(p[k], v * 3); dir.set(d, v * 3); at.set([e * 2 - 1, here, light], v * 3); if (lid) lids.set(lid, v * 2);
       }
-      if (k < POINTS - 1) { const v = (i * POINTS + k) * 2; idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2); }
+      if (k < K - 1) { const v = (i * K + k) * 2; idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2); }
     }
   });
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('aDir', new THREE.BufferAttribute(dir, 3));
-  g.setAttribute('aAt', new THREE.BufferAttribute(at, 4));
+  g.setAttribute('aAt', new THREE.BufferAttribute(at, 3));
+  g.setAttribute('aLid', new THREE.BufferAttribute(lids, 2));
   g.setIndex(idx);
+  g.computeBoundingSphere();
   return g;
 }
 
-export function faceHairMaterial(colour: THREE.Color): THREE.ShaderMaterial {
+/**
+ * `dark`, `light`: how much of each colour the darkest and the lightest of the hairs leave of what is behind
+ * them; `blink`: where the upper lids are (eyes.ts: lidAt; the hairs that stand on one go with it).
+ * `own`: a colour of their own that they show for what they take (as it is seen on the screen), the
+ * same for all of them, so that their order still does not matter. The lashes of the upper lid have
+ * one: they lie many over each other, and what each only darkens would come to a dead black.
+ */
+export function faceHairMaterial(dark: THREE.Color, light: THREE.Color, blink: { value: number }, own?: THREE.Color): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    side: THREE.DoubleSide,
-    uniforms: { uColour: { value: colour }, uPixel: { value: 0.001 } },
+    side: THREE.DoubleSide, transparent: true, depthWrite: false,
+    blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: own ? THREE.OneFactor : THREE.ZeroFactor, blendDst: own ? THREE.SrcAlphaFactor : THREE.SrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+    defines: own ? { OWN: '' } : {},
+    uniforms: { uDark: { value: dark }, uLight: { value: light }, uOwn: { value: own ?? new THREE.Color(0, 0, 0) }, uPixel: { value: 0.001 }, uStandFor: { value: 1 }, uBlink: blink },
     vertexShader: /* glsl */ `
 attribute vec3 aDir;
-attribute vec4 aAt; // which side of it; how wide; where it stands among them (0..1); how far along
-uniform float uPixel;
-varying float vShade;
+attribute vec3 aAt;                      // which side of it; how wide it is here; how light
+attribute vec2 aLid;                     // how far it turns when the lids shut, and the height of the axis
+uniform float uPixel, uStandFor, uBlink; // how large a pixel is at one metre; how many hairs each that is drawn stands for
+varying vec3 vAt;                        // across it and how wide it is, in pixels; how light it is
 void main() {
-  vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  vec3 t = (modelViewMatrix * vec4(aDir, 0.0)).xyz;
-  vec3 side = normalize(cross(t, mv.xyz) + 1e-9);
-  float px = 0.95 * uPixel * -mv.z;
-  // (thinner than a pixel: so many fewer of them)
-  mv.xyz += side * aAt.x * 0.5 * max(aAt.y, px) * step(aAt.z * px, aAt.y);
-  vShade = 0.8 + 0.5 * aAt.w + 0.4 * fract(aAt.z * 37.0);
+  float a = aLid.x * uBlink, c = cos(a), s = sin(a);
+  mat3 shut = mat3(1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c);
+  vec3 axis = vec3(0.0, aLid.y, 0.0);
+  // (on the lid that is shut they stand a little forward of its edge, or the lower one would cover their roots)
+  vec4 mv = modelViewMatrix * vec4(axis + shut * (position - axis) + vec3(0.0, 0.0, aLid.x > 0.0 ? 0.0006 * smoothstep(0.6, 1.0, uBlink) : 0.0), 1.0);
+  vec3 side = normalize(cross((modelViewMatrix * vec4(shut * aDir, 0.0)).xyz, mv.xyz) + 1e-9);
+  float px = uPixel * -mv.z, wide = aAt.y * uStandFor / px, to = 0.5 * wide + 1.0;
+  mv.xyz += side * aAt.x * to * px;
+  vAt = vec3(aAt.x * to, wide, aAt.z);
   gl_Position = projectionMatrix * mv;
 }`,
     fragmentShader: /* glsl */ `
-uniform vec3 uColour;
-varying float vShade;
+uniform vec3 uDark, uLight, uOwn;
+varying vec3 vAt;
+#ifdef OWN
+${DISPLAY_COLOR}
+#endif
 void main() {
-  gl_FragColor = vec4(uColour * vShade, 1.0);
-  #include <tonemapping_fragment>
+  // how much of this pixel it covers
+  float cover = clamp(0.5 * (vAt.y + 1.0) - abs(vAt.x), 0.0, min(vAt.y, 1.0));
+  vec3 leaves = mix(vec3(1.0), mix(uDark, uLight, vAt.z), cover);
+#ifdef OWN
+  float left = leaves.g;
+  #ifdef TONE_MAPPING
+  // (without a picture in linear light to blend into, what is shown is blended)
+  left = pow(left, 0.45);
+  #endif
+  gl_FragColor = vec4(displayColor(uOwn) * (1.0 - left), left);
+#else
+  gl_FragColor = vec4(leaves, 1.0);
   #include <colorspace_fragment>
+#endif
 }`,
   });
 }
 
+/** a pixel as large as this, metres, or larger: fewer hairs are drawn, and each as wide as those it stands for */
+const COARSE = 0.0002;
 /** tell the hairs how large a pixel is, whenever they are drawn */
 export function sizePixels(mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>) {
-  const size = new THREE.Vector2();
+  const size = new THREE.Vector2(), at = new THREE.Vector3(), all = mesh.geometry.index!.count;
   mesh.onBeforeRender = (renderer, _s, camera) => {
     renderer.getDrawingBufferSize(size);
-    mesh.material.uniforms.uPixel.value = (2 * Math.tan(((camera as THREE.PerspectiveCamera).fov * Math.PI) / 360)) / size.y;
+    const px = (2 * Math.tan(((camera as THREE.PerspectiveCamera).fov * Math.PI) / 360)) / size.y, u = mesh.material.uniforms;
+    const far = at.copy(mesh.geometry.boundingSphere!.center).applyMatrix4(mesh.matrixWorld).distanceTo(camera.position);
+    const share = Math.min(1, Math.max(0.25, COARSE / (px * far)));
+    mesh.geometry.setDrawRange(0, Math.ceil((all * share) / 6) * 6);
+    u.uPixel.value = px; u.uStandFor.value = 1 / share;
     mesh.material.uniformsNeedUpdate = true;
   };
 }
 
-const S = HEAD.s;
+const S = HEAD.s, mm = 0.001;
 /** numbers that look like chance, the same at every start */
 const chance = (n: number) => { const s = Math.sin(n * 127.1 + 11.7) * 43758.5453; return s - Math.floor(s); };
+const ss = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-/** how far forward the skin of the face is at a place seen from the front (the head's frame) */
-function faceAt(x: number, y: number): number {
-  let lo = 0.03, hi = 0.11;
-  for (let i = 0; i < 16; i++) { const m = (lo + hi) / 2, p = HEAD.at([Math.abs(x), y, m]); if (sdfHead(p[0], p[1], p[2]) < 0) lo = m; else hi = m; }
-  return lo;
-}
-
-/** the hairs of both eyebrows, on the figure at rest */
+/**
+ * The hairs of both eyebrows, on the figure at rest: short and fine, combed along the brow. They
+ * are the lesser part of it: most of its tone is the powder they lie in (eyeSkin.ts).
+ */
 export function browHairs(): Hair[] {
-  const out: Hair[] = [], B = FACE.brow, N = 820;
+  const out: Hair[] = [], N = 860, K = 5, [from, to] = BROW_ENDS;
+  const slope = (x: number, of: 'y' | 'half') => (browAt(x + 0.001)[of] - browAt(x - 0.001)[of]) / 0.002;
   for (const sg of [1, -1]) for (let i = 0; i < N; i++) {
-    const r = chance(i * 3 + 1 + (sg < 0 ? 5000 : 0)), q = chance(i * 3 + 2 + (sg < 0 ? 5000 : 0)), w = chance(i * 3 + 3 + (sg < 0 ? 5000 : 0));
-    // anywhere on the brow, fewer where it begins
-    const x = B[0][0] - 0.0012 + (B[2][0] - B[0][0] + 0.0004) * r, y = B[0][1] - 0.0045 + 0.011 * q;
-    const into = browInside(x, y);
-    if (into < -0.0003 || (r < 0.16 && w > 0.35 + 3.8 * r)) continue;
-    // at the inner end they stand up and lean outward; further out they lie along the brow, the
-    // upper ones slanting down onto the lower, which slant up
-    const t = Math.min(1, (x - B[0][0]) / (B[1][0] - B[0][0]));
-    const mid = y - (B[0][1] + (B[1][1] - B[0][1]) * t), flat = Math.min(1, t * 1.5);
-    const rise = (1 - flat) * 1.1 + flat * (0.10 - 95 * mid * 1.6) - (t >= 1 ? 0.30 : 0) + 0.35 * (w - 0.5);
-    const len = (0.0036 + 0.0020 * w) * (0.70 + 0.30 * flat) * (x > 0.047 ? 0.75 : 1);
-    const l = Math.hypot(1, rise), dx = (len * 1) / l, dy = (len * rise) / l;
-    const root = [x, y], tip = [x + dx, y + dy * 0.8], bend = [x + dx * 0.5, y + dy * 0.62];
-    const put = (p: number[], up: number) => { const h = HEAD.at([p[0], p[1], faceAt(p[0], p[1]) + up]); return [h[0] * sg, h[1], h[2]]; };
-    out.push({ p: [put(root, 0.0000), put(bend, 0.0007), put(tip, 0.00035)], wide: 0.00012 * S });
+    const roll = (k: number) => chance(i * 7 + k + (sg < 0 ? 9000 : 0));
+    // anywhere on the brow, and a little before it begins, but fewer there and toward its tail
+    const t = 1.05 * roll(1) - 0.05, w = roll(3);
+    if (w > 0.26 + 3.2 * t || roll(6) < 0.75 * ss(0.68, 1, t)) continue;
+    let x = from + (to - from) * t, v = 1.85 * roll(2) - 0.98;
+    const long = (4.2 + 2.0 * roll(4)) * mm * (0.72 + 0.28 * ss(0, 0.3, t)) * (1 - 0.45 * ss(0.7, 1, t));
+    let y = browAt(x).y + v * browAt(x).half;
+    const p: number[][] = [], off = 0.50 * (roll(5) - 0.5);
+    for (let k = 0; k < K; k++) {
+      const s = k / (K - 1), h = HEAD.at([x, y, faceFront(x, y) + (0.05 + 0.45 * Math.sin(2.2 * s)) * mm]);
+      p.push([h[0] * sg, h[1], h[2]]);
+      // Where the brow begins they rise, steeply, until they come to its upper edge; further out
+      // they lie along it, the lower ones rising to its middle and the upper ones sinking to it.
+      const b = browAt(x), q = (x - from) / (to - from);
+      v = Math.max(-1.3, Math.min(1.3, (y - b.y) / Math.max(b.half, 0.6 * mm)));
+      const lift = 1.9 * (1 - ss(0.02, 0.34, q)) * (1 - ss(0.1, 1.0, v)), m = slope(x, 'y') + v * slope(x, 'half') + lift - 0.20 * v * ss(0.1, 0.4, q) + off * (1 - 0.5 * s);
+      const l = Math.hypot(1, m), step = long / (K - 1);
+      x += step / l; y += (step * m) / l;
+    }
+    out.push({ p, wide: (0.030 + 0.040 * w * w) * mm * S, light: Math.max(roll(0), 1 - ss(0.05, 0.34, t), 0.8 * ss(0.6, 0.95, t)) });
   }
   return out;
 }
 
-/** the lashes of the +X eye about the middle of the eye: of the upper lid, or of the lower */
+/**
+ * The edge of a lid of the +X eye from the first of its lashes to the last, as a way along it (0..1; `way`
+ * metres long): x there, and how far the lid is turned outward from straight ahead, seen from above
+ * (radians; toward the nose its lashes lean less than it does).
+ */
+function lashLine(lower: boolean) {
+  const l = lidEdges(), edge = lower ? l.down : l.up, N = 200, run: number[] = [0];
+  const x0 = l.from + (lower ? 13.0 : 3.6) * mm, x1 = l.to - (lower ? 1.6 : 0.9) * mm, X = (i: number) => x0 + ((x1 - x0) * i) / N;
+  for (let i = 1; i <= N; i++) { const a = edge(X(i - 1)), b = edge(X(i)); run.push(run[i - 1] + Math.hypot((x1 - x0) / N, b.y - a.y, b.z - a.z)); }
+  const at = (u: number) => { const w = Math.min(1, Math.max(0, u)) * run[N]; let i = 0; while (i < N - 1 && run[i + 1] < w) i++; return X(i + (w - run[i]) / (run[i + 1] - run[i])); };
+  const faces = (x: number) => { const a = Math.max(l.from, x - 2.5 * mm), b = Math.min(l.to, x + 2.5 * mm), s = Math.atan2(edge(a).z - edge(b).z, b - a); return s < 0 ? 0.55 * s : s; };
+  return { edge, way: run[N], at, faces };
+}
+
+/**
+ * The lashes of the +X eye about the middle of the eyeball: of the upper lid, or of the lower.
+ *
+ * Those of the upper lid leave it the way it faces, which at its outer end is outward, and fan out
+ * further than that; they come out level and bend up, over the outer third less, where they sweep
+ * aside. They stand in bundles, a millimetre of the lid in each, whose hairs lean together until
+ * they nearly meet at their tips, as lashes do that have a little mascara on them. No two
+ * bundles are as long as one another, rise alike or lean the same way: so there is no common edge
+ * to them, and between their tips the lid is seen. From the front they reach some 3 mm over the edge
+ * of the lid, over the dark line that is painted where they stand (eyeSkin.ts); from the side they are
+ * a soft fan. Among them stand fine short hairs, each by itself, in which that line goes out.
+ * Those of the lower lid are short, fair and few, and only its outer half has any that are seen.
+ */
 export function lashHairs(lower: boolean): Hair[] {
-  const out: Hair[] = [], u = lower ? LID.down : LID.up, [rx, ry, rz] = FACE.lidRad, N = lower ? 40 : 132;
-  const x0 = FACE.canthus[0][0] + (lower ? 0.0075 : 0.0030), x1 = FACE.canthus[1][0] - (lower ? 0.0008 : 0.0001);
-  for (let i = 0; i < N; i++) {
-    const c = chance(i + (lower ? 900 : 0)), t = Math.min(1, Math.max(0, (i + c) / N)), ex = x0 + (x1 - x0) * t;
-    const arch = Math.sqrt(Math.max(0, u.R * u.R - (ex - u.cx) ** 2));
-    const ey = u.cy + (lower ? -arch - 0.0004 : arch + 0.0001);
-    const ez = rz * Math.sqrt(Math.max(0.02, 1 - (ex / rx) ** 2 - (ey / ry) ** 2)) + 0.0002;
-    // they lean outward, more the further out; by threes and fours they draw together at the tips
-    const lean = -0.30 + 1.45 * t + 0.30 * (chance(Math.floor(i / 4) + 40) - 0.5) - 0.22 * ((i % 4) / 3 - 0.5);
-    const len = (lower ? 0.0022 : 0.0044 + 0.0034 * Math.sin(Math.PI * Math.min(1, 0.18 + 0.66 * t))) * (0.72 + 0.42 * chance(i * 7 + 3));
-    const p0 = [ex, ey, ez];
-    const p1 = lower ? [ex + lean * len * 0.25, ey - len * 0.35, ez + len * 0.55] : [ex + lean * len * 0.42, ey - len * 0.22, ez + len * 0.66];
-    const p2 = lower ? [ex + lean * len * 0.6, ey - len * 0.85, ez + len * 0.65] : [ex + lean * len * 0.95, ey + len * 0.36, ez + len * 0.92];
-    out.push({ p: [p0, p1, p2].map((p) => p.map((v) => v * S)), wide: (lower ? 0.00009 : 0.00016) * S });
+  const { edge, way, at, faces } = lashLine(lower), [cx, cy, cz] = FACE.eye, K = 7, out: Hair[] = [];
+  /**
+   * one of them: how far along the lid it stands (0..1), how deep in the breadth of the rim (0..1), its length, how far aside it
+   * points, how steeply at its root and at its tip, and to which place of the lid it leans (0..1) and how much
+   */
+  const grow = (u: number, back: number, long: number, side: number, a0: number, a1: number, wide: number, light: number, to = u, lean = 0) => {
+    const x = at(u), e = edge(x), x2 = at(to), e2 = edge(x2), step = long / (K - 1);
+    let p = [x - cx, e.y - cy + (lower ? -0.1 : 0.25 * back) * mm, e.z - cz + (lower ? 0.05 : 0.12 - 0.30 * back) * mm];
+    const pts = [p.map((v) => v * S)];
+    for (let k = 1; k < K; k++) {
+      const up = a0 + (a1 - a0) * ((k - 0.5) / (K - 1)) ** 0.9, t = (k / (K - 1)) ** 1.4;
+      if (!lower) side += 0.025 * ss(0.3, 1, u);
+      p = [p[0] + step * Math.cos(up) * Math.sin(side), p[1] + step * Math.sin(up), p[2] + step * Math.cos(up) * Math.cos(side)];
+      pts.push([p[0] + (x2 - x) * lean * t, p[1] + (e2.y - e.y) * lean * t, p[2] + (e2.z - e.z) * lean * t].map((v) => v * S));
+    }
+    out.push({ p: pts, wide: wide * mm * S, light, lid: lower ? undefined : [lidTurn(x), (lidAxis(x) - cy) * S] });
+  };
+  if (lower) {
+    const many = 26;
+    for (let i = 0; i < many; i++) {
+      const roll = (k: number) => chance(i * 13 + k + 40000), u = (i + roll(0)) / many, rise = roll(3) - 0.5;
+      grow(u, 0, (0.5 + 0.5 * roll(4)) * (1.4 + 1.0 * u) * mm, faces(at(u)) + 0.5 * (roll(2) - 0.5) + 0.10 + 0.25 * u, -0.35 + 0.15 * rise, -1.10 + 0.36 * rise, 0.034 * (0.75 + 0.5 * roll(7)), roll(8));
+    }
+    return out;
+  }
+  /** as long as the longest are there; how steep they are at their roots and at their tips; how far aside they point beyond the way the lid faces */
+  const most = (u: number) => (2.9 + 4.7 * ss(0, 0.72, u) - 2.6 * ss(0.78, 1, u)) * mm, end = (u: number) => ss(0.48, 0.96, u);
+  const root = 0.08, tip = (u: number) => 1.06 - 0.62 * end(u), aside = (u: number) => 0.30 * u * u - 0.05;
+  const fair = (u: number, r: number) => (1 - ss(0.04, 0.50, u)) * (0.7 + 0.3 * r), thick = (u: number) => 0.046 + 0.022 * ss(0, 0.4, u) - 0.014 * end(u);
+  for (let j = 0, w = 0.2 * mm; w < way; j++) {
+    const roll = (k: number) => chance(j * 31 + k), u = w / way, n = Math.round((3 + 5.5 * ss(0.0, 0.35, u) - 3.2 * ss(0.45, 0.85, u)) * (0.7 + 0.6 * roll(1)));
+    const size = 0.58 + 0.44 * roll(2), lean = 0.55 * (roll(3) - 0.5), rise = 0.45 * (roll(4) - 0.5), long = size * most(u), side = faces(at(u)) + aside(u) + lean, meet = 0.55 + 0.45 * roll(6);
+    for (let i = 0; i < n; i++) {
+      const r = (k: number) => chance(j * 311 + i * 17 + k + 5000), v = Math.min(1, Math.max(0, u + ((i + r(0)) / n - 0.5) * (1.1 * mm) / way));
+      grow(v, r(1), long * (1 - 0.45 * r(2) ** 1.4), side + 0.24 * (r(3) - 0.5), root + 0.20 * (r(4) - 0.5), tip(u) + rise + 0.20 * (r(5) - 0.5), thick(u) * (0.70 + 0.60 * r(6)), fair(u, r(7)), u, meet);
+    }
+    // (the next one stands a little further on: closer together outward)
+    w += (0.92 - 0.36 * ss(0.05, 0.4, u)) * (0.6 + 0.8 * roll(5)) * mm;
+  }
+  const many = 420;
+  for (let i = 0; i < many; i++) {
+    const roll = (k: number) => chance(i * 13 + k), u = (i + roll(0)) / many;
+    if (roll(1) > 0.14 + 2.6 * u) continue;
+    const size = 0.34 + 0.56 * roll(4) ** 1.3;
+    grow(u, roll(6), size * most(u), faces(at(u)) + aside(u) + 0.7 * (roll(2) - 0.5), root + 0.3 * (roll(3) - 0.5), tip(u) + 0.5 * (roll(5) - 0.5), 0.62 * thick(u) * (0.8 + 0.4 * roll(7)), fair(u, roll(8)));
   }
   return out;
 }

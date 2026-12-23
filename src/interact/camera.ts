@@ -3,17 +3,27 @@ import { UP } from '../body/figure';
 
 /** the view the app opens with: the whole figure, from the top of the head to the toes */
 export const HOME = {
-  pol: 1.535,
+  // (from the height of her neck: from lower down her face would be seen from below)
+  pol: 1.42,
   /** the figure fills six sevenths of the height of the picture (the lens is 30 degrees) */
   dist: UP.vertex / 0.86 / (2 * Math.tan((15 * Math.PI) / 180)),
   y: UP.vertex * 0.5,
 };
 
+/** from no nearer than this is the head looked at, metres */
+const PORTRAIT = 1.9;
+const ss = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
 /** damped orbit camera with clamped pitch and zoom */
 export class OrbitCam {
   az = 0;
   pol = HOME.pol;
+  /** how far off it stands with the lens as it is; nearer than that it is only for the head (see `away`) */
   dist = HOME.dist;
+  /** the lens: the angle the height of the picture takes in, degrees */
+  lens = 30;
+  /** how far off it really stands, metres */
+  away = HOME.dist;
   target = new THREE.Vector3(0, HOME.y, 0);
   private tAz = this.az;
   private tPol = this.pol;
@@ -71,12 +81,17 @@ export class OrbitCam {
   }
 
   private apply() {
-    const s = Math.sin(this.pol);
+    // The head is looked at as a portrait is taken: from a good distance and through a long lens,
+    // which shows as much of it as the wide one would from nearer by. From half a metre off the
+    // nose would stand out and the ears fall back, as in a picture taken at arm's length.
+    const { dist, target } = this, away = this.away = dist + Math.max(0, PORTRAIT - dist) * ss(UP.bust, UP.chin, target.y);
+    const s = Math.sin(this.pol), fov = (360 / Math.PI) * Math.atan((Math.tan((this.lens * Math.PI) / 360) * dist) / away);
+    if (fov !== this.cam.fov) { this.cam.fov = fov; this.cam.updateProjectionMatrix(); }
     this.cam.position.set(
-      this.target.x + this.dist * s * Math.sin(this.az),
-      this.target.y + this.dist * Math.cos(this.pol),
-      this.target.z + this.dist * s * Math.cos(this.az),
+      target.x + away * s * Math.sin(this.az),
+      target.y + away * Math.cos(this.pol),
+      target.z + away * s * Math.cos(this.az),
     );
-    this.cam.lookAt(this.target);
+    this.cam.lookAt(target);
   }
 }

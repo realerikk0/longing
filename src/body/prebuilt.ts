@@ -15,5 +15,5 @@ export function made<T>(name: string, make: () => T): T {
 }
 
 /** the parts that take long, the longest first */
-export const PARTS = ['hair', 'skin.face', 'under', 'top', 'skin.hands', 'occluder', 'skin.back'] as const;
+export const PARTS = ['hair', 'hair.net', 'top', 'under', 'occluder', 'skin.chest', 'skin.head', 'skin.hands'] as const;
 export type PartName = (typeof PARTS)[number];

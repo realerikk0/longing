@@ -7,10 +7,14 @@
 // for cloth worn on it: so the two move as one.
 
 import { H, UP } from './figure';
+import { upNeck } from './headModel';
+import { HEAD } from './headShape';
 import type { Skeleton, Q } from './skeleton';
-import { qconj, qmul, qrot, qslerp, qx, qz } from './skeleton';
+import { qconj, qmul, qrot, qslerp, qx, qy, qz } from './skeleton';
 import type { NetMesh } from './surfaceNets';
 import { ARM_A, ARM_F, ARM_P, FINGERS, FORE, JOINT, UPPER_ARM, partDist, type V3 } from './upperShape';
+
+const ss = (t: number) => { const u = Math.min(1, Math.max(0, t)); return u * u * (3 - 2 * u); };
 
 export const UB = {
   PELVIS: 0, SPINE: 1, CHEST: 2, NECK: 3, HEAD: 4,
@@ -33,14 +37,39 @@ export interface ArmPose {
   turn: number;
   /** the wrist bent toward the palm */
   wrist: number;
+  /** the shoulder let down, radians at the inner end of the collarbone: 0.031 is 4 mm at the shoulder */
+  drop: number;
   /** each finger curled further than at rest, thumb first: radians at each of its joints */
   curl: number[];
 }
 
-/** how the arms are carried when nothing is asked of them */
-export function easyArm(): ArmPose {
+/**
+ * How the arms are carried when nothing is asked of them (side 0: the +X one, her left). The upper arm hangs some
+ * 7 degrees off the plumb line, as close to the side of the chest as the sleeve allows; the elbow is a
+ * little bent, and the forearm falls forward and a little outward beside the thigh, turned so that the back of
+ * the hand looks out and forward. So the hands hang 10 and 17 mm clear of the skirt, just before its broadest
+ * place, and no further apart than that asks for: 465 mm at their outer edges. The fingers are curled as they
+ * are at rest.
+ * The two arms are not each other's image, as they never are on one who stands at ease: the right shoulder
+ * hangs 4 mm lower and its arm straighter, so that the hand hangs 8 mm lower and as much further back; and
+ * it is turned further in, its fingers a little more curled.
+ */
+export function easyArm(side = 0): ArmPose {
   const d = Math.PI / 180;
-  return { down: 25 * d, fwd: 3 * d, twist: 0.14, elbow: 17 * d, turn: 0.14, wrist: 4 * d, curl: [0.02, -0.20, -0.15, -0.09, -0.02] };
+  return side === 0
+    ? { down: 34 * d, fwd: 3.2 * d, twist: 0.06, elbow: 19 * d, turn: 0.46, wrist: 3 * d, drop: 0, curl: [0, -0.02, 0, 0.01, 0.02] }
+    : { down: 31.5 * d, fwd: 5 * d, twist: -0.12, elbow: 13.5 * d, turn: 0.60, wrist: 4 * d, drop: 0.031, curl: [0.03, 0.02, 0.04, 0.06, 0.07] };
+}
+
+/**
+ * How far outward an arm that hangs goes as it swings back, radians. The shoulder blade lies aslant on the
+ * ribs, so the plane an arm swings in is turned outward behind the body: here by 32 degrees, from 4.5 degrees
+ * forward (BACK_OF) on. So the hand passes beside the skirt, which is widest there, and not through it.
+ */
+const BACK_OF = (4.5 * Math.PI) / 180, OUTWARD = 0.62, OUT_MOST = 0.20;
+function outward(p: ArmPose): number {
+  const back = BACK_OF - p.fwd;
+  return OUT_MOST * Math.tanh((OUTWARD * 0.5 * (back + Math.hypot(back, 0.02))) / OUT_MOST) * ss(p.down / 0.4);
 }
 
 const axisQ = (a: V3, ang: number): Q => { const s = Math.sin(ang / 2); return [a[0] * s, a[1] * s, a[2] * s, Math.cos(ang / 2)]; };
@@ -48,20 +77,31 @@ const axisQ = (a: V3, ang: number): Q => { const s = Math.sin(ang / 2); return [
 const mirrorQ = (q: Q): Q => [q[0], -q[1], -q[2], q[3]];
 const ID: Q = [0, 0, 0, 1];
 
+/** how the bones above the waist stand: the turn of each, row by row, where it puts the origin, and where its joint is */
+export interface Stand { R: Float64Array; T: Float64Array; o: Float64Array }
+const stand = (): Stand => ({ R: new Float64Array(NUB * 9), T: new Float64Array(NUB * 3), o: new Float64Array(NUB * 3) });
+
 /** the bones above the waist: where their joints are and how they are turned */
-export class UpperRig {
+export class UpperRig implements Stand {
   restO = new Float64Array(NUB * 3);
   o = new Float64Array(NUB * 3);
   q = new Float64Array(NUB * 4);
-  arm: [ArmPose, ArmPose] = [easyArm(), easyArm()];
+  arm: [ArmPose, ArmPose] = [easyArm(0), easyArm(1)];
   /** how much of the pelvis's tilt the trunk takes back, on its way up to the head (0: none, it leans as one) */
   upright = 0.85;
+  /** how far the head is turned to the figure's left, up, and leaned to its right, radians: two fifths of it the neck does (carriage.ts) */
+  look = [0, 0, 0];
+  /** where the breath is (0 out .. 1 in): the shoulders rise with it, 3 mm at their ends */
+  breath = 0;
   /** the bone each bone hangs on */
   private parent = new Int8Array(NUB);
   /** a pair of numbers per bone for the skinning: see Skinned */
   dq = new Float64Array(NUB * 8);
   R = new Float64Array(NUB * 9);
   T = new Float64Array(NUB * 3);
+  /** as the step before the last left them, and as they were between the two */
+  private was = stand();
+  private mid = stand();
 
   constructor(skel: Skeleton) {
     const set = (b: number, p: number[], parent: number, m = 1) => {
@@ -87,23 +127,38 @@ export class UpperRig {
     this.update(skel);
   }
 
-  /** the bones, from the pelvis as it stands and the arms as they are posed */
+  /**
+   * The bones as they were `at` of the way from the step before the last (0) to the last one (1).
+   * A picture taken between two steps shows every vertex of the skin on the straight line between
+   * where the two left it (present() in main.ts), and what goes with one bone alone, the eyes and
+   * the hair, goes by this: it is on that line too, and stays with the skin.
+   */
+  between(at: number): Stand {
+    if (at >= 1) return this;
+    const { was, mid } = this;
+    for (const k of ['R', 'T', 'o'] as const) { const a = was[k], b = this[k], m = mid[k]; for (let i = 0; i < m.length; i++) m[i] = a[i] + (b[i] - a[i]) * at; }
+    return mid;
+  }
+
+  /** one step on: the bones, from the pelvis as it stands and the arms as they are posed */
   update(skel: Skeleton) {
+    for (const k of ['R', 'T', 'o'] as const) this.was[k].set(this[k]);
     const local: Q[] = new Array(NUB).fill(ID);
     const qp: Q = [skel.q[0], skel.q[1], skel.q[2], skel.q[3]];
     // the trunk rights itself over a pelvis that tips: a share of the way at each of its joints
     const back = qconj(qp), u = this.upright;
     local[UB.SPINE] = qslerp(ID, back, 0.32 * u);
     local[UB.CHEST] = qslerp(ID, back, 0.30 * u);
-    local[UB.NECK] = qslerp(ID, back, 0.20 * u);
-    local[UB.HEAD] = qslerp(ID, back, 0.18 * u);
+    const looks = (share: number): Q => qmul(qmul(qy(share * this.look[0]), qx(-share * this.look[1])), qz(share * this.look[2]));
+    local[UB.NECK] = qmul(qslerp(ID, back, 0.20 * u), looks(0.4));
+    local[UB.HEAD] = qmul(qslerp(ID, back, 0.18 * u), looks(0.6));
     const back_: V3 = [-ARM_P[0], -ARM_P[1], -ARM_P[2]], palm_: V3 = [-ARM_F[0], -ARM_F[1], -ARM_F[2]];
     for (let s = 0; s < 2; s++) {
       const a = s * ARM_BONES, p = this.arm[s];
       const side = (q: Q) => (s ? mirrorQ(q) : q);
       // (an arm that hangs lower takes its shoulder down a little with it)
-      local[UB.CLAV + a] = side(qz(-0.2 * p.down));
-      local[UB.UPPER + a] = side(qmul(qmul(qx(-p.fwd), qz(-0.8 * p.down)), axisQ(ARM_A, p.twist)));
+      local[UB.CLAV + a] = side(qz(-0.08 * p.down - p.drop + 0.020 * this.breath));
+      local[UB.UPPER + a] = side(qmul(qmul(qx(-p.fwd), qz(-0.92 * p.down + outward(p))), axisQ(ARM_A, p.twist)));
       local[UB.FORE + a] = side(axisQ(back_, p.elbow));
       local[UB.TWIST + a] = side(axisQ(ARM_A, p.turn));
       local[UB.HAND + a] = side(axisQ(palm_, p.wrist));
@@ -143,11 +198,10 @@ export class UpperRig {
 }
 
 // ---- whose a point is ------------------------------------------------------------
-const ss = (t: number) => { const u = Math.min(1, Math.max(0, t)); return u * u * (3 - 2 * u); };
 const band = (a: number, b: number, x: number) => ss((x - a) / (b - a));
 const PD = new Float64Array(7);
-/** how far the arm's share reaches into the trunk and the trunk's into the arm, as a difference of their distances */
-const ARM_BLEND = 0.032;
+/** how far the arm's share reaches into the trunk and the trunk's into the arm, as a difference of their distances; and how much further in the armpit */
+const ARM_BLEND = 0.032, PIT_BLEND = 0.046;
 /** likewise a finger's and the palm's */
 const FINGER_BLEND = 0.0045;
 /** and one finger's and the next's, where they lie side by side */
@@ -157,12 +211,26 @@ const FDIR = FINGERS.map((f) => [0, 1, 2].map((k) => {
   return [(b[0] - a[0]) / l, (b[1] - a[1]) / l, (b[2] - a[2]) / l];
 }));
 
+/**
+ * How much of a point at rest is the arm's, not the trunk's (0..1), by the distances to the two in PD.
+ * In the armpit the one goes over into the other on more than twice the way it does elsewhere: the arm
+ * is let down by 31 degrees there onto the side of the chest, some 35 mm, and on a way no longer than
+ * that the skin would turn over, and the arm would go into the chest instead of resting against it.
+ */
+function shareOf(x: number, y: number): number {
+  const s = JOINT.shoulder, out = (x - s[0]) * ARM_P[0] + (y - s[1]) * ARM_P[1];
+  const b = ARM_BLEND + PIT_BLEND * band(s[1] + 0.010, s[1] - 0.030, y) * band(0, -0.030, out);
+  return ss((PD[0] - PD[1] + b) / (2 * b));
+}
 /** how much of a point at rest is the arm's, not the trunk's (0..1) */
 export function armShare(px: number, y: number, z: number): number {
   const x = Math.abs(px);
   partDist(x, y, z, PD);
-  return ss((PD[0] - PD[1] + ARM_BLEND) / (2 * ARM_BLEND));
+  return shareOf(x, y);
 }
+
+/** how much of what lies so far past the wrist (before it: negative) is the hand's, not the forearm's */
+export const wristShare = (past: number): number => band(-0.020, 0.014, past);
 
 /**
  * The bones a point at rest follows and how much each: up to four, written to idx and val at
@@ -173,7 +241,7 @@ export function weigh(px: number, y: number, z: number, idx: Uint8Array, val: Fl
   const W = new Map<number, number>();
   const put = (b: number, w: number) => { if (w > 1e-4) W.set(b, (W.get(b) ?? 0) + w); };
   partDist(x, y, z, PD);
-  const wa = ss((PD[0] - PD[1] + ARM_BLEND) / (2 * ARM_BLEND));
+  const wa = shareOf(x, y);
   if (wa < 1) {
     // the trunk: bands across it, one above the other; neck and head are cut off aslant,
     // lower in front (the pit of the throat, the chin) than behind
@@ -183,7 +251,8 @@ export function weigh(px: number, y: number, z: number, idx: Uint8Array, val: Fl
     let nk = band(mid - 0.012, mid + 0.045, yn);
     // (not the tops of the shoulders, which are as high)
     nk *= 1 - band(0.050, 0.090, x) * (1 - band(UP.neckSide, UP.neckSide + 0.03, y));
-    const hd = band(UP.chin - 0.008, UP.chin + 0.040, y + 0.45 * (z - 0.03));
+    // (the head is one piece from the line of the jaw up: what bends lies below it, across the way the neck leans)
+    const hd = band(-0.024, 0.014, upNeck((y - HEAD.y0) / HEAD.s, (z - HEAD.z0) / HEAD.s));
     // the girdle of the shoulder goes a little with its collarbone
     const cl = 0.6 * band(0.06, 0.15, x) * band(UP.axilla + 0.02, UP.axilla + 0.07, y);
     const t = 1 - wa;
@@ -199,7 +268,7 @@ export function weigh(px: number, y: number, z: number, idx: Uint8Array, val: Fl
     const ta = (x - s[0]) * ARM_A[0] + (y - s[1]) * ARM_A[1] + (z - s[2]) * ARM_A[2];
     const e = band(UPPER_ARM - 0.038, UPPER_ARM + 0.038, ta);
     const tw = band(UPPER_ARM + 0.03, UPPER_ARM + FORE - 0.03, ta);
-    const wr = band(UPPER_ARM + FORE - 0.020, UPPER_ARM + FORE + 0.014, ta);
+    const wr = wristShare(ta - UPPER_ARM - FORE);
     put(UB.UPPER + a, wa * (1 - e));
     put(UB.FORE + a, wa * e * (1 - tw));
     put(UB.TWIST + a, wa * e * tw * (1 - wr));
@@ -241,6 +310,14 @@ export function weigh(px: number, y: number, z: number, idx: Uint8Array, val: Fl
   return wa;
 }
 
+/** a mesh with the bones its vertices follow: those it brings with it, or else those weigh() says */
+export function withBones(net: NetMesh): NetMesh & { bones: NonNullable<NetMesh['bones']> } {
+  if (net.bones) return { ...net, bones: net.bones };
+  const { n, pos } = net, bones = { wIdx: new Uint8Array(n * 4), wVal: new Float32Array(n * 4), arm: new Float32Array(n) };
+  for (let v = 0; v < n; v++) bones.arm[v] = weigh(pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2], bones.wIdx, bones.wVal, v * 4);
+  return { ...net, bones };
+}
+
 /** a mesh that is drawn at rest and moved by the bones above the waist */
 export class Skinned {
   readonly n: number;
@@ -261,13 +338,9 @@ export class Skinned {
     const n = this.n = net.n;
     this.rest = net.pos; this.restN = net.nrm; this.indices = net.indices;
     this.pos = new Float32Array(n * 3); this.prevPos = new Float32Array(n * 3); this.nrm = new Float32Array(n * 3);
-    this.wIdx = net.bones?.wIdx ?? new Uint8Array(n * 4); this.wVal = net.bones?.wVal ?? new Float32Array(n * 4);
-    this.arm = net.bones?.arm ?? new Float32Array(n);
+    ({ wIdx: this.wIdx, wVal: this.wVal, arm: this.arm } = withBones(net).bones);
     this.solo = new Int8Array(n);
-    for (let v = 0; v < n; v++) {
-      if (!net.bones) this.arm[v] = weigh(net.pos[v * 3], net.pos[v * 3 + 1], net.pos[v * 3 + 2], this.wIdx, this.wVal, v * 4);
-      this.solo[v] = this.wVal[v * 4 + 1] > 0 ? -1 : this.wIdx[v * 4];
-    }
+    for (let v = 0; v < n; v++) this.solo[v] = this.wVal[v * 4 + 1] > 0 ? -1 : this.wIdx[v * 4];
   }
 
   /** where the vertices are for the bones as they stand (dual quaternions, as the legs are skinned) */

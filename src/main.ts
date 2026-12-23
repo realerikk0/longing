@@ -10,12 +10,15 @@ import { Flesh } from './body/flesh';
 import { BodyCollider, DIM } from './body/sdf';
 import { PoseController } from './body/ik';
 import { Skinned, UpperRig } from './body/upperBody';
+import { Carriage } from './body/carriage';
 import { Occluder } from './body/occluder';
 import { skinNet, underNet } from './body/upperMesh';
-import { upperFace, upperRegions, upperTissue } from './render/upperSkin';
+import { headMesh } from './body/headModel';
+import { paintHead, upperRegions, upperTissue } from './render/upperSkin';
 import { Eyes } from './render/eyes';
 import { HeadSplat, loadHeadSplatConfig } from './render/headSplat';
 import { HeadHair } from './render/headHair';
+import { veilAt } from './body/hairStrands';
 import { Top } from './render/topMaterial';
 import { SU, Skirt, type SkirtSnapshot } from './sim/skirt';
 import { Hosiery, type HosSnapshot } from './sim/hosiery';
@@ -24,6 +27,7 @@ import { SHARED, syncShared } from './render/shade';
 import { flatSkinDetail, flatSkinPigment, makeSkinDetail, makeSkinPigment } from './render/skinDetail';
 import { skinOpenness, skinRegions, skinTissue, toRender } from './render/skinRegions';
 import { makeSkinMaterial } from './render/skinMaterial';
+import { placeHands } from './render/nails';
 import { makeScatterLUT } from './render/skinScatter';
 import { makeSkirtMaterial, makeWaistband, updateBandNormals } from './render/skirtMaterial';
 import { SkirtFringe } from './render/skirtFringe';
@@ -68,11 +72,24 @@ let pressed = -1;
 // of it the top leaves bare) is drawn as part of the one skin of the figure: its vertices come
 // after those of the legs in everything the renderer is given.
 const rig = new UpperRig(skel);
-await parts;
-const upper = new Skinned(skinNet());
+const carriage = new Carriage(rig);
+// (what needs none of the parts from the workers is set up while the page would only wait for them)
+const skirt = new Skirt();
+skirt.skin = body;
+skirt.settle(collider, skel);
+// where the skirt hangs, for the shading of what is under it
+skirt.updateSpan();
+const waistband = makeWaistband();
+const hos = new Hosiery(body);
+// the tone and polish of the skin from place to place; what lies under it, and how it is made
+const regions = skinRegions(body), tissue = skinTissue(body);
+// the eyes: set in the head, they look at whoever looks, and blink while the figure stirs
+const eyes = new Eyes();
+stage.scene.add(eyes.group);
+await parts('skin.head', 'skin.chest', 'skin.hands', 'under');
+const bare = skinNet();
+const upper = new Skinned(bare);
 upper.skin(rig, true);
-const top = new Top(rig);
-stage.scene.add(top.mesh);
 /** the skin the top covers: it is drawn, and goes with the bones, only while the top is off */
 const covered = new Skinned(made('under', underNet));
 covered.skin(rig, true);
@@ -80,13 +97,10 @@ let topOn = true;
 /**
  * Vertices of the skin: the legs', then those above the waist that always show, then those the
  * top covers. The last are at the end of everything, so that all of it stops short of them
- * while the top is worn.
+ * while the top is worn. (The head's are the first of those above the waist.)
  */
 const N_LEGS = body.nRender, N_BARE = N_LEGS + upper.n, N_SKIN = N_BARE + covered.n;
 const I_BARE = body.indices.length + upper.indices.length;
-/** what the rays run into above the waist: with the top on, and (made when it is first wanted) without */
-const inWay: { on: Occluder; off: Occluder | null } = { on: new Occluder(rig, true, [upper.rest], [N_LEGS]), off: null };
-const occluder = () => (topOn ? inWay.on : (inWay.off ??= new Occluder(rig, false, [upper.rest, covered.rest], [N_LEGS, N_BARE])));
 const skinIndex = new Uint32Array(I_BARE + covered.indices.length);
 skinIndex.set(body.indices);
 for (let i = 0; i < upper.indices.length; i++) skinIndex[body.indices.length + i] = upper.indices[i] + N_LEGS;
@@ -94,6 +108,7 @@ for (let i = 0; i < covered.indices.length; i++) skinIndex[I_BARE + i] = covered
 /** the bones above the waist are moved to where the pelvis and the arms have them, and what hangs on them with them */
 function skinUpper() {
   rig.update(skel);
+  headHair.step(rig, STEP);
   let same = true;
   for (let k = 0; k < rigWas.length && same; k++) if (rigWas[k] !== rig.dq[k]) same = false;
   // (once more after they have come to rest: what is kept of the step before then stands where they do)
@@ -120,8 +135,6 @@ for (let r = 0; r < body.nRender; r++) {
 // where a vertex of the skin is in the grid, and where it lies at rest
 const aUV = new THREE.BufferAttribute((() => { const uv = new Float32Array(N_SKIN * 2); uv.set(body.rUV); return uv; })(), 2);
 const aRest = new THREE.BufferAttribute(rRest, 3);
-// the tone and polish of the skin from place to place
-const regions = skinRegions(body);
 const rRegion = toRender(body, regions, 4, new Float32Array(N_SKIN * 4));
 rRegion.set(upperRegions(upper), N_LEGS * 4);
 rRegion.set(upperRegions(covered), N_BARE * 4);
@@ -136,42 +149,26 @@ rRestN.set(upper.restN, N_LEGS * 3);
 rRestN.set(covered.restN, N_BARE * 3);
 skinGeo.setAttribute('aRestN', new THREE.BufferAttribute(rRestN, 3));
 skinGeo.setAttribute('aRegion', aRegion);
-// what lies under it, and how it is made
-const rTissue = toRender(body, skinTissue(body), 4, new Float32Array(N_SKIN * 4));
+const rTissue = toRender(body, tissue, 4, new Float32Array(N_SKIN * 4));
 rTissue.set(upperTissue(upper), N_LEGS * 4);
 rTissue.set(upperTissue(covered), N_BARE * 4);
 skinGeo.setAttribute('aTissue', new THREE.BufferAttribute(rTissue, 4));
-// what is painted on the face (the legs have none of it)
+// what is painted on the head (the rest has none of it)
 const rFace = new Float32Array(N_SKIN * 4);
-// (.w: -1 marks the skin of the legs, which the shader cuts off at the seam above the waist while the top is off)
-for (let v = 0; v < N_LEGS; v++) rFace.set([-4, -4, 4, -1], v * 4);
-rFace.set(upperFace(upper), N_LEGS * 4);
-for (let v = N_BARE; v < N_SKIN; v++) rFace.set([-4, -4, 4, 0], v * 4);
+// (.z: -1 marks the skin of the legs, which the shader cuts off at the seam above the waist while the top is off)
+for (let v = 0; v < N_SKIN; v++) { rFace[v * 4 + 2] = v < N_LEGS ? -1 : 0; rFace[v * 4 + 3] = 1; }
+placeHands(bare.hands.place, N_LEGS + upper.n, rFace);
+paintHead(headMesh(), N_LEGS, rRegion, rTissue, rFace);
 skinGeo.setAttribute('aFace', new THREE.BufferAttribute(rFace, 4));
 skinGeo.setIndex(new THREE.BufferAttribute(skinIndex, 1));
 skinGeo.setDrawRange(0, I_BARE);
+// (the head is drawn with a material of its own)
+const I_HEAD = body.indices.length;
+skinGeo.addGroup(0, I_HEAD, 0);
+skinGeo.addGroup(I_HEAD, bare.head.count, 1);
+skinGeo.addGroup(I_HEAD + bare.head.count, skinIndex.length - I_HEAD - bare.head.count, 0);
 const skinMat = makeSkinMaterial(flatSkinDetail(), flatSkinPigment());
-// the eyes: set in the head, they look at whoever looks, and blink while the figure stirs
-const eyes = new Eyes();
-skinMat.uniforms.uBlink = eyes.uniforms.uBlink;
-stage.scene.add(eyes.group);
-// the hair of the head: it goes with the head and the back, and what hangs swings a little
-const headHair = new HeadHair(rig, stage.scene.children.filter((o): o is THREE.DirectionalLight => (o as THREE.DirectionalLight).isDirectionalLight));
-stage.scene.add(headHair.mesh);
-// The head as a picture taken of a head, where a file for one is named (public/head-splat.json):
-// the head, hair and eyes made by rule are then left out.
-let headSplat: HeadSplat | null = null;
-loadHeadSplatConfig().then((config) => {
-  if (!config) return;
-  const h = new HeadSplat(config, stage.renderer, stage.scene, () => wake());
-  h.ready.then(() => {
-    headSplat = h;
-    eyes.group.visible = false;
-    headHair.mesh.visible = false;
-    skinMat.uniforms.uHeadCut.value = h.skinCut;
-    wake();
-  }, (e) => console.error('head splat:', e));
-});
+Object.assign(skinMat.uniforms, eyes.uniforms);
 /** the time the eyes and the hair have not yet been told of, seconds; whether the figure stirs */
 const eyeClock = { dt: 0, lively: false };
 /** the down of the body (render/bodyHair.ts): grown once the first frame is out */
@@ -201,14 +198,13 @@ function refineSkin() {
   stage.scene.add(hair.mesh);
   wake();
 }
-const skin = new THREE.Mesh(skinGeo, skinMat.material);
+const skin = new THREE.Mesh(skinGeo, [skinMat.material, skinMat.head]);
 skin.frustumCulled = false;
 skin.castShadow = true;
 skin.receiveShadow = true;
 stage.scene.add(skin);
 
 // --------------------------------------------------------------- hosiery
-const hos = new Hosiery(body);
 const knit = new KnitMesh(body, hos, rRest);
 const hosGeo = knit.geometry;
 SHARED.uTex0.value = hos.tex[0];
@@ -229,23 +225,20 @@ stage.scene.add(hosMesh);
 const knitBuf = new KnitBuffer(hosGeo);
 /** the picture: first the rays, and what the tights keep from the skin, then everything */
 function draw() {
-  eyes.update(rig, stage.camera.position, eyeClock.dt, eyeClock.lively);
-  headSplat?.update(rig);
-  if (headHair.update(rig, Math.min(eyeClock.dt, 0.05), eyeClock.lively)) stage.renderer.shadowMap.needsUpdate = true;
+  // (what hangs on the head goes with it as it is shown, which may be between two steps: see `shown`)
+  const now = rig.between(shown.at);
+  eyes.update(now, stage.camera.position, eyeClock.dt, eyeClock.lively);
+  headSplat?.update(now);
+  if (headHair.update(now, Math.min(eyeClock.dt, 0.05), eyeClock.lively)) stage.renderer.shadowMap.needsUpdate = true;
   eyeClock.dt = 0;
-  if (hair) hair.range = cam.dist;
-  headHair.range = cam.dist;
+  if (hair) hair.range = cam.away;
+  headHair.range = cam.away;
   rays.update(stage.renderer);
   knitBuf.render(stage.renderer, stage.camera);
   stage.render();
 }
 
 // ----------------------------------------------------------------- skirt
-const skirt = new Skirt();
-skirt.skin = body;
-skirt.settle(collider, skel);
-// where the skirt hangs, for the shading of what is under it
-skirt.updateSpan();
 const hemTex = new THREE.DataTexture(skirt.span, SU, 2, THREE.RGBAFormat, THREE.FloatType);
 hemTex.needsUpdate = true;
 SHARED.uHem.value = hemTex;
@@ -267,7 +260,6 @@ skirtMesh.frustumCulled = false;
 skirtMesh.castShadow = true;
 skirtMesh.receiveShadow = true;
 stage.scene.add(skirtMesh);
-const waistband = makeWaistband();
 stage.scene.add(waistband);
 // the yarn ends that stand out of the skirt where it is torn
 const fringe = new SkirtFringe();
@@ -294,9 +286,47 @@ const rays = new Rays(stage.renderer, rPos, rNrm, () => {
 });
 rays.skinLive = N_BARE;
 rays.calmFrom = N_LEGS;
+rays.hands = [N_BARE - bare.hands.place.length / 3, N_BARE];
 Object.assign(skinMat.uniforms, rays.uniforms);
 rays.lamps = stage.scene.children.filter((o): o is THREE.DirectionalLight => (o as THREE.DirectionalLight).isDirectionalLight);
 rayFloor(stage.floor.material, rays);
+
+// ------------------------------------------------------ the top, the hair
+// These take the workers longest, so they come last. While the page waits for them, the graphics
+// card puts together the programs of what is there already.
+stage.prepare();
+await parts('top', 'occluder');
+const top = new Top(rig);
+stage.scene.add(top.mesh);
+/** what the rays run into above the waist: with the top on, and (made when it is first wanted) without */
+const inWay: { on: Occluder; off: Occluder | null } = { on: new Occluder(rig, true, [upper.rest], [N_LEGS]), off: null };
+const occluder = () => (topOn ? inWay.on : (inWay.off ??= new Occluder(rig, false, [upper.rest, covered.rest], [N_LEGS, N_BARE])));
+stage.prepare();
+await parts('hair', 'hair.net');
+// (the hair goes with the head and the back, and what hangs swings a little)
+const headHair = new HeadHair(rig, rays.lamps);
+stage.scene.add(headHair.mesh);
+// (.w: how much of the soft light before the face the hair lets through to the skin, 2 mm over it, as she stands: at rest the arms are held out, and would reach out of the shade of the hair)
+for (const [m, from] of [[upper, N_LEGS], [covered, N_BARE]] as const) for (let v = 0, o = 0; v < m.n; v++, o += 3) {
+  rFace[(from + v) * 4 + 3] = veilAt(headHair.veil, m.pos[o] + 0.002 * m.nrm[o], m.pos[o + 1] + 0.002 * m.nrm[o + 1], m.pos[o + 2] + 0.002 * m.nrm[o + 2]);
+}
+top.under(headHair.veil);
+// The head as a picture taken of a head, where a file for one is named (public/head-splat.json):
+// the head, hair and eyes made by rule are then left out.
+let headSplat: HeadSplat | null = null;
+loadHeadSplatConfig().then((config) => {
+  if (!config) return;
+  const h = new HeadSplat(config, stage.renderer, stage.scene, () => wake());
+  h.ready.then(() => {
+    headSplat = h;
+    eyes.group.visible = false;
+    headHair.mesh.visible = false;
+    skinMat.uniforms.uHeadCut.value = h.skinCut;
+    wake();
+  }, (e) => console.error('head splat:', e));
+});
+
+// --------------------------------------------------- from step to picture
 /**
  * The figure is worked out in steps of a sixtieth of a second, and a display shows its pictures
  * at a pace of its own. Where the two do not go together (a display at 120 Hz, or 90, or 50),
@@ -511,7 +541,6 @@ function setTop(on: boolean) {
   skinMat.uniforms.uTopOn.value = on ? 1 : 0;
   skinGeo.setDrawRange(0, on ? I_BARE : skinIndex.length);
   // (what comes on has stood still since it went off: it is brought to where the bones are, with no step before)
-  rig.update(skel);
   for (let k = 0; k < 2; k++) { if (on) top.sk.skin(rig); else covered.skin(rig); occluder().sk.skin(rig); }
   upperNew = true;
   upperStill = 0;
@@ -706,7 +735,7 @@ function glance() {
 }
 /** something of the figure or of what it wears is moving, or held, or still to be heard */
 function moving(): boolean {
-  return !pose.settled || !balance.still || !(body.flesh?.still ?? true) || !skirt.asleep || hos.busy || pointer.holding || audio.sounding;
+  return !pose.settled || !balance.still || !carriage.still || !(body.flesh?.still ?? true) || !skirt.asleep || hos.busy || pointer.holding || audio.sounding;
 }
 
 /** the tights tear, or are let go and snap back; the skirt rips: the figure starts at it, and its flesh is thrown */
@@ -749,6 +778,7 @@ function simulate() {
   balance.update(STEP);
   flesh.breath = balance.breath;
   skel.update();
+  carriage.update(STEP, skel, stage.camera.position, balance.alive, balance.breath);
   let t = performance.now();
   body.skin(skel);
   skinUpper();
@@ -866,7 +896,16 @@ function frame(now: number) {
 }
 stir();
 window.addEventListener('resize', () => { stage.resize(); wake(); });
+// (nobody heard of it if the window changed while the page was still waiting for its parts)
+stage.resize();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
+// The browser may take the graphics card away from a page (a phone does when it lies in the background) and
+// give it back. three.js sends again what it was handed; what was worked out on the card is gone: the light of
+// the room, which the studio bakes again, and all that the rays had found.
+canvas.addEventListener('webglcontextrestored', () => {
+  rays.forget();
+  wake();
+});
 // Whatever a hand does on the page may move the figure or change its picture: the loop is set
 // going before the one it was meant for hears of it.
 for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'keydown', 'click', 'input', 'change', 'wheel', 'touchstart'] as const) {
@@ -883,7 +922,7 @@ if (debugOn) ui.setDebug('');
 // deterministic hooks for verification and scripting
 (window as any).__lab = {
   stage, studio, cam, body, skel, pose, balance, flesh, collider, skirt, hos, knit, knitBuf, rays, audio, pointer, timing, ui, skinMat, hosMat, shared: SHARED,
-  rig, upper, covered, top, eyes, headHair, setTop,
+  rig, carriage, upper, covered, top, eyes, headHair, setTop,
   get headSplat() { return headSplat; },
   life, wake, stir, gpu, fringe,
   get hair() { return hair; },
@@ -935,13 +974,14 @@ if (debugOn) ui.setDebug('');
       balance.update(STEP);
       flesh.breath = balance.breath;
       skel.update();
+      carriage.update(STEP, skel, stage.camera.position, balance.alive, balance.breath);
       body.skin(skel);
       skinUpper();
     }
   },
   /** send all the rays that are wanted now, and draw (for pictures that should not depend on how long the page has stood) */
   settle() {
-    headSplat?.update(rig);
+    headSplat?.update(rig.between(shown.at));
     rays.settle(stage.renderer);
     knitBuf.render(stage.renderer, stage.camera);
     stage.render();
@@ -1037,6 +1077,7 @@ if (debugOn) ui.setDebug('');
     // (the figure as it stands when nothing stirs it: square on both feet, between two breaths)
     life.on = false;
     balance.alive = 0;
+    carriage.rest();
     pose.reset();
     for (let i = 0; i < 40 && !(balance.still && pose.settled); i++) this.bodyStep(30);
     this.tick(90);

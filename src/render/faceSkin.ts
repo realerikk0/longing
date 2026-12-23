@@ -1,0 +1,340 @@
+import { NECK_JOIN } from '../body/headModel';
+import { FACE, HEAD } from '../body/headShape';
+import { EYE_COLOR } from './eyeSkin';
+import { FACE_LIGHT } from './lamps';
+import { DETAIL_TILE, PORE_TILE } from './skinDetail';
+
+// The skin of the head (skinMaterial.ts): its tone and what lies unevenly in it, the pores, the
+// red of the lips, the hollows, the scalp under the hair; and the light a portrait is given,
+// which goes on down the neck to the chest. (The lids, what is about the eyes and the brows:
+// eyeSkin.ts.)
+//
+// How far each place is from the lines all this goes by is told by the vertices (facePaint.ts):
+// vEdge, in millimetres: inside the red of the lips, from the line they meet on, up from the edge
+// of the upper lid, down from that of the lower. vFace: over the hairline (millimetres), how
+// deep it is in there, whether it is of the front of the face.
+//
+// The colours and the light are set in CIE Lab, at some fifty places from the forehead to the
+// chest.
+
+const f = (v: number) => v.toFixed(4), f5 = (v: number) => v.toFixed(5), mm = (v: number) => (v * 1000).toFixed(3);
+const S = HEAD.s;
+/** a height over the bottom of the chin or a depth before the ear, in millimetres, as the shader has them in metres at rest */
+const m = (v: number) => f5((v / 1000) * S);
+const unit = (d: number[]) => { const l = Math.hypot(...d); return d.map((v) => v / l); };
+/** how light goes out on skin, by colour, as powers of what is left of it: red goes on the longest, for it comes through from where it is lit. (With still less than 0.86 for the red the far cheek turns orange.) */
+const FADES = '0.86, 1.0, 1.03';
+/** which side of her lies in the shade of the broad soft light: 1 her left (+x), -1 her right */
+const AWAY = FACE_LIGHT[0] < 0 ? 1 : -1, away = AWAY.toFixed(1);
+/** the way to a card that stands on that side, a little behind her and under the height of her eyes */
+const CARD = unit([0.90 * AWAY, -0.15, -0.40]).map(f).join(', ');
+/** the way to a second, broader one, right beside her and a little over her, that comes along with whoever walks round to that side */
+const BESIDE = unit([1.0 * AWAY, 0.12, 0.05]).map(f).join(', ');
+
+// ---- its light -------------------------------------------------------------------------
+/** heights of the figure at rest between which the light of a portrait begins: from a little under the pit of the arm to a little under the collarbones */
+export const LIT = [1.225, 1.345];
+/**
+ * For both materials: how much of a place has this light (skShare, set before anything else is
+ * asked), what of it gets there, and the tone of the skin in it. (Places are those at rest.)
+ */
+export const PORTRAIT_PARS = /* glsl */ `
+uniform vec4 uFaceLamp;
+uniform vec4 uFaceFill;
+uniform vec3 uFaceWay;
+uniform vec4 uFaceRoom;
+uniform vec4 uFaceGloss;
+uniform vec3 uFaceTone;
+uniform vec4 uFaceVeil;
+uniform vec3 uFaceCard;
+uniform vec4 uFaceRound;
+float skShare = 0.0;
+// how much of the soft light gets past the nose to what lies behind it
+float skPast = 1.0;
+float portrait(vec3 r) { return smoothstep(${f(LIT[0])}, ${f(LIT[1])}, r.y); }
+// How far round to the side of the shade the picture is taken from: 0 from before her, from behind and
+// from above, 1 from right beside her there, -1 from beside her on the side of the light.
+float seenFrom() { return normalize(cameraPosition - vec3(0.0, ${f5(HEAD.y0 + 0.1)}, ${f5(HEAD.z0)})).x * ${away}; }
+// How much of the light from before the figure gets past the head to the neck. It comes from one
+// side, so on the other the jaw and the chin throw a soft shade on the neck: its edge runs down and
+// outward from under the chin, it is gone some 60 mm below, and toward the nape, where that light
+// would not come anyway. On the side of the light the jaw and the hair keep it only from the side of
+// the neck, from under the ear forward: without that the cheek runs on into the neck. That shade
+// begins under the edge of the jaw, not on it, or a dark line would stand round the face, and goes
+// out slowly downward, over 50 mm. Seen from before that skin is a narrow strip along the jaw, and
+// so would its shade be: there only a third of it is there next to the jaw, and all of it when one
+// has walked half round to that side. (What the hair keeps of the light over the face: vFace.w.)
+float neckShade(vec3 r) {
+  float y = r.y - ${f5(HEAD.y0)}, z = r.z - ${f5(HEAD.z0)}, down = 0.8 * y + 0.6 * z, side = r.x * ${away};
+  float jaw = max((1.0 - smoothstep(${m(18)}, ${m(40)}, down)), (1.0 - smoothstep(${m(-8)}, ${m(4)}, y))) * smoothstep(${m(-68)}, ${m(-46)}, y) * smoothstep(-0.013, 0.013, 0.5 * (y + 0.005) + side) * smoothstep(${m(-2)}, ${m(18)}, z);
+  float strip = mix(1.0, 0.36, smoothstep(-0.5, 0.0, seenFrom()) * smoothstep(${m(-22)}, ${m(14)}, down));
+  float edge = strip * (1.0 - smoothstep(${m(25)}, ${m(35)}, down)) * smoothstep(${m(-44)}, ${m(12)}, down) * smoothstep(0.020, 0.036, -side) * smoothstep(${m(-22)}, ${m(4)}, z);
+  return (1.0 - 0.50 * jaw) * (1.0 - 0.52 * edge);
+}
+// The chest and the clothes throw light back up onto the throat, down to 45 mm under the chin, the
+// lip onto the under side of the tip of the nose, the cheek onto the wing beside it, and the neck
+// onto the under side of the lobe of the ear: so much more of the room those see. (Without it a dark
+// line would stand along the edge of the lobe, and one round the wing.)
+float thrownUp(vec3 r) {
+  float y = r.y - ${f5(HEAD.y0)};
+  return 0.20 * (1.0 - smoothstep(${m(-18)}, ${m(-4)}, y)) * smoothstep(${m(-46)}, ${m(-30)}, y) * smoothstep(0.0, 0.03, r.z)
+    + (0.62 * exp(-pow2(r.x / ${m(6.5)}) - pow2((y - ${m(53.8)}) / ${m(2.6)}))
+      + 0.45 * exp(-pow2((abs(r.x) - ${m(12.5)}) / ${m(3.5)}) - pow2((y - ${m(60)}) / ${m(4.5)}))) * smoothstep(${m(72)}, ${m(80)}, r.z - ${f5(HEAD.z0)})
+    + 0.5 * exp(-pow2((abs(r.x) - ${m(60.5)}) / ${m(5)}) - pow2((y - ${m(63.5)}) / ${m(4)}) - pow2((r.z - ${f5(HEAD.z0)} + ${m(3)}) / ${m(9)}));
+}
+// The tone of the skin over that of the body: down the neck to the chest, which sees less of the sun than the face, it grows paler and less yellow.
+// Under the jaw the skin is yellower than the face, on the side of the light too, where no shade warms it: or it would be pink there and orange across from it.
+vec3 portraitTone(vec3 r) {
+  float y = r.y - ${f5(HEAD.y0)}, z = r.z - ${f5(HEAD.z0)};
+  float neck = (1.0 - smoothstep(${m(8)}, ${m(24)}, 0.8 * y + 0.6 * z)) * smoothstep(${m(-24)}, ${m(2)}, y) * smoothstep(0.008, 0.028, r.x * ${(-AWAY).toFixed(1)});
+  return mix(vec3(1.0), uFaceTone * mix(vec3(1.0), vec3(1.05, 1.13, 1.24), (1.0 - smoothstep(${m(-86)}, ${m(-34)}, y))) * mix(vec3(1.0), vec3(1.01, 0.965, 0.90), neck), skShare);
+}
+// What is hidden of the room from a hollow of skin is hidden by skin, which throws light on: a
+// hollow is redder than it is dark (the fit of Jimenez et al., "Practical Realtime Strategies for
+// Accurate Indirect Occlusion", 2016). open: the share of the room that is seen.
+vec3 skinHollow(float open, vec3 albedo) {
+  vec3 a = 2.0404 * albedo - 0.3324, b = -4.7951 * albedo + 0.6417, c = 2.7552 * albedo + 0.6903;
+  return max(vec3(open), ((open * a + b) * open + c) * open);
+}
+// How much of lamp i a place has, of which it sees so much (the lamps in the order three.js takes
+// them: the key, the fill card, the rim, the left rim). Hair lets some light through, and what
+// comes round it and out of the skin beside is red. (What is told by the vertices can come to a
+// little less than nothing at the rim of a triangle: no power of that is a number.)
+vec3 portraitLamp(int i, float seen) {
+  if (skShare == 0.0) return vec3(seen);
+  return mix(vec3(seen), uFaceLamp[i] * pow(vec3(mix(uFaceGloss.z, 1.0, clamp(seen, 0.0, 1.0))), vec3(0.70, 1.0, 1.08)), skShare);
+}
+`;
+
+/** what the light of the room and the soft light from the front come to; before it: `sky`, how much of the room is seen */
+export const PORTRAIT_SHADE = /* glsl */ `
+  vec3 room = vec3(sky);
+  if (skShare > 0.0) {
+    vec3 free = skinHollow(mix(uFaceGloss.w + thrownUp(vRest), 1.0, clamp(sky, 0.0, 1.0)), material.diffuseColor);
+    // (the shade of the jaw is warmer than the end of the light: what gets there has come by way of skin)
+    float past = neckShade(vRest);
+    vec3 open = free * pow(vec3(past), vec3(0.79, 1.0, 1.10));
+    // (what of the light gets through the hair: of the soft light, and of all other)
+    float veil = pow(clamp(vFace.w, 0.0, 1.0), uFaceVeil.z), hung = mix(1.0, veil, uFaceVeil.y);
+    room = mix(room, open * uFaceRoom.rgb * hung, skShare);
+    reflectedLight.directDiffuse *= mix(1.0, hung, skShare);
+    // A broad source before the face, a little over it: its light reaches some way round the cheeks,
+    // turns red where it fades, goes out without an edge, and lies on the skin as wide, soft lights.
+    // (Into a nostril and the corners of the mouth little of it finds its way.)
+    vec3 at = inverseTransformDirection(skDN, viewMatrix);
+    float faces = (dot(at, uFaceWay) + uFaceFill.w) / (1.0 + uFaceFill.w);
+    // (Who stands right beside her, on the side of the shade, sees of what it lights only a strip along
+    // the nose. So half of it goes along with them, round to that side: beside. The neck, which lies
+    // in the shade of the jaw from there, keeps what it has: over.)
+    vec3 r = vRest - vec3(0.0, ${f5(HEAD.y0)}, ${f5(HEAD.z0)});
+    float turned = seenFrom(), over = smoothstep(${m(18)}, ${m(36)}, 0.8 * r.y + 0.6 * r.z), beside = smoothstep(0.70, 1.0, turned) * over;
+    float front = 0.5 * (faces + sqrt(faces * faces + 0.02)) * (1.0 - 0.45 * smoothstep(0.25, 0.85, skHole)) * skPast * (1.0 - 0.48 * beside);
+    // Past where it ends a card throws a little light back, warm from skin and hair: the shade
+    // levels out there instead of sinking, is of one tone, and has form from its own side. (It stands
+    // so that it lights the lower side of the jaw as well: the shade the chin throws is not its.)
+    // (Skin that looks straight at so broad a source has it all before it, even in a hollow that
+    // hides much of the room: it is dimmed by what stands in the way, skPast and neckShade, and not by that.)
+    vec3 soft = pow(vec3(front * mix(1.0, veil, uFaceVeil.x)), vec3(${FADES})) * uFaceFill.rgb * mix(open, vec3(past), smoothstep(0.55, 1.0, dot(at, uFaceWay)))
+      + max(dot(at, vec3(${CARD})), 0.0) * hung * uFaceCard * free;
+    // Whoever walks round to that side looks into the shade, and there the eye would get used to it: the
+    // further round the picture is taken from, the more light comes from right beside her there, as broad
+    // as that from before. Seen from before there is none of it, and the shade models the face.
+    float round_ = smoothstep(0.0, uFaceRound.w, turned) * (1.0 + 0.18 * beside);
+    if (round_ > 0.0) {
+      float aside = (dot(at, vec3(${BESIDE})) + 0.2) / 1.2;
+      // The neck lies under the jaw and before the hair that hangs behind it, and gets little of it;
+      // toward the ear the hair stands before it too, so that the cheek grows slowly darker from the mouth
+      // back. And what the light from before reaches needs less: the two together would stand as a bright strip beside the nose.
+      round_ *= mix(0.12, 1.0, over) * mix(0.62, 1.0, smoothstep(${m(-8)}, ${m(52)}, r.z)) * (1.0 - min(0.8 * front, 0.8));
+      // (into a nostril none of it finds its way: the wing stands before it, and what is seen under its rim is the inner wall)
+      round_ *= 1.0 - 0.94 * smoothstep(0.20, 0.55, skHole) * step(abs(r.x), ${m(16)});
+      soft += round_ * 0.5 * (aside + sqrt(aside * aside + 0.02)) * hung * uFaceRound.rgb * free;
+      // The wing of the nose stands between it and the cheek behind: a soft shade lies round the wing
+      // there, some 8 mm wide, warm from the skin on both sides of it, and goes out upward. Without it
+      // the wing would run into the cheek.
+      float off = length(vec2(r.z - ${m(90)}, 0.75 * (r.y - ${m(60)})));
+      soft *= 1.0 - turned * smoothstep(${m(5.5)}, ${m(9)}, off) * (1.0 - smoothstep(${m(10)}, ${m(16)}, off)) * (1.0 - smoothstep(${m(84)}, ${m(92)}, r.z)) * smoothstep(${m(51)}, ${m(58)}, r.y) * vec3(0.17, 0.27, 0.26);
+    }
+    reflectedLight.directDiffuse += skShare * soft * material.diffuseColor;
+    vec3 l = normalize((viewMatrix * vec4(uFaceWay, 0.0)).xyz);
+    PhysicalMaterial broad = material;
+    broad.roughness = mix(uFaceGloss.y, 0.60, skLip);
+    // (the lips are matt; and in the pit of the throat and on the collarbones it would lie as a stain)
+    float gloss = uFaceGloss.x * mix(1.0, 0.40, skLip) * mix(0.35, 1.0, smoothstep(${m(-65)}, ${m(-25)}, vRest.y - ${f5(HEAD.y0)})) * veil * open.g * open.g * skCavity * (1.0 - max(skHole, skHair)) * (1.0 - 0.6 * beside);
+    reflectedLight.directSpecular += skShare * gloss * max(dot(normal, l), 0.0) * PI * uFaceFill.rgb * BRDF_GGX(l, geometryViewDir, normal, broad);
+  }
+`;
+
+// ---- its colour ------------------------------------------------------------------------
+/** the mean square slope of the tile of the body seen from afar: the head's skin is as dull where it goes over into the neck */
+const BODY_LOST = 0.055;
+export const HEAD_PARS = /* glsl */ `
+uniform sampler2D uPores;
+// How much of a place a row of short hairs covers. They stand side by side along the first of these
+// ways, so many millimetres apart; each begins at a place of its own along the second, thin, and
+// runs on from there. (Narrower than a pixel, px millimetres, a hair is drawn as wide as one and as much fainter.)
+float rootRow(float way, float over, float apart, float seed, float px) {
+  float cell = way / apart, id = floor(cell), pick = hash31(vec3(id, seed, 1.5));
+  float at = 0.25 + 0.5 * hash31(vec3(id, seed, 2.5)) + 0.12 * sin(over * 0.35 + 6.0 * pick);
+  float fine = 0.045 / apart, wide = max(fine, 0.5 * px / apart), tip = mix(-6.5, 3.5, pick);
+  return fine / wide * (1.0 - smoothstep(0.5 * wide, 1.5 * wide, abs(cell - id - at))) * smoothstep(tip, tip + 4.5, over);
+}`;
+export const HEAD_COLOR = /* glsl */ `
+{
+  vec3 rp = vRest;
+  // the place in the frame of the head, millimetres: outward on either side, up from the chin, forward from the ear
+  float across = rp.x * ${f(1000 / S)};
+  vec3 hp = vec3(abs(across), (rp.y - ${f5(HEAD.y0)}) * ${f(1000 / S)}, (rp.z - ${f5(HEAD.z0)}) * ${f(1000 / S)});
+  // (at its lower end, under the chin, the skin is that of the neck, which the body's material draws)
+  float onFace = smoothstep(${mm(NECK_JOIN[1])}, ${mm(NECK_JOIN[1] + 0.036)}, 0.8 * hp.y + 0.6 * hp.z), inFront = clamp(vFace.z, 0.0, 1.0);
+
+  // the pores, and what colours the skin in the small, projected along the three axes of the rest pose
+  vec3 tw = pow(abs(normalize(vRestN)), vec3(4.0));
+  tw /= tw.x + tw.y + tw.z;
+  vec3 q = rp * ${f(1 / PORE_TILE)}, q2 = rp * ${f(1 / DETAIL_TILE)};
+  vec4 ax = texture2D(uPores, q.zy), ay = texture2D(uPores, q.xz), az = texture2D(uPores, q.xy);
+  vec4 pg = tw.x * texture2D(uPigment, q2.zy) + tw.y * texture2D(uPigment, q2.xz) + tw.z * texture2D(uPigment, q2.xy);
+  // They are widest on the nose and beside it, plain on the middle of the forehead and the chin, and hardly there toward the edge of the face.
+  float middle = exp(-pow2(hp.x / 34.0)), nose = exp(-pow2(hp.x / 17.0) - pow2((hp.y - 66.0) / 17.0)) * inFront;
+  skDeep = onFace * (0.64 + 0.72 * middle + 0.88 * nose);
+  skGrad = tw.x * vec3(0.0, ax.y, ax.x) + tw.y * vec3(ay.x, 0.0, ay.y) + tw.z * vec3(az.x, az.y, 0.0);
+  skLost = dot(tw, vec3(lostSlope(ax), lostSlope(ay), lostSlope(az)));
+  float relief = tw.x * ax.w + tw.y * ay.w + tw.z * az.w;
+  skCavity = clamp(1.0 + 1.6 * relief * skDeep, 0.35, 1.15);
+
+  float mott = fbm3(rp * 46.0), blot = vLow.x;
+  float grain = pg.g - 0.5, oil = pg.a - 0.5, speck = mix(pg.b - 0.5, oil, onFace);
+  vec3 c = diffuseColor.rgb * portraitTone(rp);
+  // where the face is flushed, where it is pale, and where it is a little sallow (upperSkin.ts)
+  c *= mix(vec3(1.0), vec3(1.0, 0.70, 0.74), clamp(vRegion.x * (0.75 + 0.5 * blot + 0.12 * speck), 0.0, 1.0));
+  c *= mix(vec3(1.0), vec3(1.0, 1.02, 1.16), max(vRegion.y, 0.0));
+  c *= mix(vec3(1.0), vec3(0.92, 0.885, 0.79), max(-vRegion.y, 0.0));
+  // Blood and melanin, neither lying quite evenly: as in the skin of the body, but finer, and over
+  // a centimetre too. It is about as uneven as skin is over 1 to 12 mm.
+  float blood = 0.14 * smoothstep(0.4, 0.75, blot) + mix(0.22, 0.42, onFace) * (mott - 0.5) + mix(0.13, 0.19, onFace) * speck + 0.16 * onFace * vWob.y;
+  // (It also differs a little in how yellow it is, at the same lightness: more than a trace of that looks like old bruises.)
+  float mel = 0.3 * (vLow.y - 0.5) + mix(0.14, 0.22, onFace) * grain + onFace * (0.17 * vWob.x + 0.13 * vWob.z), yellow = onFace * (vWob.x + vWob.z);
+  c *= exp(-uChroma * (vec3(0.04, 0.6, 0.5) * blood + vec3(0.3, 0.5, 0.8) * mel + vec3(0.0, 0.0, 0.05) * yellow));
+  // a pore holds less light and shows more of the blood round it
+  c *= 1.0 + clamp(relief * skDeep, -0.8, 0.0) * vec3(0.14, 0.24, 0.26) * uCavity;
+  // Freckles, few and faint, over the tops of the cheeks and, fewer, the nose: one to every other cell
+  // of 3.6 mm, of its own size and strength, and wholly inside its cell. (The cells stand askew, or
+  // the freckles would be seen to lie in rows.)
+  float strewn = exp(-pow2((hp.y - 77.0) / 11.0) - pow2(hp.x / 44.0)) * mix(0.45, 1.0, smoothstep(6.0, 20.0, hp.x)) * inFront;
+  if (strewn > 0.03) {
+    vec2 g = mat2(0.83, 0.56, -0.56, 0.83) * vec2(across - 0.6 * sign(across) * hp.z, hp.y) / 3.6, id = floor(g);
+    float pick = hash31(vec3(id, 5.0)), size = mix(0.11, 0.24, hash31(vec3(id, 8.0)));
+    float spot = 1.0 - smoothstep(0.0, size, length(id + size + (1.0 - 2.0 * size) * vec2(hash31(vec3(id, 1.0)), hash31(vec3(id, 2.0))) - g));
+    c *= 1.0 - strewn * spot * smoothstep(0.45, 1.0, pick) * vec3(0.08, 0.14, 0.19);
+  }
+
+  // Mouth, chin and the lower cheeks are lighter than the rest of the face: chest and
+  // top throw light up there. The top of the forehead lies in the shade of the hair that rises from it.
+  c *= mix(vec3(1.0), vec3(1.06, 1.055, 1.055), inFront * (1.0 - smoothstep(36.0, 62.0, hp.y))) * mix(1.0, 0.80, uFaceVeil.w * inFront * smoothstep(130.0, 168.0, hp.y));
+  // The flank of the nose and the cheek at its foot throw light at each other, so that the hollow
+  // between them is as light as they are.
+  c *= 1.0 + 0.13 * inFront * exp(-pow2((hp.x - 12.5) / 5.0) - pow2((hp.y - 75.0) / 9.0));
+  // The nose stands between the soft light and what lies behind it: the hollow by the root of the
+  // nose, and its flank down to the wing. That soft shade is what gives a nose its form from before.
+  float lee = across * ${away};
+  skPast = 1.0 - inFront * (0.26 * exp(-pow2((lee - 10.5) / 6.0) - pow2((hp.y - 110.0) / 9.0)) + 0.10 * exp(-pow2((lee - 13.5) / 4.5) - pow2((hp.y - 80.0) / 11.0)));
+  // On the side of the light the ridge of the nose stands nearest to it: it is the lightest place of
+  // the face and the coolest, and the cheek is a little less light. (On the other side the thin skin
+  // under the eye would be darker and redder than the shade it lies in: it gets a little back.)
+  c *= 1.0 + inFront * (exp(-pow2((lee + 6.0) / 3.4) - pow2((hp.y - 82.0) / 15.0)) * vec3(0.10, 0.115, 0.20)
+    - 0.085 * exp(-pow2((lee + 28.0) / 10.0) - pow2((hp.y - 66.0) / 24.0))
+    + exp(-pow2((lee - 32.0) / 9.0) - pow2((hp.y - 89.0) / 4.5)) * vec3(0.035, 0.075, 0.080));
+  // Two places of the nose are lit by the skin they look at alone: the foot of the bridge between the
+  // nostrils by the lip, or one dark bar would run from nostril to nostril; and the wing on the side
+  // of the shade by the cheek beside it.
+  c *= 1.0 + inFront * (0.42 * exp(-pow2(hp.x / 4.6) - pow2((hp.y - 53.6) / 2.2)) + 0.32 * exp(-pow2((lee - 11.4) / 2.6) - pow2((hp.y - 59.6) / 3.2)));
+  // (The bridge is powdered: a light all along it looks ruled; so is its foot beside the cheek,
+  // where one would stand, seen from the side, like the track of a tear)
+  skCavity *= 1.0 - inFront * max(0.75 * exp(-pow2(hp.x / 7.0)) * smoothstep(74.0, 84.0, hp.y) * (1.0 - smoothstep(110.0, 120.0, hp.y)),
+    0.85 * exp(-pow2((hp.x - 16.5) / 5.0) - pow2((hp.y - 87.0) / 11.0)));
+
+  // The scalp: dark with the roots of the hair. Along its edge they stand ever further apart over
+  // some 9 mm, and the last are single short hairs that lie the way the hair grows there, away from
+  // the middle of the face. (Along the parting the hair closes over it.)
+  float over = vFace.x, px = ${f(1000 / S)} * length(fwidth(rp));
+  if (over > -8.0) {
+    vec2 o = vec2(across, hp.y - 117.0);
+    float ragged = over + 2.0 * (vnoise(vec3(o * 0.12, 7.0)) - 0.5), bare = 0.0;
+    if (ragged < 11.0) {
+      float way = atan(o.x, o.y) * 60.0 + 2.2 * (vnoise(vec3(o * 0.10, 3.0)) - 0.5), grown = smoothstep(-1.0, 11.0, ragged);
+      bare = (1.0 - grown * grown) * (1.0 - rootRow(way + 0.22 * over, ragged, 0.47, 1.0, px)) * (1.0 - rootRow(way - 0.30 * over, ragged, 0.61, 2.0, px)) * (1.0 - rootRow(way, ragged - 2.5, 0.29, 4.0, px));
+    }
+    float roots = 1.0 - bare;
+    // (the scalp has no blush and no sun: it is greyer than the face)
+    c *= mix(vec3(1.0), vec3(0.74, 0.74, 0.76), smoothstep(-2.0, 8.0, ragged) * (1.0 - roots));
+    c = mix(c, vec3(0.0105, 0.0125, 0.0140), 0.94 * roots);
+    skHair = roots;
+  }
+
+  // Little light gets into the nostrils and the mouth, and what does is red; so it is with the bowl of
+  // the ear. What is seen of a nostril from before the face is a soft dark slit, 5 mm long and
+  // 2.5 mm high to where it is half as dark, its outer end the higher.
+  bool ear = hp.x > 50.0;
+  float deep = clamp(vFace.y, 0.0, 1.0);
+  vec2 slit = vec2(hp.x - 7.9, hp.y - 55.7 - 0.33 * (hp.x - 7.9)) / vec2(3.4, 1.7);
+  skHole = max(deep, exp(-dot(slit, slit)) * smoothstep(82.0, 86.0, hp.z) * (1.0 - smoothstep(96.5, 99.0, hp.z)));
+  // (The bowl takes nearly the same from all three: the toning of the picture takes its least colour away
+  // from whatever is dark, so that skin gets redder there by itself, and a red bowl would come out orange.)
+  c *= mix(vec3(1.0), ear ? vec3(0.22, 0.17, 0.18) : vec3(0.64, 0.41, 0.385) * (1.0 - 0.25 * deep), skHole);
+  // (The whole ear lies in the shade of the hair, and is thin skin over blood: darker than the cheek and redder.)
+  if (ear) { skHole *= 0.6; c *= mix(vec3(1.0), vec3(0.76, 0.62, 0.62), smoothstep(60.5, 65.0, hp.x) * (1.0 - smoothstep(4.0, 12.0, hp.z))); }
+
+  // The lips: thin skin over blood, and a tint put on from the inside out. It is deepest where they
+  // meet. Over the lower lip it grows ever thinner from there and goes over into the skin along some
+  // 6 mm, without an edge; over the upper one it is even, a little deeper under the bow, and its edge
+  // is narrower; toward the corners it goes out.
+  float lipIn = vEdge.x, seam = vEdge.y;
+  if (lipIn > -5.0) {
+    // (fine lines run up and down over them, fanning out toward the corners: plainest on the lower lip)
+    float fan = across * (1.0 - 0.010 * abs(hp.y - ${mm(FACE.mouthY)}));
+    float line = vnoise(vec3(fan * 1.05 + 41.3, hp.y * 0.13 + 5.0, 5.5)), thread = vnoise(vec3(fan * 2.9 + 83.7, hp.y * 0.21 + 9.0, 9.5));
+    float upper = smoothstep(-0.5, 0.5, hp.y - mix(${mm(FACE.mouthY)}, ${mm(FACE.mouthCorner)}, min(hp.x / ${mm(FACE.mouthHalf)}, 1.0)));
+    float lip = smoothstep(mix(-4.0, -1.5, upper), mix(3.6, 1.3, upper), lipIn + 0.7 * upper * exp(-pow2(hp.x / 4.0)) + 0.7 * (line - 0.5)) * mix(1.0, 0.25, smoothstep(11.0, ${mm(FACE.mouthHalf)}, hp.x));
+    vec3 lower = vec3(0.24, 0.040, 0.046) + vec3(0.44, 0.205, 0.205) * (1.0 - exp(-max(seam - 1.0 + 1.8 * smoothstep(6.0, 15.0, hp.x), 0.0) * vec3(0.36, 0.25, 0.25)));
+    vec3 red = mix(lower, mix(vec3(0.50, 0.188, 0.170), vec3(0.61, 0.206, 0.194), smoothstep(0.5, 3.5, lipIn)), upper);
+    red *= mix(vec3(1.0), vec3(0.87, 0.79, 0.79), upper * exp(-pow2(hp.x / 8.0)));
+    red *= 1.0 + 0.12 * (mott - 0.5) + mix(0.17, 0.08, upper) * (line - 0.5) + mix(0.12, 0.06, upper) * (thread - 0.5);
+    // a fine light edge stands over the bow of the upper lip
+    c *= 1.0 + 0.05 * exp(-pow2((lipIn + 1.0) / 0.8) - pow2(hp.x / 13.0)) * upper;
+    c *= mix(vec3(1.0), vec3(0.95, 0.76, 0.78), 0.45 * smoothstep(-5.0, 0.0, lipIn));
+    c = mix(c, red, 0.96 * lip);
+    // where they meet: a soft line, dark red in the middle, that runs out brown and thinner past the corners, in a faint shade
+    // (what of the lips is seen in there would stand in the light as a hook)
+    vec2 end = vec2(hp.x - ${mm(FACE.mouthHalf - 0.0012)}, hp.y - ${mm(FACE.mouthCorner - 0.0002)} - 0.06 * (hp.x - ${mm(FACE.mouthHalf)}));
+    float corner = 0.95 * exp(-pow2(end.x / (end.x > 0.0 ? 2.6 : 5.0)) - pow2(end.y / (end.x > 0.0 ? 0.95 : 1.15))), outward = smoothstep(11.0, 21.0, hp.x);
+    corner = max(corner, 0.30 * exp(-pow2(end.x / 4.0) - pow2((end.y + 0.6) / 2.4)));
+    float dark = max(mix(mix(0.45, 0.80, upper), 0.78, outward) * (1.0 - smoothstep(0.1, mix(1.4, 2.0, outward), seam)), corner);
+    c *= mix(vec3(1.0), mix(vec3(0.42, 0.22, 0.23), vec3(0.38, 0.25, 0.23), outward), dark);
+    skHole = max(skHole, 0.55 * dark * outward);
+    skCavity *= 1.0 - 0.85 * max(corner, 0.6 * dark);
+    // (and there are no pores in the red)
+    skLip = lip;
+    skDeep *= 1.0 - lip;
+    skCavity = mix(skCavity, 1.0, lip);
+  }
+
+${EYE_COLOR}
+  // (the tip and the wings of the nose, and the ears, are thin enough for the light to come through)
+  vec3 tq = (hp - vec3(0.0, 60.0, 96.0)) / vec3(15.0, 9.0, 10.0);
+  skThin = ear ? smoothstep(62.0, 70.0, hp.x) * (1.0 - deep) : 0.4 * exp(-dot(tq, tq)) * inFront;
+  // (At the edge of the face a triangle is seen from its side: what its corners tell is carried on far
+  // beyond them there, and the exponent above can come to anything. Skin never throws back more light than it gets.)
+  diffuseColor.rgb = clamp(c, 0.0, 1.0);
+  // The face is made up, powdered but for the lips; there is no shine from inside a nostril or from between the roots of the hair.
+  float dull = max(skHole, skHair), bright = max(skLip, skWet), powder = inFront * (1.0 - bright);
+  roughnessMod = (mott - 0.5) * 0.08 - 0.06 * oil - 0.10 * skLip - 0.30 * skWet + 0.45 * dull + 0.15 * powder;
+  skOil = (1.0 + oil + 0.8 * (mott - 0.5)) * (1.0 - dull) * (1.0 - 0.80 * max(powder, 0.75 * skShare * (1.0 - bright)));
+  skMatt = max(inFront, skShare) * (1.0 - skLip);
+  skinFine = 1.0 - 0.75 * skHole;
+  skinOcc = vRegion.w * skinFine;
+  // (toward the neck the pores go out, and the skin is as dull as the lines of the body's skin make it)
+  skGrad *= skDeep;
+  skLost = mix(${f(BODY_LOST)}, skLost * skDeep * skDeep, onFace);
+  skDeep = 1.0;
+}
+`;

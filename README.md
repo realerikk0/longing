@@ -121,6 +121,7 @@ Simplified Chinese.
 
 - 「织物实验室」 by @liyue_ai
 - 樱花兔
+- The head and the hands are modelled on “Body Female - Realistic” by Dan Ulrich, from Blender Studio's [Human Base Meshes](https://www.blender.org/download/demo-files/#assets) (CC0)
 
 ## License
 
