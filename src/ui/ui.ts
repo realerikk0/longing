@@ -9,6 +9,8 @@ export interface UIHooks {
   setDenier(d: number): void;
   resetPose(): void;
   setMarch(on: boolean): void;
+  /** she is let go (her trunk held up, her limbs hanging), or stands by herself */
+  setLoose(mode: 'off' | 'half' | 'full'): void;
   resetView(): void;
   screenshot(): void;
   setVolume(v: number): void;
@@ -83,8 +85,16 @@ export class UI {
       menu.append(b);
       return b;
     };
-    item('复位姿势', () => { marchItem.classList.remove('on'); hooks.resetPose(); });
-    const marchItem = item('原地踏步', () => hooks.setMarch(marchItem.classList.contains('on')), true);
+    item('复位姿势', () => { marchItem.classList.remove('on'); looseItem.classList.remove('on'); limpItem.classList.remove('on'); hooks.resetPose(); });
+    const marchItem = item('原地踏步', () => { if (marchItem.classList.contains('on')) { looseItem.classList.remove('on'); limpItem.classList.remove('on'); } hooks.setMarch(marchItem.classList.contains('on')); }, true);
+    // (let go she cannot march, and marching she is not let go: either ends the other; and she is let go by half or wholly, not both)
+    const slack = (mine: HTMLElement, other: HTMLElement, mode: 'half' | 'full') => () => {
+      const on = mine.classList.contains('on');
+      if (on) { marchItem.classList.remove('on'); other.classList.remove('on'); }
+      hooks.setLoose(on ? mode : 'off');
+    };
+    const looseItem: HTMLElement = item('半松骨架', () => slack(looseItem, limpItem, 'half')(), true);
+    const limpItem: HTMLElement = item('全松骨架', () => slack(limpItem, looseItem, 'full')(), true);
     item('复位视角', () => hooks.resetView());
     item('保存截图', () => hooks.screenshot());
     this.root.append(more, menu);

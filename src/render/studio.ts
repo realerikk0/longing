@@ -210,8 +210,11 @@ export class Studio {
   /**
    * Fit the key light's shadow to the figure as it stands now: the tighter the frame, the
    * finer the shadow. The frame moves in whole texels, so the shadow does not crawl.
+   * `more`: she is held up off the floor, and this of her is to be in it as well (x, y, z and how far round that,
+   * four numbers each): her arms, which are not where she carries them. `whole`: and her trunk may lie any way
+   * round, so that `more` has all of her but her legs.
    */
-  fitShadow(skel: Skeleton) {
+  fitShadow(skel: Skeleton, more?: number[], whole = false) {
     const key = this.stage.key, cam = key.shadow.camera;
     key.updateMatrixWorld();
     key.target.updateMatrixWorld();
@@ -227,12 +230,18 @@ export class Studio {
       y0 = Math.min(y0, _v.y - r); y1 = Math.max(y1, _v.y + r);
     };
     // trunk and skirt, then the joints of both legs and the toes
-    add(0, DIM.Y_TOP - 0.1, 0, 0.3);
-    add(0, DIM.HIP[1] - 0.05, 0, 0.36);
-    // the chest with the arms as they hang, and the head (above the waist the figure keeps to itself)
-    add(0, UP.axilla - 0.05, 0, 0.4);
-    add(0, DIM.HIP[1] - 0.03, 0, 0.42);
-    add(0, UP.vertex - 0.11, 0, 0.16);
+    // (As she stands the trunk is taken to be where it is at rest: it sways by less than the frame has to spare,
+    // and the frame is not to follow that. Held up, it is where the pelvis has been lifted to.)
+    const px = more ? skel.pelvis.x : 0, py = more ? skel.pelvis.y : 0, pz = more ? skel.pelvis.z : 0;
+    if (!whole) {
+      add(px, py + DIM.Y_TOP - 0.1, pz, 0.3);
+      add(px, py + DIM.HIP[1] - 0.05, pz, 0.36);
+      // the chest with the arms as they hang, and the head (above the waist the figure keeps to itself)
+      add(px, py + UP.axilla - 0.05, pz, 0.4);
+      add(px, py + DIM.HIP[1] - 0.03, pz, 0.42);
+      add(px, py + UP.vertex - 0.11, pz, 0.16);
+    }
+    for (let i = 0; i < (more?.length ?? 0); i += 4) add(more![i], more![i + 1], more![i + 2], more![i + 3]);
     const o = skel.o, R = skel.R;
     for (let s = 0; s < 2; s++) {
       const k = (2 + s * 3) * 3, a = (3 + s * 3) * 3, f = (3 + s * 3) * 9;

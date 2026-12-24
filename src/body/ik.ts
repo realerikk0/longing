@@ -328,6 +328,22 @@ export class PoseController {
     for (let s = 0; s < 2; s++) Object.assign(this.target[s], zeroPose());
   }
 
+  /** as she stands when nothing is asked of the legs, and at once: nothing of them is on its way anywhere */
+  rest() {
+    this.reset();
+    this.drag = null;
+    this.want = null;
+    for (let s = 0; s < 2; s++) {
+      for (const k of JOINTS) this.follow[s][k].set(0);
+      this.shin[s].set(0);
+      this.foot[s].set(0);
+      this.ankleAt[s].fill(NaN);
+      this.liftWas[s] = 0;
+      Object.assign(this.stood[s], { on: false, steps: false, x: 0, z: 0, gain: 1, near: 0 });
+      Object.assign(this.skel.pose[s], zeroPose());
+    }
+  }
+
   /** the walk on the spot: what it asks of the legs now */
   private march(dt: number) {
     // (a foot is up for less than half of the time: between two steps both are down)

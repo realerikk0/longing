@@ -23,6 +23,8 @@ export const UB = {
 } as const;
 export const ARM_BONES = 5 + 15;
 export const NUB = 5 + 2 * ARM_BONES;
+/** the bones of the trunk and the head over the pelvis, and the two collarbones */
+const TRUNK = [1, 2, 3, 4, 5, 5 + ARM_BONES];
 
 export interface ArmPose {
   /** the arm let down toward the body from where it is held at rest, radians */
@@ -95,6 +97,14 @@ export class UpperRig implements Stand {
   turn = 0;
   /** where the breath is (0 out .. 1 in): the shoulders rise with it, 3 mm at their ends */
   breath = 0;
+  /**
+   * The arms let go: how the upper arm, the forearm, its wrist end and the hand of each are turned against what
+   * they hang on (four turns an arm, the +X arm first), as what hangs them has left them (body/loose.ts), and how
+   * much of that they take in place of what `arm` says (0 none .. 1 all of it). And the trunk let go: `trunk`, how
+   * the loins, the chest, the neck, the head and the two collarbones are turned against what they hang on, of which
+   * they take `whole` (nothing rights itself in a trunk that lies as it fell).
+   */
+  limp: { q: Float64Array; share: number; trunk?: Float64Array; whole?: number } | null = null;
   /** the bone each bone hangs on */
   private parent = new Int8Array(NUB);
   /** a pair of numbers per bone for the skinning: see Skinned */
@@ -142,11 +152,9 @@ export class UpperRig implements Stand {
     return mid;
   }
 
-  /** one step on: the bones, from the pelvis as it stands and the arms as they are posed */
-  update(skel: Skeleton) {
-    for (const k of ['R', 'T', 'o'] as const) this.was[k].set(this[k]);
+  /** how each bone is turned against the one it hangs on, over a pelvis turned by qp */
+  private locals(qp: Q): Q[] {
     const local: Q[] = new Array(NUB).fill(ID);
-    const qp: Q = [skel.q[0], skel.q[1], skel.q[2], skel.q[3]];
     // the trunk rights itself over a pelvis that tips: a share of the way at each of its joints
     const back = qconj(qp), u = this.upright;
     local[UB.SPINE] = qmul(qslerp(ID, back, 0.32 * u), qy(0.45 * this.turn));
@@ -155,28 +163,61 @@ export class UpperRig implements Stand {
     local[UB.NECK] = qmul(qmul(qslerp(ID, back, 0.20 * u), qy(-0.4 * this.turn)), looks(0.4));
     local[UB.HEAD] = qmul(qmul(qslerp(ID, back, 0.18 * u), qy(-0.6 * this.turn)), looks(0.6));
     const back_: V3 = [-ARM_P[0], -ARM_P[1], -ARM_P[2]], palm_: V3 = [-ARM_F[0], -ARM_F[1], -ARM_F[2]];
+    const limp = this.limp, whole = limp?.trunk ? limp.whole ?? 0 : 0;
+    const lies = (b: number, i: number) => { const t = limp!.trunk!; local[b] = qslerp(local[b], [t[i * 4], t[i * 4 + 1], t[i * 4 + 2], t[i * 4 + 3]], whole); };
+    if (whole > 0) for (let i = 0; i < 4; i++) lies(UB.SPINE + i, i);
     for (let s = 0; s < 2; s++) {
       const a = s * ARM_BONES, p = this.arm[s];
       const side = (q: Q) => (s ? mirrorQ(q) : q);
       // (an arm that hangs lower takes its shoulder down a little with it)
       local[UB.CLAV + a] = side(qz(-0.08 * p.down - p.drop + 0.020 * this.breath));
+      if (whole > 0) lies(UB.CLAV + a, 4 + s);
       local[UB.UPPER + a] = side(qmul(qmul(qx(-p.fwd), qz(-0.92 * p.down + outward(p))), axisQ(ARM_A, p.twist)));
       local[UB.FORE + a] = side(axisQ(back_, p.elbow));
       local[UB.TWIST + a] = side(axisQ(ARM_A, p.turn));
       local[UB.HAND + a] = side(axisQ(palm_, p.wrist));
+      // (an arm that is let go lies as what hangs it has left it)
+      if (limp && limp.share > 0) for (let k = 0; k < 4; k++) {
+        const b = UB.UPPER + a + k, o = (s * 4 + k) * 4;
+        local[b] = qslerp(local[b], [limp.q[o], limp.q[o + 1], limp.q[o + 2], limp.q[o + 3]], limp.share);
+      }
       for (let f = 0; f < 5; f++) for (let k = 0; k < 3; k++) {
         local[UB.FINGER + a + f * 3 + k] = side(axisQ(FINGERS[f].axis, (p.curl[f] ?? 0) * (f === 0 && k === 0 ? 0.3 : 1)));
       }
     }
-    const { o, q, restO, parent } = this;
+    return local;
+  }
+
+  /** bone b hung on the one it hangs on, which has been hung already: where its joint comes to be and how it is turned */
+  private hang(b: number, local: Q[], o: Float64Array, q: Float64Array) {
+    const { restO, parent } = this;
+    const P = parent[b], qP: Q = [q[P * 4], q[P * 4 + 1], q[P * 4 + 2], q[P * 4 + 3]];
+    const d = qrot(qP, [restO[b * 3] - restO[P * 3], restO[b * 3 + 1] - restO[P * 3 + 1], restO[b * 3 + 2] - restO[P * 3 + 2]]);
+    o[b * 3] = o[P * 3] + d[0]; o[b * 3 + 1] = o[P * 3 + 1] + d[1]; o[b * 3 + 2] = o[P * 3 + 2] + d[2];
+    q.set(qmul(qP, local[b]), b * 4);
+  }
+
+  /**
+   * Where the trunk, the head and the collarbones would stand over a pelvis whose joint is at `at` and that is
+   * turned by qp: written to `o` and `q` (those bones only), and nothing of the rig changed. For what hangs the
+   * arms on them before the rig itself is moved (body/loose.ts).
+   */
+  trunk(at: ArrayLike<number>, qp: Q, o: Float64Array, q: Float64Array) {
+    const local = this.locals(qp);
+    o[0] = at[0]; o[1] = at[1]; o[2] = at[2];
+    q.set(qp, 0);
+    for (const b of TRUNK) this.hang(b, local, o, q);
+  }
+
+  /** one step on: the bones, from the pelvis as it stands and the arms as they are posed */
+  update(skel: Skeleton) {
+    for (const k of ['R', 'T', 'o'] as const) this.was[k].set(this[k]);
+    const qp: Q = [skel.q[0], skel.q[1], skel.q[2], skel.q[3]];
+    const local = this.locals(qp);
+    const { o, q, restO } = this;
     o[0] = skel.o[0]; o[1] = skel.o[1]; o[2] = skel.o[2];
     q.set(qp, 0);
-    for (let b = 1; b < NUB; b++) {
-      const P = parent[b], qP: Q = [q[P * 4], q[P * 4 + 1], q[P * 4 + 2], q[P * 4 + 3]];
-      const d = qrot(qP, [restO[b * 3] - restO[P * 3], restO[b * 3 + 1] - restO[P * 3 + 1], restO[b * 3 + 2] - restO[P * 3 + 2]]);
-      o[b * 3] = o[P * 3] + d[0]; o[b * 3 + 1] = o[P * 3 + 1] + d[1]; o[b * 3 + 2] = o[P * 3 + 2] + d[2];
-      q.set(qmul(qP, local[b]), b * 4);
-    }
+    for (let b = 1; b < NUB; b++) this.hang(b, local, o, q);
     // what the skinning takes: the turn of each bone and where it puts the origin
     const { dq, R, T } = this;
     for (let b = 0; b < NUB; b++) {

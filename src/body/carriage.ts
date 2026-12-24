@@ -69,6 +69,8 @@ export class Carriage {
   follow = true;
   /** nothing of it moves any more */
   still = true;
+  /** the legs and the arms are let go (body/loose.ts): the chest does not turn with the legs, and nothing is asked of the arms */
+  limp = false;
   /** where the head is on its way to: to her left, up, radians */
   private want = [0, 0];
   private head = [new Lag(), new Lag(), new Lag()];
@@ -109,7 +111,7 @@ export class Carriage {
     head.forEach((l, k) => { l.step(to[k], TURNS, 1, dt); if (!l.settle(to[k], 2e-5, 1e-4)) still = false; });
     rig.look[0] = head[0].x; rig.look[1] = head[1].x; rig.look[2] = head[2].x;
     rig.breath = alive * breath;
-    const legs = skel.leg, ahead = legs[0].flex - legs[1].flex, about = TURN * Math.max(-TURN_STRIDE, Math.min(TURN_STRIDE, ahead));
+    const legs = skel.leg, ahead = this.limp ? 0 : legs[0].flex - legs[1].flex, about = TURN * Math.max(-TURN_STRIDE, Math.min(TURN_STRIDE, ahead));
     this.turn.step(about, 7, 0.7, dt);
     if (!this.turn.settle(about, 2e-5, 1e-4)) still = false;
     rig.turn = this.turn.x;
@@ -118,13 +120,13 @@ export class Carriage {
     this.were = legs.map(({ flex, abd }) => ({ flex, abd }));
     const hips = Number.isNaN(this.hips) ? 0 : Math.abs(skel.o[0] - this.hips) / dt;
     this.hips = skel.o[0];
-    const up = Math.max(ss(0.05, 0.35, Math.max(...legs.map((l) => Math.max(l.flex, l.abd)))), ss(WEIGHT_GOES[0], WEIGHT_GOES[1], hips));
+    const up = this.limp ? 0 : Math.max(ss(0.05, 0.35, Math.max(...legs.map((l) => Math.max(l.flex, l.abd)))), ss(WEIGHT_GOES[0], WEIGHT_GOES[1], hips));
     this.carried = Math.max(up, this.carried * Math.exp(-dt / CARRIED_FOR));
     if (this.carried < 1e-3) this.carried = 0;
     if (this.carried > up) still = false;
     for (let s = 0; s < 2; s++) {
       const a = this.arms[s], by = Math.max(-STRIDE, Math.min(STRIDE, s ? ahead : -ahead)), { flex, abd } = legs[s];
-      const open = CARRIED * this.carried + forSkirt(flex, Math.max(abd, Math.min(SKIRT.most, abd + SKIRT.ahead * goes[s].abd + SKIRT.billows * goes[s].flex)));
+      const open = this.limp ? 0 : CARRIED * this.carried + forSkirt(flex, Math.max(abd, Math.min(SKIRT.most, abd + SKIRT.ahead * goes[s].abd + SKIRT.billows * goes[s].flex)));
       a.swing.step(SWING * by, 7, 0.6, dt);
       a.bend.step(BENDS * Math.max(0, by), 5, 0.7, dt);
       if (open > a.open.x) a.open.step(open, OPENS, 1, dt); else a.open.step(open, FALLS, FALLS_DAMPED, dt);

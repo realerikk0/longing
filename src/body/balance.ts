@@ -32,7 +32,7 @@ const EASE = 0.05;
  * each of many directions spread over the sphere. (For something as round as the toes; of a
  * thing with flat sides this would leave out points that matter.)
  */
-function lowPoints(pts: number[], dirs = 1200): number[] {
+export function lowPoints(pts: number[], dirs = 1200): number[] {
   const n = pts.length / 3, keep = new Uint8Array(n);
   for (let k = 0; k < dirs; k++) {
     const y = 1 - (2 * (k + 0.5)) / dirs, r = Math.sqrt(1 - y * y), a = k * 2.399963229728653;
@@ -277,6 +277,20 @@ export class Balance {
     this.toeOwn[side].v += 5.8 * strength;
   }
 
+  /**
+   * A step on for the breath alone: in a little faster than out, and not every breath as long as the last.
+   * Returns where it is (0 out .. 1 in), however little the figure stirs. (All that is left of what this does
+   * while the figure does not stand by itself: body/loose.ts.)
+   */
+  breathe(dt: number): number {
+    this.clock += dt;
+    this.breathAt += dt * 0.235 * (1 + 0.12 * wander(this.clock * 0.21, 2));
+    const ph = this.breathAt % 1;
+    const br = ph < 0.42 ? 0.5 - 0.5 * Math.cos((Math.PI * ph) / 0.42) : 0.5 + 0.5 * Math.cos((Math.PI * (ph - 0.42)) / 0.58);
+    this.breath = this.alive * br;
+    return br;
+  }
+
   update(dt: number) {
     const sk = this.skel, pose = sk.pose, w = this.support, was = this.was;
     // the legs as posed, under a pelvis at rest; and as they are asked to be
@@ -287,7 +301,7 @@ export class Balance {
       w[s] = 1 - smooth(0.004, 0.022, lift[s]);
       wAsk[s] = this.aim ? 1 - smooth(0.004, 0.022, legFK(s, this.aim[s]).ankle[1] - DIM.ANKLE[1]) : w[s];
     }
-    this.clock += dt;
+    const br = this.breathe(dt);
     const t = this.clock, L = this.lag;
     this.nerve *= Math.exp(-dt / 1.2);
 
@@ -317,11 +331,6 @@ export class Balance {
     /** on both feet, and meant to stay on them */
     const both = Math.min(w[0], w[1]) * (1 - Math.max(free[0], free[1]));
     const al = this.alive * Math.min(1, w[0] + w[1]);
-    // It breathes: in a little faster than out, and not every breath as long as the last.
-    this.breathAt += dt * 0.235 * (1 + 0.12 * wander(t * 0.21, 2));
-    const ph = this.breathAt % 1;
-    const br = ph < 0.42 ? 0.5 - 0.5 * Math.cos((Math.PI * ph) / 0.42) : 0.5 + 0.5 * Math.cos((Math.PI * (ph - 0.42)) / 0.58);
-    this.breath = this.alive * br;
     if (al > 0) {
       // it sways over its feet, never the same way twice, and more on one foot than on two,
       const one = Math.max(free[0], free[1]);
