@@ -414,6 +414,8 @@ export interface SkinUniforms {
   uBounce: { value: number };
   /** where the upper lids are: 0 as at rest, 1 shut, less than 0 raised (eyes.ts: lidAt) */
   uBlink: { value: number };
+  /** how much of the way up the brows are, and the skin under them (facePaint.ts: BROW_LIFT) */
+  uBrows: { value: number };
   /** above this height of the figure at rest (x), which changes front to back by y for each metre, the head is left out: a picture of a head stands there (render/headSplat.ts) */
   uHeadCut: { value: THREE.Vector2 };
   /** the top is worn (1) or off (0) */
@@ -428,7 +430,7 @@ export interface SkinUniforms {
   uFaceWay: { value: THREE.Vector3 };
   /** and the light a card throws back from the other side */
   uFaceCard: { value: THREE.Vector3 };
-  /** what comes from beside her there when she is seen from that side: its colour, and from how far round (as a sine) it is all there */
+  /** the light that goes along with whoever walks round her: its colour, and how softly it begins to take the place of the soft light from the front (as a sine; it has all of it a quarter turn round) */
   uFaceRound: { value: THREE.Vector4 };
   /** what the hair keeps of the light: how much of what is told of that (vFace.w) acts on the soft light, how much on all other, and the power it is raised to; and how much of the shade over the top of the forehead there is */
   uFaceVeil: { value: THREE.Vector4 };
@@ -457,9 +459,9 @@ export function makeSkinMaterial(detail: THREE.Texture, pigment: THREE.Texture) 
   const uniforms: SkinUniforms = {
     uDetail: { value: detail }, uPigment: { value: pigment }, uRelief: { value: 1 }, uScatter: { value: flatScatterLUT() },
     uLightSize: { value: (LIGHT_SIN / 2) ** 2 }, uDiffDetail: { value: 0.2 }, uChroma: { value: 1 }, uCavity: { value: 0.7 },
-    uRt0: { value: null }, uRt1: { value: null }, uRtW: { value: 0 }, uRtEven: { value: 0 }, uRtRings: { value: new THREE.Vector2() }, uRtShow: { value: 0 }, uBounce: { value: 1 }, uBlink: { value: 0 }, uTopOn: { value: 1 }, uHeadCut: { value: new THREE.Vector2(1e3, 0) },
+    uRt0: { value: null }, uRt1: { value: null }, uRtW: { value: 0 }, uRtEven: { value: 0 }, uRtRings: { value: new THREE.Vector2() }, uRtShow: { value: 0 }, uBounce: { value: 1 }, uBlink: { value: 0 }, uBrows: { value: 0 }, uTopOn: { value: 1 }, uHeadCut: { value: new THREE.Vector2(1e3, 0) },
     uHeadTurn: { value: new THREE.Matrix3() }, uFaceLamp: { value: new THREE.Vector4(0.08, 0.25, 0.25, 0.25) }, uFaceFill: { value: new THREE.Vector4(0.70, 0.705, 0.695, 0.35) }, uFaceWay: { value: new THREE.Vector3().fromArray(FACE_LIGHT) },
-    uFaceCard: { value: new THREE.Vector3(0.195, 0.160, 0.141) }, uFaceRound: { value: new THREE.Vector4(0.385, 0.377, 0.355, 0.70) }, uFaceRoom: { value: new THREE.Vector4(0.26, 0.248, 0.24, 0.35) }, uFaceGloss: { value: new THREE.Vector4(1.45, 0.52, 0.40, 0.48) }, uFaceTone: { value: new THREE.Vector3(1.03, 0.97, 1.0) }, uFaceVeil: { value: new THREE.Vector4(1, 0.4, 1.2, 1) }, uPores: FACE_RELIEF,
+    uFaceCard: { value: new THREE.Vector3(0.195, 0.160, 0.141) }, uFaceRound: { value: new THREE.Vector4(0.742, 0.711, 0.687, 0.1) }, uFaceRoom: { value: new THREE.Vector4(0.26, 0.248, 0.24, 0.35) }, uFaceGloss: { value: new THREE.Vector4(1.45, 0.52, 0.40, 0.48) }, uFaceTone: { value: new THREE.Vector3(1.03, 0.97, 1.0) }, uFaceVeil: { value: new THREE.Vector4(1, 0.4, 1.2, 1) }, uPores: FACE_RELIEF,
   };
   return { material: skinPart(false, uniforms), head: skinPart(true, uniforms), uniforms };
 }

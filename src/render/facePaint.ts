@@ -1,5 +1,5 @@
 import { type HeadMesh, ZONE, headHalf } from '../body/headModel';
-import { FACE, lidEdges } from '../body/headShape';
+import { FACE, HEAD, lidEdges } from '../body/headShape';
 import { hairline } from '../body/hairStrands';
 
 // What is painted on the head, vertex by vertex: how far each is from the lines that matter on a
@@ -37,6 +37,8 @@ function toLine(p: Float32Array, row: number[], v: number): number {
   return Math.sqrt(best);
 }
 
+/** before the ear short fine hair grows lower down than the long, metres (that one is laid by `hairline`) */
+const beforeEar = (x: number, z: number) => 0.020 * ss(0.050, 0.062, Math.abs(x)) * ss(0.000, 0.014, z) * ss(0.066, 0.046, z);
 /**
  * How far each point of the head is from the hairline, millimetres, up to 45 (over it: positive).
  * (Where the line runs down before the ear a height over it would say little of that: the line is
@@ -45,7 +47,7 @@ function toLine(p: Float32Array, row: number[], v: number): number {
  */
 function overHairline(pos: Float32Array, indices: Uint32Array, n: number): Float32Array {
   const high = new Float32Array(n), line: number[] = [], out = new Float32Array(n);
-  for (let v = 0; v < n; v++) high[v] = pos[v * 3 + 1] - hairline(pos[v * 3], pos[v * 3 + 2]);
+  for (let v = 0; v < n; v++) high[v] = pos[v * 3 + 1] - hairline(pos[v * 3], pos[v * 3 + 2]) + beforeEar(pos[v * 3], pos[v * 3 + 2]);
   for (let t = 0; t < indices.length; t += 3) for (let k = 0; k < 3; k++) {
     const a = indices[t + k], b = indices[t + (k + 1) % 3];
     if (high[a] < 0 === high[b] < 0) continue;
@@ -77,6 +79,51 @@ export const lidAxis = (x: number) => LID_AXIS.y - LID_AXIS.nose.bend * Math.max
 /** how much of that turn a place so far up from the edge of the lid still makes: none from `to` on, over the fold (metres) */
 export const LID_GIVES = { to: 0.0088, pow: 1.35 };
 const lidGives = (up: number) => (1 - Math.min(1, Math.max(0, up / LID_GIVES.to))) ** LID_GIVES.pow;
+
+/**
+ * Who looks down at her sees the eyes otherwise: between these heights over the level of her eyes (as sines: 8 and
+ * 30 degrees) the brows, the lids, their lashes and the shade on the eyes go over into what they are from above. (The eyes
+ * and the lids turn up by some 15 degrees and no further: for who stands higher the brow would hang before them.)
+ */
+export const FROM_ABOVE = [0.14, 0.50];
+const gl = (a: number[]) => a.map((v) => v.toFixed(5)).join(', ');
+/** how much of that there is (0..1) by the sine of how high the viewer stands: for GLSL, and as a number */
+export const fromAbove = (sin: string) => `smoothstep(${gl(FROM_ABOVE)}, ${sin})`;
+export const isAbove = (sin: number) => ss(FROM_ABOVE[0], FROM_ABOVE[1], sin);
+
+/**
+ * Who walks round to her side sees the skin that looks forward from its edge: what lies on it beside each other over
+ * a centimetre is crowded into two millimetres there, next to the side of the nose, which faces them and has
+ * none of it. A stain that is soft from before ends in an upright line then. So it goes out by how far round
+ * they are (the sine of it: from 44 to 72 degrees) and by how far the skin is turned away from them round the upright
+ * axis (the cosine of it: from 26 to 84 degrees). How much it looks up does not count: that crowds nothing together from
+ * side to side.
+ */
+export const EDGE_ON = { round: [0.70, 0.95], faces: [0.10, 0.90] };
+/** how far such a stain is gone (0..1): for GLSL, and as a number */
+export const edgeOn = (round: string, faces: string) => `smoothstep(${gl(EDGE_ON.round)}, ${round}) * (1.0 - smoothstep(${gl(EDGE_ON.faces)}, ${faces}))`;
+export const isEdgeOn = (round: number, faces: number) => ss(EDGE_ON.round[0], EDGE_ON.round[1], round) * (1 - ss(EDGE_ON.faces[0], EDGE_ON.faces[1], faces));
+
+/**
+ * Who looks up at somebody who stands well over them lifts the brows, and with these the skin between brow and
+ * lid. Left where it is it hangs before the lid that follows the eye up: from above one sees its lower edge, which
+ * runs down toward the nose, and neither the lid nor its lashes, and she seems to glare.
+ *
+ * By how much it goes up when that is all there, millimetres: `up` over the inner end of the eye and the beginning of the
+ * brow, so much of it (`least`) at the tail. It begins between the heights `from` over the chin, over the lid, and is gone
+ * again on the forehead (`to`); `out`: from where to where it grows less to the side; `front`: how far before the ear it begins.
+ * `skin`: how far over the edge of the lid the skin begins to go with the brows, and from where on it goes all the way.
+ */
+export const BROW_LIFT = { up: 4.6, least: 0.4, from: [101, 111], to: [126, 152], out: [24, 52], front: [42, 60], skin: [1.5, 8.0] };
+/** how much of it a place on the front of the head has (millimetres in the head's frame) */
+export const browLift = (x: number, y: number, z: number) => { const L = BROW_LIFT; return L.up * ss(L.from[0], L.from[1], y) * ss(L.to[1], L.to[0], y) * (1 - (1 - L.least) * ss(L.out[0], L.out[1], Math.abs(x))) * ss(L.front[0], L.front[1], z); };
+/** the same for the vertices of the skin and of the brows' hairs: how far up a place at rest goes (metres), `uBrows` being how much of it there is */
+export const BROW_LIFTS = /* glsl */ `
+uniform float uBrows;
+float browLift(vec3 r) {
+  vec3 h = vec3(abs(r.x), r.y - ${HEAD.y0.toFixed(5)}, r.z - ${HEAD.z0.toFixed(5)}) * ${(1000 / HEAD.s).toFixed(3)};
+  return uBrows * ${((BROW_LIFT.up * HEAD.s) / 1000).toFixed(6)} * smoothstep(${gl(BROW_LIFT.from)}, h.y) * (1.0 - smoothstep(${gl(BROW_LIFT.to)}, h.y)) * mix(1.0, ${BROW_LIFT.least.toFixed(3)}, smoothstep(${gl(BROW_LIFT.out)}, h.x)) * smoothstep(${gl(BROW_LIFT.front)}, h.z);
+}`;
 
 /** the mean of what each point has and what its neighbours on the mesh have, so many times over */
 function evened(a: Float32Array, tri: ArrayLike<number>, times: number): Float32Array {
@@ -128,14 +175,18 @@ const lobeEdge = (z: number) => 0.062 + 18 * Math.max(0, 0.006 - z) ** 2;
 /** the shade the lobe throws on the skin that lies behind it: deepest close under its edge, gone 10 mm below that, and none where the lobe goes over into the cheek */
 const underLobe = (x: number, y: number, z: number) => 0.8 * ss(0.0620, 0.0595, x) * ss(-0.010, 0.0005, y - lobeEdge(z)) * ss(0.095, 0.080, y) * ss(0.0060, -0.0030, z) * ss(-0.034, -0.022, z);
 /** and how much of the dark there is in its bowl: all of it behind the flap that stands before its opening, less toward the back, where the bowl lies open */
-const inBowl = (y: number, z: number) => 0.66 + 0.34 * bell((y - 0.0850) / 0.011, (z - 0.0015) / 0.011);
+const inBowl = (z: number) => 0.50 + 0.50 * ss(-0.0115, -0.0045, z);
+/** the dark of a nostril by how far inside its rim a place is (m, less than nothing on the skin beside it): it begins 1.2 mm outside, or the rim would stand round it as a pale line, and is whole 3.7 mm in, about as far as one sees */
+const atRim = (inside: number) => ss(-0.0012, 0.0037, inside);
+/** the light that is kept off the skin right under the nose: how much of it, how far to either side, how high over the chin, and how far up and down (metres) */
+export const UNDER_NOSE = { much: 0.36, wide: 0.0095, y: 0.0503, high: 0.0034 };
 /** how much of a hollow a place on the front of the face is that is none, but has the light kept off it: right under the nose, under the lower lip, under the eyes */
-const kept = (x: number, y: number) => 0.36 * bell(x / 0.0095, (y - 0.0503) / 0.0034) + 0.12 * bell(x / 0.011, (y - 0.0210) / 0.0030) + 0.12 * bell((x - 0.031) / 0.013, (y - 0.0890) / 0.0055);
+const kept = (x: number, y: number) => UNDER_NOSE.much * bell(x / UNDER_NOSE.wide, (y - UNDER_NOSE.y) / UNDER_NOSE.high) + 0.12 * bell(x / 0.011, (y - 0.0210) / 0.0030) + 0.12 * bell((x - 0.031) / 0.013, (y - 0.0890) / 0.0055);
 
 export function paintFace(m: HeadMesh): FacePaint {
   const h = headHalf(), { pos, zone, line } = h, L = { ...line };
   const edge = new Float32Array(h.n * 4).fill(-30), face = new Float32Array(h.n * 3), turn = new Float32Array(h.n);
-  const lids = lidEdges(), hair = overHairline(pos, h.indices, h.n), sunk = evened(earDepth(pos, h.n), h.indices, 5);
+  const lids = lidEdges(), hair = overHairline(pos, h.indices, h.n), sunk = evened(earDepth(pos, h.n), h.indices, 8);
   // (the edge of the red runs along the upper lip to the corner and back along the lower one)
   const red = [...L.lipUp, ...[...L.lipDown].reverse()];
   for (let v = 0; v < h.n; v++) {
@@ -156,7 +207,7 @@ export function paintFace(m: HeadMesh): FacePaint {
     }
     face[p] = hair[v];
     const front = ss(0.030, 0.050, z) * ss(0.165, 0.150, y) * ss(-0.004, 0.004, y);
-    face[p + 1] = k === ZONE.nostril ? ss(0.0002, 0.0030, toLine(pos, L.nostril, v)) : k === ZONE.mouth ? ss(0, 0.003, Math.min(toLine(pos, L.meetUp, v), toLine(pos, L.meetDown, v))) : ss(0.0008, 0.0064, sunk[v]) * ss(0.069, 0.076, y) * inBowl(y, z) + underLobe(x, y, z) + front * kept(x, y);
+    face[p + 1] = k === ZONE.nostril ? atRim(toLine(pos, L.nostril, v)) : k === ZONE.mouth ? ss(0, 0.003, Math.min(toLine(pos, L.meetUp, v), toLine(pos, L.meetDown, v))) : ss(0.0005, 0.0032, sunk[v]) * ss(0.069, 0.076, y) * inBowl(z) + underLobe(x, y, z) + front * kept(x, y) + (x < 0.018 && z > 0.080 && Math.abs(y - 0.0555) < 0.006 ? atRim(-toLine(pos, L.nostril, v)) : 0);
     face[p + 2] = front;
   }
   const out = { edge: new Float32Array(m.n * 4), face: new Float32Array(m.n * 3), turn: new Float32Array(m.n) };
