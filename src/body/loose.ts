@@ -384,6 +384,7 @@ export class Loose {
   /**
    * How far off the floor she is held up now, metres; let go wholly, how far the middle of her trunk is from where
    * it is as she stands (under it, as she lies), and how far aside of that (x, z). What looks at her goes by these.
+   * (They wait while a hand has her: see update.)
    */
   lift = 0;
   aside = [0, 0];
@@ -597,11 +598,16 @@ export class Loose {
         }
         doll.step(dt);
         this.write();
-        // where the middle of her trunk has gone from where it is as she stands: followed a little late, and not at every knock
-        const a = LP.PELVIS, b = LP.CHEST, ca = this.parts[a].com, cb = this.parts[b].com, x = doll.x, k = 1 - Math.exp(-dt / FOLLOWS);
-        const gone = (c: number) => (x[a * 3 + c] - ca[c] + x[b * 3 + c] - cb[c]) / 2;
-        this.lift += (gone(1) - this.lift) * k;
-        this.aside[0] += (gone(0) - this.aside[0]) * k; this.aside[1] += (gone(2) - this.aside[1]) * k;
+        // Where the middle of her trunk has gone from where it is as she stands: followed a little late, and not at
+        // every knock. And not while a hand has her: the hand is where it is in the picture, and a picture that went
+        // after her would take the hand along with it, and the hand her, without end. (Held by a hand that was not
+        // quite still she slid on over the floor, 0.2 m a second.) Let go, she is followed again from where it stopped.
+        if (!doll.hand) {
+          const a = LP.PELVIS, b = LP.CHEST, ca = this.parts[a].com, cb = this.parts[b].com, x = doll.x, k = 1 - Math.exp(-dt / FOLLOWS);
+          const gone = (c: number) => (x[a * 3 + c] - ca[c] + x[b * 3 + c] - cb[c]) / 2;
+          this.lift += (gone(1) - this.lift) * k;
+          this.aside[0] += (gone(0) - this.aside[0]) * k; this.aside[1] += (gone(2) - this.aside[1]) * k;
+        }
       } else {
         const up = ss(0, this.rise, this.t), P = skel.pelvis, F = this.from;
         P.x = F.x * (1 - up); P.z = F.z * (1 - up);

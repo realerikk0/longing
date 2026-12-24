@@ -457,6 +457,36 @@ describe('let go wholly', () => {
     expect(deep(f)).toBeLessThan(0.004);
   });
 
+  it('a hand that goes by the picture does not take her along with it: what the camera goes by waits while she is held', () => {
+    const f = lain(), d = f.doll, p = LP.PELVIS * 3, c = LP.CHEST * 3, at = [d.x[p], d.x[p + 1], d.x[p + 2]];
+    const lift = f.loose.lift, aside = [...f.loose.aside];
+    expect(f.loose.grab(LP.PELVIS, at)).toBe(true);
+    // The hand is where it is in the picture: so the place it asks for in the room goes wherever the picture goes.
+    // (A picture that went after her took the hand along, and the hand her: held by a hand that was not quite still
+    // she slid on over the floor, 0.2 m a second.)
+    const to = [at[0] + 0.25, at[1] + 0.25, at[2]];
+    for (let k = 0; k < 360; k++) {
+      f.loose.dragTo([to[0] + f.loose.aside[0] - aside[0], to[1] + f.loose.lift - lift, to[2] + f.loose.aside[1] - aside[1]]);
+      f.step(1);
+    }
+    const far = Math.hypot(d.x[p] - to[0], d.x[p + 1] - to[1], d.x[p + 2] - to[2]);
+    // she has gone where the hand asked, and no further (short of it by what the hand gives under her weight: 0.08 m; she was 1.9 m off)
+    expect(far).toBeLessThan(0.15);
+    expect(f.loose.lift).toBe(lift);
+    expect(f.loose.aside).toEqual(aside);
+    // let go, the picture goes after her again: to where she lies now
+    f.loose.release();
+    for (let k = 0; k < 1500 && !f.loose.still; k++) f.step(1);
+    expect(f.loose.still).toBe(true);
+    f.step(180);
+    const parts = (f.loose as any).parts as { com: number[] }[];
+    const gone = (k: number) => (d.x[p + k] - parts[LP.PELVIS].com[k] + d.x[c + k] - parts[LP.CHEST].com[k]) / 2;
+    expect(Math.hypot(f.loose.aside[0] - aside[0], f.loose.aside[1] - aside[1])).toBeGreaterThan(0.03);
+    expect(f.loose.lift).toBeCloseTo(gone(1), 3);
+    expect(f.loose.aside[0]).toBeCloseTo(gone(0), 3);
+    expect(f.loose.aside[1]).toBeCloseTo(gone(2), 3);
+  });
+
   it('taken by the trunk she is lifted off the floor, and hangs as she hangs let go by half', () => {
     const f = lain();
     f.loose.set('half');
