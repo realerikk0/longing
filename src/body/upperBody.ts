@@ -91,6 +91,8 @@ export class UpperRig implements Stand {
   upright = 0.85;
   /** how far the head is turned to the figure's left, up, and leaned to its right, radians: two fifths of it the neck does (carriage.ts) */
   look = [0, 0, 0];
+  /** how far the chest is turned to the figure's left against the pelvis, radians: neck and head take it back, and look where they looked (carriage.ts) */
+  turn = 0;
   /** where the breath is (0 out .. 1 in): the shoulders rise with it, 3 mm at their ends */
   breath = 0;
   /** the bone each bone hangs on */
@@ -147,11 +149,11 @@ export class UpperRig implements Stand {
     const qp: Q = [skel.q[0], skel.q[1], skel.q[2], skel.q[3]];
     // the trunk rights itself over a pelvis that tips: a share of the way at each of its joints
     const back = qconj(qp), u = this.upright;
-    local[UB.SPINE] = qslerp(ID, back, 0.32 * u);
-    local[UB.CHEST] = qslerp(ID, back, 0.30 * u);
+    local[UB.SPINE] = qmul(qslerp(ID, back, 0.32 * u), qy(0.45 * this.turn));
+    local[UB.CHEST] = qmul(qslerp(ID, back, 0.30 * u), qy(0.55 * this.turn));
     const looks = (share: number): Q => qmul(qmul(qy(share * this.look[0]), qx(-share * this.look[1])), qz(share * this.look[2]));
-    local[UB.NECK] = qmul(qslerp(ID, back, 0.20 * u), looks(0.4));
-    local[UB.HEAD] = qmul(qslerp(ID, back, 0.18 * u), looks(0.6));
+    local[UB.NECK] = qmul(qmul(qslerp(ID, back, 0.20 * u), qy(-0.4 * this.turn)), looks(0.4));
+    local[UB.HEAD] = qmul(qmul(qslerp(ID, back, 0.18 * u), qy(-0.6 * this.turn)), looks(0.6));
     const back_: V3 = [-ARM_P[0], -ARM_P[1], -ARM_P[2]], palm_: V3 = [-ARM_F[0], -ARM_F[1], -ARM_F[2]];
     for (let s = 0; s < 2; s++) {
       const a = s * ARM_BONES, p = this.arm[s];
@@ -222,19 +224,13 @@ function shareOf(x: number, y: number): number {
   const b = ARM_BLEND + PIT_BLEND * band(s[1] + 0.010, s[1] - 0.030, y) * band(0, -0.030, out);
   return ss((PD[0] - PD[1] + b) / (2 * b));
 }
-/** how much of a point at rest is the arm's, not the trunk's (0..1) */
-export function armShare(px: number, y: number, z: number): number {
-  const x = Math.abs(px);
-  partDist(x, y, z, PD);
-  return shareOf(x, y);
-}
 
 /** how much of what lies so far past the wrist (before it: negative) is the hand's, not the forearm's */
 export const wristShare = (past: number): number => band(-0.020, 0.014, past);
 
 /**
  * The bones a point at rest follows and how much each: up to four, written to idx and val at
- * place o. Returns how much of it is the arm's (see armShare).
+ * place o. Returns how much of it is the arm's, not the trunk's (see shareOf).
  */
 export function weigh(px: number, y: number, z: number, idx: Uint8Array, val: Float32Array, o: number): number {
   const x = Math.abs(px), a = px < 0 ? ARM_BONES : 0;

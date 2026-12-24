@@ -359,9 +359,10 @@ function armK(x: number, y: number, z: number, bridge: number): number {
   const end = U + FORE + 0.101 * HS;
   // (the ball it lies in takes in the dome)
   core.push({ ...loft(makeLoft(s, ARM_A, ARM_P, ARM_F, 0, end, arm, 0, 0.007 * HS), 0), ball: [...add(s, ARM_A, (end - DOME) / 2), (end + DOME) / 2 + 0.01] });
-  // the point of the elbow, and the knob of the ulna at the back of the wrist
+  // the point of the elbow, and the knob of the ulna at the back of the wrist (it swells the wrist by two
+  // millimetres on the side of the little finger, no more: the cuff ends right on it, and would stand out there)
   core.push(ball(add(add(e, ARM_F, -0.027 * W), ARM_A, 0.004), [0.013, 0.013, 0.011], 0.014));
-  core.push(ball(add(add(add(JOINT.wrist, ARM_P, 0.0085 * W), ARM_F, -0.0145 * W), ARM_A, -0.004), [0.009, 0.009, 0.0085], 0.012));
+  core.push(ball(add(add(add(JOINT.wrist, ARM_P, 0.0085 * W), ARM_F, -0.0090 * W), ARM_A, -0.004), [0.009, 0.009, 0.0085], 0.012));
 
   // the ball of the thumb and the heel of the hand: each turned so far toward the thumb, and so far out of the palm
   const lies = (a: number, c: number): V3[] => {
@@ -391,17 +392,18 @@ const JOINT_K = 0.0016 * HS;
 /**
  * The collarbones and the pit of the throat between them, as rises and hollows of the skin of
  * the chest. Each runs from beside the pit outward, bowed a little upward, and is lost in the
- * shoulder before it reaches the tip: proud by some three millimetres at its inner end, softer
- * below than above. That end is no knob with a wall to it: over 26 mm (`inner`) it rises out of the
- * pit, no more steeply than one in five, or a light from the side would draw a hook there. The pit is
- * shallow and wide, and runs out sooner up the throat (`r`: across, up, down). Over the inner half of
- * the bone lies the hollow between it, the neck and the trapezius.
+ * shoulder before it reaches the tip: proud by some four millimetres at its inner end, softer
+ * below than above. That end is no knob with a wall to it: over 22 mm (`inner`) it rises out of the
+ * pit, or a light from the side would draw a hook there. The pit is a shallow bowl (`r`: across, up,
+ * down); with the bones and the tendons round it (TENDON) its floor lies 5 mm behind them, no more: so
+ * a soft light from the side leaves one wall of it a little darker than the other. Over the inner half
+ * of the bone lies the hollow between it, the neck and the trapezius.
  */
 const CLAV = {
   x0: 0.020 * W, x1: 0.128 * W, y0: UP.suprasternale + 0.004, y1: UP.acromion + 0.011, bow: 0.0065,
-  rise: 0.0033, above: 0.0085, below: 0.0130, inner: 0.026,
+  rise: 0.0042, above: 0.0070, below: 0.0130, inner: 0.022,
   hollow: { at: [0.055 * W, UP.acromion + 0.0365], r: [0.025 * W, 0.0105], deep: 0.0030 },
-  pit: { at: UP.suprasternale + 0.006, r: [0.0165, 0.0130, 0.0165], deep: 0.0021 },
+  pit: { at: UP.suprasternale + 0.003, r: [0.0125, 0.0125, 0.0130], deep: 0.0028 },
 };
 export function collar(x: number, y: number, z: number): number {
   if (y < CLAV.y0 - 0.045 || y > CLAV.y0 + 0.055 || z < -0.018 || x > CLAV.x1 + 0.02) return 0;
@@ -428,8 +430,8 @@ export function collar(x: number, y: number, z: number): number {
  * (upperMesh.ts, headNet): so neckDist below, which the head's edge was fitted to, leaves it out.
  */
 const TENDON = {
-  at: 0.0112 * W, out: 0.41, high: 0.0019, half: [0.0078, 0.0115], from: UP.suprasternale - 0.003, to: UP.suprasternale + 0.050,
-  notch: { at: [0.024 * W, UP.suprasternale + 0.012], half: [0.0120, 0.0055], way: [Math.cos((52 * Math.PI) / 180), Math.sin((52 * Math.PI) / 180)], deep: 0.0014 },
+  at: 0.0118 * W, out: 0.36, high: 0.0026, half: [0.0075, 0.0095], from: UP.suprasternale - 0.003, to: UP.suprasternale + 0.050,
+  notch: { at: [0.024 * W, UP.suprasternale + 0.012], half: [0.0120, 0.0055], way: [Math.cos((52 * Math.PI) / 180), Math.sin((52 * Math.PI) / 180)], deep: 0.0022 },
 };
 function tendon(x: number, y: number, z: number): number {
   if (y < TENDON.from || y > TENDON.to || z < 0) return 0;

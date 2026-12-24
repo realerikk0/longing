@@ -1,9 +1,8 @@
 import * as THREE from 'three';
 import { UP } from '../body/figure';
-import { TOP, makeTop, outsideNeck } from '../body/upperMesh';
-import { ARM_A, ARM_P, FORE, JOINT, UPPER_ARM, ease } from '../body/upperShape';
-import { Skeleton } from '../body/skeleton';
-import { ARM_BONES, Skinned, UB, UpperRig } from '../body/upperBody';
+import { ARMHOLE, RIB, SIDE_SEAM, TOP, makeTop, outsideNeck } from '../body/upperMesh';
+import { ARM_A, FORE, JOINT, UPPER_ARM, ease } from '../body/upperShape';
+import { Skinned, type UpperRig } from '../body/upperBody';
 import { made } from '../body/prebuilt';
 import { veilAt, type Veil } from '../body/hairStrands';
 import { CUT_PARS, TILT_PARS, cutLast, lightsBegin, swap } from './shade';
@@ -17,28 +16,16 @@ import { CUT_PARS, TILT_PARS, cutLast, lightsBegin, swap } from './shade';
 // which rib a place is on, and the stitches themselves. Ribs are counted from the middle in
 // front and behind, and round a sleeve from its outer side, and are everywhere about as far apart:
 // a knitted piece has its ribs at one distance, and stretches them only a little. A top is cut
-// for arms that hang, not for arms held out: so about the shoulders the ribs are counted from
-// where the cloth lies then (hanging), and they bend when the arm is lifted.
+// for arms that hang, not for arms held out: so the ribs are counted by where the cloth lies
+// then (hanging, in body/upperMesh.ts), and about the shoulders they bend when the arm is lifted.
 
 const f = (v: number) => v.toFixed(5);
 const v3 = (v: number[]) => `vec3(${f(v[0])}, ${f(v[1])}, ${f(v[2])})`;
 
-/** from one rib to the next, and from one course of stitches to the next, metres; a rib is two columns of stitches */
-const RIB = 0.0042, COURSE = 0.0012;
+/** from one course of stitches to the next, metres; a rib is two columns of stitches */
+const COURSE = 0.0012;
 /** how high a rib stands over the furrow beside it: of the body and the sleeves, of the collar and the cuffs */
 const HIGH = 0.0008, HIGH_BAND = 0.0006;
-/**
- * How the ribs go round the trunk. Before and behind they stand straight up, one RIB apart; from
- * where the trunk turns to the side (within `deep` of the upright plane between front and back, and
- * that is no deeper than the middle of the chest, which is flatter above the breasts: by `less`
- * from the second height of `up` on) they are shared out so that at the flank there is always the
- * same number of them. The knit is stretched over the breasts and drawn in at the waist: 50 and 41
- * are the arcs there over RIB, in the mean.
- */
-const SIDE = { z: -0.010, front: { deep: 0.095, ribs: 50 }, back: { deep: 0.070, ribs: 41 }, less: 0.030, up: [UP.bust, UP.axilla + 0.052] };
-/** where the sleeve is set in: x at the tip of the shoulder, and at the armpit in front and behind */
-const SEAM = { top: 0.157, front: 0.141, back: 0.148, y0: UP.axilla + 0.012, y1: UP.acromion + 0.006 };
-
 /** what a lamp still gives the cloth where its shadow map says it gives nothing */
 const SHADOW_LEFT = 0.5;
 /**
@@ -53,9 +40,9 @@ const UNDER_HAIR = 0.035;
 
 const n = TOP.neck;
 const PARS = /* glsl */ `
-// where the pixel lies at rest; for the count of the ribs: see hanging() below; on the collar and the cuffs: BandNet of body/upperMesh.ts; how open it is to the room, and how much of all light the hair over it lets through
+// where the pixel lies at rest; for the count of the ribs: hanging() of body/upperMesh.ts; on the collar and the cuffs: BandNet of body/upperMesh.ts; how open it is to the room, and how much of all light the hair over it lets through
 varying vec3 vRest;
-varying vec3 vHang;
+varying vec4 vHang;
 varying vec2 vBand;
 varying vec2 vOpen;
 // how far outside the neck opening: outsideNeck of body/upperMesh.ts
@@ -68,8 +55,8 @@ float topNeck(vec3 p) {
 }
 // how far out on the sleeve a place is from the seam it is set in with (on the body: negative)
 float topSeam(vec3 p) {
-  float h = (p.y - ${f(SEAM.y0)}) * ${f(1 / (SEAM.y1 - SEAM.y0))}, low = mix(${f(SEAM.front)}, ${f(SEAM.back)}, smoothstep(-0.01, 0.045, -p.z));
-  float x = h > 0.0 ? mix(low, ${f(SEAM.top)}, h) - 0.022 * h * max(0.0, 1.0 - h) : low - 0.42 * (p.y - ${f(SEAM.y0)});
+  float h = (p.y - ${f(ARMHOLE.y0)}) * ${f(1 / (ARMHOLE.y1 - ARMHOLE.y0))}, low = mix(${f(ARMHOLE.front)}, ${f(ARMHOLE.back)}, smoothstep(-0.01, 0.045, -p.z));
+  float x = h > 0.0 ? mix(low, ${f(ARMHOLE.top)}, h) - 0.022 * h * max(0.0, 1.0 - h) : low - 0.42 * (p.y - ${f(ARMHOLE.y0)});
   return p.x - x;
 }
 ${CUT_PARS}${TILT_PARS}
@@ -86,17 +73,19 @@ void knitAt() {
   float sewn = min(neck, wrist ? cuff - ${f(TOP.cuffBand)} : 1.0);
   if (!band && (sewn < 0.0 || p.y > ${f(TOP.neckTop)} || (p.y < ${f(TOP.hem)} && !wrist))) cutAway = true;
 
-  // which rib: on the body straight up and over the shoulders, closing up toward the flank below the armpits
-  float zz = p.z - ${f(SIDE.z)};
-  vec2 side = zz > 0.0 ? vec2(${f(SIDE.front.deep)} - ${f(SIDE.less)} * smoothstep(${f(SIDE.up[0])}, ${f(SIDE.up[1])}, p.y), ${f(SIDE.front.ribs)}) : vec2(${f(SIDE.back.deep)}, ${f(SIDE.back.ribs)});
-  float cb = mix(abs(vHang.x) * ${f(1 / RIB)}, side.y, pow(max(0.0, 1.0 - abs(zz) / side.x), 1.8) * (1.0 - smoothstep(${f(UP.axilla - 0.030)}, ${f(UP.axilla + 0.045)}, p.y)));
+  // which rib: on the body as the mesh has it, of the front or of the back (how it changes to the next pixel is asked of
+  // each on its own: along the seam between them the one count ends and the other begins)
+  float side = p.z - ${f(SIDE_SEAM)}, cb = side > 0.0 ? vHang.x : vHang.w;
+  vec2 gf = vec2(dFdx(vHang.x), dFdy(vHang.x)), gb = vec2(dFdx(vHang.w), dFdy(vHang.w));
+  gb = (side > 0.0 ? gf : gb) * (cb < 0.0 ? -1.0 : 1.0); cb = abs(cb);
   // along the sleeve, by the arc from its outer side (the arm grows thinner, and the ribs run out at the
   // seam under it); before and behind the armpit, where the sleeve goes over into the body, at even distances
   float thick = 0.0455 - 0.0095 * smoothstep(0.0, 0.22, ta) - 0.0115 * smoothstep(0.30, 0.50, ta);
   float po = vHang.y, round = atan(abs(vHang.z), po);
   float cs = (min(round, 1.5707963) * thick + (po < 0.0 ? mix(-po, (round - 1.5707963) * thick, smoothstep(0.04, 0.11, ta)) : 0.0)) * ${f(1 / RIB)};
-  vec2 gb = vec2(dFdx(cb), dFdy(cb)), gs = vec2(dFdx(cs), dFdy(cs)), gc = vec2(dFdx(vBand.y), dFdy(vBand.y));
+  vec2 gs = vec2(dFdx(cs), dFdy(cs)), gc = vec2(dFdx(vBand.y), dFdy(vBand.y));
   float seam = topSeam(p);
+  vec2 gseam = vec2(dFdx(seam), dFdy(seam));
   bool sleeve = seam > 0.0;
   // the count at this pixel, how it changes to the next, and how much of a rib a pixel takes in: no less
   // than its size on the cloth has it (on the lines the count begins at it falls and rises from pixel to pixel).
@@ -125,12 +114,14 @@ void knitAt() {
   float stitch = hill * loop;
   knitRise += 0.00010 * fine * ((2.2 * sign(a) * hill * fall - 16.0 * a * loop) * dc + hill * fall * da);
 
-  // the seams: where the sleeve is set in and where it is sewn shut, and where the collar and the cuffs are sewn on
-  float groove = band ? 0.0 : 1.0 - smoothstep(0.0002 + 0.5 * px, 0.0020 + 2.0 * px, abs(seam) * 0.95);
+  // the seams: where the sleeve is set in and where it is sewn shut, and where the collar and the cuffs are sewn on. (That in
+  // the flank lies flat: of it one sees that ribs end there, and no line of its own, which would be a grey band from afar.)
+  float brim = 0.0018 + 1.5 * px, up = band ? 1.0 : clamp((0.95 * abs(seam) - 0.0002 - 0.5 * px) / brim, 0.0, 1.0), groove = 1.0 - up * up * (3.0 - 2.0 * up);
   float foot = band ? smoothstep(-0.0030, 0.0002, vBand.x - (wrist ? ${f(TOP.cuffBand)} : ${f(TOP.band)})) : 1.0 - smoothstep(0.0, 0.0022, sewn);
   // (and where the round edge of a band turns in and lies down on the skin)
   float lip = band ? 1.0 - smoothstep(0.0, 0.0018, vBand.x) : 0.0;
-  knitRise -= 0.0006 * vec2(dFdx(groove), dFdy(groove));
+  // (Its walls lean by how it is made, not by how much darker the next pixel is: where it is two pixels wide that would be a row of dots.)
+  knitRise += 0.0006 * 6.0 * up * (1.0 - up) / brim * 0.95 * sign(seam) * gseam;
   // Where the cloth is pushed together, as in the pit of an arm that hangs, its ribs lie closer but stand no steeper: there
   // they fold flat. (By how much less room the cloth takes here than it does at rest.)
   vec3 now = cross(dFdx(vViewPosition), dFdy(vViewPosition)), rest = cross(dFdx(vRest), dFdy(vRest));
@@ -155,7 +146,7 @@ export function makeTopMaterial(): THREE.MeshPhysicalMaterial {
   });
   m.shadowSide = THREE.DoubleSide;
   m.onBeforeCompile = (sh) => {
-    sh.vertexShader = swap(sh.vertexShader, '#include <common>', '#include <common>\nattribute vec3 aRest;\nattribute vec3 aHang;\nattribute vec2 aBand;\nattribute vec2 aOpen;\nvarying vec3 vRest;\nvarying vec3 vHang;\nvarying vec2 vBand;\nvarying vec2 vOpen;');
+    sh.vertexShader = swap(sh.vertexShader, '#include <common>', '#include <common>\nattribute vec3 aRest;\nattribute vec4 aHang;\nattribute vec2 aBand;\nattribute vec2 aOpen;\nvarying vec3 vRest;\nvarying vec4 vHang;\nvarying vec2 vBand;\nvarying vec2 vOpen;');
     sh.vertexShader = swap(sh.vertexShader, '#include <begin_vertex>', '#include <begin_vertex>\nvRest = aRest; vHang = aHang; vBand = aBand; vOpen = aOpen;');
     sh.fragmentShader = cutLast(swap(sh.fragmentShader, '#include <common>', '#include <common>\n' + PARS));
     sh.fragmentShader = swap(sh.fragmentShader, '#include <color_fragment>', '#include <color_fragment>\nknitAt();\ndiffuseColor.rgb *= knitShade;');
@@ -183,32 +174,8 @@ reflectedLight.directDiffuse *= mix(0.6, 1.0, vOpen.x) * lit;
 reflectedLight.directSpecular *= lit;
 sheenSpecularDirect *= lit; sheenSpecularIndirect *= vOpen.x * room;`);
   };
-  m.customProgramCacheKey = () => 'top-v18';
+  m.customProgramCacheKey = () => 'top-v22';
   return m;
-}
-
-/**
- * Where the cloth lies while the arms hang, for the count of the ribs, three numbers a vertex: how
- * far from the middle; and across the upper arm from its axis, outward and toward the front.
- */
-function hanging(sk: Skinned): Float32Array {
-  const rig = new UpperRig(new Skeleton()), out = new Float32Array(sk.n * 3), s = JOINT.shoulder, { rest, pos } = sk, { R, T } = rig;
-  sk.skin(rig);
-  for (let v = 0; v < sk.n; v++) {
-    const o = v * 3, m = rest[o] < 0 ? -1 : 1, b = UB.UPPER + (m < 0 ? ARM_BONES : 0), r = b * 9;
-    // (from the elbow on the sleeve follows other bones: there, as on all of the arm, it is where it is at rest)
-    let x = rest[o], y = rest[o + 1], z = rest[o + 2];
-    if ((x * m - s[0]) * ARM_A[0] + (y - s[1]) * ARM_A[1] < 0.7 * UPPER_ARM) {
-      const dx = pos[o] - T[b * 3], dy = pos[o + 1] - T[b * 3 + 1], dz = pos[o + 2] - T[b * 3 + 2];
-      x = R[r] * dx + R[r + 3] * dy + R[r + 6] * dz; y = R[r + 1] * dx + R[r + 4] * dy + R[r + 7] * dz; z = R[r + 2] * dx + R[r + 5] * dy + R[r + 8] * dz;
-    }
-    // Behind the armpit the hanging arm folds the cloth in, and a count by where it lies then would run back
-    // upon itself: there it goes by the figure at rest. (At the height of the joint the two are the same.)
-    const back = ease((s[1] + 0.02 - rest[o + 1]) / 0.04) * ease((-0.005 - rest[o + 2]) / 0.03);
-    out[o] = pos[o] + (rest[o] - pos[o]) * back;
-    out[o + 1] = (x * m - s[0]) * ARM_P[0] + (y - s[1]) * ARM_P[1]; out[o + 2] = z - s[2];
-  }
-  return out;
 }
 
 /** the top as it is drawn: its mesh, moved by the bones above the waist */
@@ -222,7 +189,7 @@ export class Top {
   private light: THREE.BufferAttribute;
 
   constructor(rig: UpperRig) {
-    const { net, open } = made('top', makeTop), sk = this.sk = new Skinned(net), hang = hanging(sk);
+    const { net, open } = made('top', makeTop), sk = this.sk = new Skinned(net);
     sk.skin(rig, true);
     const g = new THREE.BufferGeometry();
     this.pos = new THREE.BufferAttribute(sk.pos.slice(), 3).setUsage(THREE.DynamicDrawUsage);
@@ -230,7 +197,7 @@ export class Top {
     g.setAttribute('position', this.pos);
     g.setAttribute('normal', this.nrm);
     g.setAttribute('aRest', new THREE.BufferAttribute(sk.rest, 3));
-    g.setAttribute('aHang', new THREE.BufferAttribute(hang, 3));
+    g.setAttribute('aHang', new THREE.BufferAttribute(net.hang, 4));
     g.setAttribute('aBand', new THREE.BufferAttribute(net.band, 2));
     this.light = new THREE.BufferAttribute(Float32Array.from({ length: open.length * 2 }, (_, i) => (i % 2 ? 1 : open[i >> 1])), 2);
     g.setAttribute('aOpen', this.light);

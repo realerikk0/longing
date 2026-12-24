@@ -11,8 +11,9 @@ import { NECK_JOIN, headMesh, upNeck } from './headModel';
 import { HEAD } from './headShape';
 import { made } from './prebuilt';
 import { type NetMesh, surfaceNet } from './surfaceNets';
-import { withBones } from './upperBody';
-import { ARM_A, ARM_F, ARM_P, FORE, JOIN0, JOINT, LEN, UPPER_ARM, collar, sdfUpper } from './upperShape';
+import { Skeleton } from './skeleton';
+import { ARM_BONES, Skinned, UB, UpperRig, withBones } from './upperBody';
+import { ARM_A, ARM_F, ARM_P, FORE, JOIN0, JOINT, LEN, UPPER_ARM, collar, ease, sdfUpper } from './upperShape';
 
 /** from 0 where x is a to 1 where it is b, level at both ends */
 const st = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -325,15 +326,22 @@ const COLLAR_N = 100, COLLAR_RIB = 0.0026;
 const COLLAR_Z = -0.020;
 /**
  * A cuff along the arm: how far from its edge, and how far off the skin, metres. It is a band of
- * ribbing as the collar is, 42 mm wide, and closes on the wrist: its edge is a round lip that lies on
- * the skin, and its foot dips under the end of the sleeve.
+ * ribbing as the collar is, 42 mm wide, and closes on the wrist: its edge is a round lip of 1.5 mm that
+ * lies on the skin, where the ribbing is drawn together most; further up it is 2.3 mm thick, and its
+ * foot dips under the end of the sleeve.
  */
 const CUFF = [
-  [-0.0001, -0.0005], [-0.0003, 0.0006], [0, 0.0014], [0.0009, 0.0020], [0.0024, 0.0023], [0.0055, 0.0024], [0.0110, 0.0024], [0.0170, 0.0024], [0.0230, 0.0025],
-  [0.0290, 0.0025], [0.0345, 0.0025], [0.0385, 0.0025], [0.0405, 0.0022], [0.0420, 0.0016], [0.0440, 0.0009],
+  [-0.0001, -0.0005], [-0.0003, 0.0002], [0, 0.0007], [0.0009, 0.0012], [0.0024, 0.0015], [0.0055, 0.0016], [0.0110, 0.0018], [0.0170, 0.0020], [0.0230, 0.0022],
+  [0.0290, 0.0023], [0.0345, 0.0024], [0.0385, 0.0025], [0.0405, 0.0022], [0.0420, 0.0016], [0.0440, 0.0009],
 ];
 /** its columns on one side, from the outer side of the arm round to the inner, and how far apart its ribs are, metres; so many of its rows are the round edge */
 const CUFF_N = 36, CUFF_RIB = 0.0021, CUFF_LIP = 5;
+/**
+ * Its ribs run along the arm and are stiff that way: from the row at the edge to the one at the foot they go
+ * so much of the way straight over what is hollow under them. Above the knob of the ulna, on which the edge
+ * lies, the forearm is 2.3 mm thinner within 15 mm; a cuff that went in there would stand out at its edge like a bell.
+ */
+const CUFF_STIFF = { from: CUFF_LIP - 1, to: 11, much: 0.85 };
 
 /** a mesh, and per vertex how far from the edge of its band of ribbing it lies, metres, and the ribs counted from its first column: -1 and 0 where it is no band */
 type BandNet = NetMesh & { band: Float32Array };
@@ -406,16 +414,23 @@ function collarNet(): BandNet {
 
 /** a cuff at rest: of the +X arm (m: 1) or of the other (-1) */
 function cuffNet(m: number): BandNet {
-  const rows = CUFF.length, M = CUFF_N, s = JOINT.shoulder, pos = new Float32Array(rows * 2 * M * 3);
-  for (let j = 0; j < rows; j++) {
-    const t = UPPER_ARM + FORE + TOP.cuff - CUFF[j][0], o = [s[0] + ARM_A[0] * t, s[1] + ARM_A[1] * t, s[2] + ARM_A[2] * t], span = CUFF_SPAN * st(0.002, 0.020, CUFF[j][0]);
-    for (let i = 1 - M; i <= M; i++) {
-      // out from the axis of the arm to the skin, as the ribbing spans it
-      const a = (Math.PI * i) / M, w = [0, 1, 2].map((k) => ARM_P[k] * Math.cos(a) + ARM_F[k] * Math.sin(a));
+  const rows = CUFF.length, M = CUFF_N, s = JOINT.shoulder, pos = new Float32Array(rows * 2 * M * 3), { from, to, much } = CUFF_STIFF;
+  for (let i = 1 - M; i <= M; i++) {
+    const a = (Math.PI * i) / M, w = [0, 1, 2].map((k) => ARM_P[k] * Math.cos(a) + ARM_F[k] * Math.sin(a));
+    const axis = CUFF.map(([d]) => { const t = UPPER_ARM + FORE + TOP.cuff - d; return [s[0] + ARM_A[0] * t, s[1] + ARM_A[1] * t, s[2] + ARM_A[2] * t]; });
+    // out from the axis of the arm to the skin, as the ribbing spans it round the arm
+    const out = CUFF.map(([d, off], j) => {
+      const o = axis[j], span = CUFF_SPAN * st(0.002, 0.020, d);
       let lo = 0.005, hi = 0.055;
       for (let k = 0; k < 22; k++) { const r = (lo + hi) / 2; if (sdfUpper(o[0] + w[0] * r, o[1] + w[1] * r, o[2] + w[2] * r, span) < 0) lo = r; else hi = r; }
-      const at = ribAt(j, i, M);
-      for (let k = 0; k < 3; k++) pos[at + k] = (o[k] + w[k] * (lo + CUFF[j][1])) * (k === 0 ? m : 1);
+      return lo + off;
+    });
+    for (let j = 0; j < rows; j++) {
+      // and along it: up to the highest of the straight lines from a row before this one to a row behind it
+      let high = out[j];
+      if (j > from && j < to) for (let p = from; p < j; p++) for (let q = j + 1; q <= to; q++) high = Math.max(high, out[p] + ((out[q] - out[p]) * (CUFF[j][0] - CUFF[p][0])) / (CUFF[q][0] - CUFF[p][0]));
+      const at = ribAt(j, i, M), r = out[j] + (high - out[j]) * much;
+      for (let k = 0; k < 3; k++) pos[at + k] = (axis[j][k] + w[k] * r) * (k === 0 ? m : 1);
     }
   }
   const net = ribbing(pos, CUFF.map((c) => c[0]), M, CUFF_RIB, m < 0);
@@ -435,12 +450,14 @@ const EVEN = [[-0.028, 0.088], [-0.014, 0.242], [0.014, 0.242], [0.028, 0.088]];
  * Let the cloth hang from under the breasts to the waistband. A knit goes evenly over what is short in
  * the loins under it, the rim of the pelvis at the flank above all, which the light would draw as a
  * step there: so it lies where the skin lies in the mean over some 50 mm up and down, and spans the
- * hollow of the waist by a millimetre with that.
+ * hollow of the waist by a millimetre with that. That begins a little over the fold under the breasts,
+ * between which the cloth is stretched: where it comes to lie on the rib cage under them its slope
+ * would change by four degrees within 8 mm, at one height all across, and the light would draw a level line there.
  */
 function drape({ n, pos, nrm, indices }: NetMesh) {
   const share = new Float32Array(n), sum = new Float32Array(n * 3);
   for (let v = 0, o = 0; v < n; v++, o += 3) {
-    const x = Math.abs(pos[o]), y = pos[o + 1], z = pos[o + 2], s = x > SLEEVE_X ? 0 : st(UP.underbust + 0.010, UP.underbust - 0.030, y) * st(TOP.hem, TOP.hem + 0.020, y);
+    const x = Math.abs(pos[o]), y = pos[o + 1], z = pos[o + 2], s = x > SLEEVE_X ? 0 : st(UP.underbust + 0.045, UP.underbust + 0.015, y) * st(TOP.hem, TOP.hem + 0.020, y);
     if (!s) continue;
     // (how much further off the skin the same place is a little higher and lower)
     const here = sdfUpper(x, y, z, TOP.bridge), off = EVEN.reduce((t, [up, w]) => t + w * (sdfUpper(x, y + up, z, TOP.bridge) - here), 0);
@@ -514,8 +531,142 @@ function openness(net: NetMesh): Float32Array {
   return out;
 }
 
-/** the top with how open it is to the light from place to place */
-export function makeTop(): { net: TopNet; open: Float32Array } {
-  const net = topNet();
-  return { net, open: openness(net) };
+/** from one rib of the knit to the next, metres */
+export const RIB = 0.0042;
+/** the front of the top is sewn to its back along the flank, from the armpit down: at this depth */
+export const SIDE_SEAM = -0.010;
+/** where the sleeve is set in: x at the tip of the shoulder, and at the armpit in front and behind */
+export const ARMHOLE = { top: 0.157, front: 0.141, back: 0.148, y0: UP.axilla + 0.012, y1: UP.acromion + 0.006 };
+/** how far out on the sleeve a place at rest (x >= 0) is from the seam it is set in with (on the body: negative) */
+export function onSleeveSide(x: number, y: number, z: number): number {
+  const s = ARMHOLE, h = (y - s.y0) / (s.y1 - s.y0), low = s.front + (s.back - s.front) * st(-0.01, 0.045, -z);
+  return x - (h > 0 ? low + (s.top - low) * h - 0.022 * h * Math.max(0, 1 - h) : low - 0.42 * (y - s.y0));
+}
+/**
+ * How the ribs lie on the body of the top. Seen from before and from behind they run straight up, one RIB
+ * apart. Where the figure turns to the side there would be ever more cloth between two of them, 9 mm at the
+ * side of the breasts: there they lie nearer together along the cloth, and there are more of them. The piece
+ * is knitted with one number of ribs from the hem to the armpit, so many from the middle to the seam in the
+ * flank (`front`, `back`), and is stretched over the breasts and the hips and drawn in at the waist. But it
+ * gives no more than by half and draws in to no less than a RIB: they lie `least` to `most` apart along the
+ * cloth, and those that are too many for that at a height end in the seam, as they do in cloth that is cut.
+ * Over the shoulders, from the lower of the two heights `up` to the upper, they go straight up again.
+ * (`every`: from one height to the next they are counted at, and `even` so many heights up and down it changes evenly.)
+ */
+const RIBS = { front: 43.5, back: 37.5, least: 0.0043, most: 0.0063, up: [UP.axilla + 0.012, UP.axilla + 0.052], every: 0.005, even: 9 };
+
+/**
+ * For the count of the ribs, four numbers a vertex, by where the cloth lies while the arms hang: which
+ * rib of the front it is on, counted from the middle (on her right side the other way, less than nothing);
+ * how far it is from the axis of the upper arm outward, and how far toward the front, metres; and which rib of the back.
+ */
+function hanging(net: TopNet & { bones: NonNullable<NetMesh['bones']> }): Float32Array {
+  const sk = new Skinned(net), rig = new UpperRig(new Skeleton()), out = new Float32Array(net.n * 4), s = JOINT.shoulder, { rest, pos } = sk, { R, T } = rig, I = net.indices;
+  sk.skin(rig, true);
+  // Each height is gone round on the cloth, from the middle in front and from the middle behind, to the flank and on past
+  // it: from one place where an edge of the mesh crosses it to the next, along the triangles. (By the angle about the figure
+  // the places cannot be told apart in the pit of the arm: there the way turns back before it comes to the seam of the sleeve.)
+  // (Under its hem the top is not drawn.)
+  const lo = TOP.hem - 0.002;
+  // (A triangle on the flank has corners before it and behind it, 8 mm from it at the most.)
+  const PAST = 0.012;
+  /** a place: x and z of it at rest, and where it lies while the arms hang */
+  type Place = [number, number, number, number, number];
+  const rows = Array.from({ length: Math.ceil((RIBS.up[1] - lo) / RIBS.every) + 1 }, () => ({ at: [] as Place[], next: [] as number[][], known: new Map<number, number>() }));
+  for (let t = 0; t < net.body.count; t += 3) {
+    const a = I[t] * 3;
+    if (rest[a] < -0.005 || onSleeveSide(rest[a], rest[a + 1], rest[a + 2]) > 0.012) continue;
+    const v = [I[t], I[t + 1], I[t + 2]], y = v.map((k) => rest[k * 3 + 1]);
+    for (let j = Math.max(0, Math.ceil((Math.min(...y) - lo) / RIBS.every)); j < rows.length && lo + j * RIBS.every <= Math.max(...y); j++) {
+      const row = rows[j], h = lo + j * RIBS.every, ends: number[] = [];
+      for (let e = 0; e < 3; e++) {
+        const p = Math.min(v[e], v[(e + 1) % 3]), q = Math.max(v[e], v[(e + 1) % 3]), key = p * net.n + q;
+        if (rest[p * 3 + 1] < h === rest[q * 3 + 1] < h) continue;
+        const u = (h - rest[p * 3 + 1]) / (rest[q * 3 + 1] - rest[p * 3 + 1]), at = (A: Float32Array, k: number) => A[p * 3 + k] + (A[q * 3 + k] - A[p * 3 + k]) * u;
+        if (at(rest, 0) < 0) continue;
+        if (!row.known.has(key)) { row.known.set(key, row.at.length); row.at.push([at(rest, 0), at(rest, 2), at(pos, 0), at(pos, 1), at(pos, 2)]); row.next.push([]); }
+        ends.push(row.known.get(key)!);
+      }
+      if (ends.length === 2) { row.next[ends[0]].push(ends[1]); row.next[ends[1]].push(ends[0]); }
+    }
+  }
+  /** the places of a height in the order they follow each other, from the middle in front (1) or behind (-1) to `PAST` the flank */
+  const round = ({ at, next }: (typeof rows)[number], dir: number): Place[] => {
+    let here = -1, last = -1;
+    at.forEach((p, i) => { if (dir * (p[1] - SIDE_SEAM) > 0 && next[i].length === 1 && (here < 0 || p[0] < at[here][0])) here = i; });
+    if (here < 0) return [];
+    // (from the middle itself on)
+    const way: Place[] = [[0, at[here][1], 0, at[here][3], at[here][4]]];
+    while (here >= 0 && way.length <= at.length && dir * (at[here][1] - SIDE_SEAM) > -PAST) { const on = next[here].find((k) => k !== last) ?? -1; way.push(at[here]); last = here; here = on; }
+    return way;
+  };
+  // the ribs from the middle on to each of a row of places
+  const count = (row: Place[], wide: number): number[] => {
+    let c = 0;
+    return row.map((p, i) => {
+      const o = row[Math.max(0, i - 1)], way = Math.hypot(p[2] - o[2], p[3] - o[3], p[4] - o[4]), across = Math.abs(p[2] - o[2]), least = (way * RIB) / wide;
+      // (whichever of the two is more, without a corner)
+      return (c += (0.5 * (across + least + Math.hypot(across - least, 0.06 * way))) / RIB);
+    });
+  };
+  /** which rib a place is on at each height, for so many of them from the middle to the seam in the flank */
+  const counted = (dir: number, ribs: number) => {
+    let last = RIBS.most;
+    const ways = rows.map((row) => round(row, dir)), wide = ways.map((way) => {
+      const flank = way.findIndex((p) => dir * (p[1] - SIDE_SEAM) < 0);
+      // (above the armpit there is no flank: there they lie as far apart as they do under it)
+      if (flank < 0) return last;
+      let near = RIBS.least, far = RIBS.most;
+      for (let k = 0; k < 10; k++) { const m = (near + far) / 2, c = count(way.slice(0, flank), m); if (c[c.length - 1] > ribs) near = m; else far = m; }
+      return (last = far);
+    });
+    return ways.map((way, j) => {
+      let t = 0, w = 0;
+      for (let k = -RIBS.even; k <= RIBS.even; k++) { const u = RIBS.even + 1 - Math.abs(k); t += u * wide[Math.min(wide.length - 1, Math.max(0, j + k))]; w += u; }
+      return { way, c: count(way, t / w) };
+    });
+  };
+  const table = [counted(1, RIBS.front), counted(-1, RIBS.back)];
+  /** the count of the nearest place of a height, and the square of how far off that is */
+  const read = ({ way, c }: (typeof table)[number][number], x: number, z: number): number[] => {
+    let near = 1e9, out = 0;
+    for (let i = 1; i < way.length; i++) {
+      const [px, pz] = way[i - 1], ex = way[i][0] - px, ez = way[i][1] - pz, u = Math.min(1, Math.max(0, ((x - px) * ex + (z - pz) * ez) / (ex * ex + ez * ez || 1))), d = (px + ex * u - x) ** 2 + (pz + ez * u - z) ** 2;
+      if (d < near) { near = d; out = c[i - 1] + (c[i] - c[i - 1]) * u; }
+    }
+    return [out, near];
+  };
+  for (let v = 0; v < net.n; v++) {
+    const o = v * 3, m = rest[o] < 0 ? -1 : 1, b = UB.UPPER + (m < 0 ? ARM_BONES : 0), r = b * 9;
+    // (from the elbow on the sleeve follows other bones: there, as on all of the arm, it is where it is at rest)
+    let x = rest[o], y = rest[o + 1], z = rest[o + 2];
+    if ((x * m - s[0]) * ARM_A[0] + (y - s[1]) * ARM_A[1] < 0.7 * UPPER_ARM) {
+      const dx = pos[o] - T[b * 3], dy = pos[o + 1] - T[b * 3 + 1], dz = pos[o + 2] - T[b * 3 + 2];
+      x = R[r] * dx + R[r + 3] * dy + R[r + 6] * dz; y = R[r + 1] * dx + R[r + 4] * dy + R[r + 7] * dz; z = R[r + 2] * dx + R[r + 5] * dy + R[r + 8] * dz;
+    }
+    out[v * 4 + 1] = (x * m - s[0]) * ARM_P[0] + (y - s[1]) * ARM_P[1]; out[v * 4 + 2] = z - s[2];
+    // Behind the armpit the hanging arm folds the cloth in, and a count by where it lies then would run back
+    // upon itself: there it goes by the figure at rest. (At the height of the joint the two are the same.)
+    const back = ease((s[1] + 0.02 - rest[o + 1]) / 0.04) * ease((-0.005 - rest[o + 2]) / 0.03), straight = (m * (pos[o] + (rest[o] - pos[o]) * back)) / RIB;
+    const up = st(RIBS.up[0], RIBS.up[1], rest[o + 1]), j = Math.min(rows.length - 1, Math.max(0, (rest[o + 1] - lo) / RIBS.every)), k = Math.min(rows.length - 2, Math.floor(j));
+    // (out on the sleeve it is not asked for)
+    const asked = up < 1 && v < net.body.n && onSleeveSide(m * rest[o], rest[o + 1], rest[o + 2]) < 0.02;
+    table.forEach((t, i) => {
+      let c = straight;
+      if (asked && (i ? SIDE_SEAM - rest[o + 2] : rest[o + 2] - SIDE_SEAM) > -PAST) {
+        // between the height below and the one above. (In the top of the armpit the one above does not come round any more:
+        // its nearest place is far off, on another rib, and between the two the ribs would run level. So the far one counts for less.)
+        const [low, high] = [0, 1].map((h) => { const [n, far] = read(t[k + h], m * rest[o], rest[o + 2]); return [n, (h ? j - k : 1 + k - j) / (1 + (far / 0.010 ** 2) ** 2) + 1e-9]; });
+        c = (low[0] * low[1] + high[0] * high[1]) / (low[1] + high[1]);
+      }
+      out[v * 4 + i * 3] = m * (c + (straight - c) * up);
+    });
+  }
+  return out;
+}
+
+/** the top with the bones it follows, with how open it is to the light from place to place, and with what its ribs are counted by (see hanging) */
+export function makeTop(): { net: TopNet & { bones: NonNullable<NetMesh['bones']>; hang: Float32Array }; open: Float32Array } {
+  const net = topNet(), worn = { ...net, ...withBones(net) };
+  return { net: { ...worn, hang: hanging(worn) }, open: openness(net) };
 }
