@@ -13,6 +13,7 @@ const NT = NA + NB; // rows along the foot
 /** rows per leg: cap + horizontal + fan + foot */
 export const NR = 1 + (NH + 1) + NF + NT;
 export const J_FAN = NH + 2; // first fan row
+export const J_FOOT = J_FAN + NF; // first row along the foot
 /** first row that belongs to the toes */
 export const J_TOES = J_FAN + NF + NA;
 /** from this row on a garment does not follow each toe: it spans them, see BodyMesh.buildGarment */

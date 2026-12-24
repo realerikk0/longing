@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LAMP_AT, LAMP_TO } from './lamps';
 
 // The scene needs a colour attachment the tights and hair can blend into before
 // the final tone map. Three's output pass asks for four samples (up to the GL
@@ -71,6 +72,8 @@ export class Stage {
   /** the floor: it shows nothing of itself, only the shadows on it */
   floor: THREE.Mesh<THREE.PlaneGeometry, THREE.ShadowMaterial>;
   private bg: THREE.ShaderMaterial;
+  /** the scene is drawn into a picture of linear light first, and onto the canvas from there */
+  private linear: boolean;
 
   constructor(public canvas: HTMLCanvasElement) {
     // Request MSAA only on the scene target. The canvas receives one full-screen
@@ -79,7 +82,8 @@ export class Stage {
       alpha: false, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: true,
     });
     if (!context) throw new Error('WebGL 2 is required');
-    const renderer = new THREE.WebGLRenderer({ canvas, context, ...sceneOutput(context) });
+    const output = sceneOutput(context), renderer = new THREE.WebGLRenderer({ canvas, context, ...output });
+    this.linear = output.outputBufferType !== THREE.UnsignedByteType;
     this.renderer = renderer;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -87,6 +91,8 @@ export class Stage {
     renderer.toneMappingExposure = 1.0;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
+    // (asked now, while the card has nothing to do, and kept by three.js: any question put to it later waits until it is done with all it was given)
+    renderer.capabilities.getMaxAnisotropy();
 
     this.bg = new THREE.ShaderMaterial({
       vertexShader: BG_VERT,
@@ -102,8 +108,8 @@ export class Stage {
 
     // key: front-left, high
     const key = new THREE.DirectionalLight(0xfff1e4, 2.5);
-    key.position.set(-1.5, 2.9, 3.0);
-    key.target.position.set(0, 0.6, 0);
+    key.position.set(...LAMP_AT.key);
+    key.target.position.set(...LAMP_TO);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
     const sc = key.shadow.camera;
@@ -114,19 +120,19 @@ export class Stage {
     this.key = key;
     this.scene.add(key, key.target);
 
-    const fill = new THREE.DirectionalLight(0xbfd4ff, 0.55);
-    fill.position.set(2.6, 1.0, 2.0);
-    fill.target.position.set(0, 0.6, 0);
+    const fill = new THREE.DirectionalLight(0xffe9d6, 0.9);
+    fill.position.set(...LAMP_AT.fill);
+    fill.target.position.set(...LAMP_TO);
     this.scene.add(fill, fill.target);
 
     const rim = new THREE.DirectionalLight(0xcfe6ff, 1.5);
-    rim.position.set(2.2, 1.6, -2.6);
-    rim.target.position.set(0, 0.6, 0);
+    rim.position.set(...LAMP_AT.rim);
+    rim.target.position.set(...LAMP_TO);
     this.scene.add(rim, rim.target);
 
     const rim2 = new THREE.DirectionalLight(0xffe6d2, 0.7);
-    rim2.position.set(-2.6, 1.2, -2.0);
-    rim2.target.position.set(0, 0.6, 0);
+    rim2.position.set(...LAMP_AT.rimLeft);
+    rim2.target.position.set(...LAMP_TO);
     this.scene.add(rim2, rim2.target);
 
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(8, 8), new THREE.ShadowMaterial({ opacity: 0.28 }));
@@ -152,6 +158,23 @@ export class Stage {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.bg.uniforms.uAspect.value = w / h;
+  }
+
+  /**
+   * Have the programs of all that is in the scene put together before the first picture wants them:
+   * the graphics card does that beside whatever the page is doing.
+   */
+  prepare() {
+    const r = this.renderer;
+    // (without the card there is nothing to make them on, and older browsers then hand out shaders that three.js
+    // stumbles over: the first picture makes the programs itself)
+    if (r.getContext().isContextLost()) return;
+    // (a program that draws into the linear picture is another than one that draws onto the canvas)
+    const into = this.linear ? new THREE.WebGLRenderTarget(1, 1) : null;
+    r.setRenderTarget(into);
+    r.compile(this.scene, this.camera);
+    r.setRenderTarget(null);
+    into?.dispose();
   }
 
   render() {

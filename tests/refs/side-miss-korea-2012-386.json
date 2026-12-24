@@ -1,0 +1,15 @@
+{
+  "source": "https://commons.wikimedia.org/wiki/File:Miss_Korea_2012_(386).jpg",
+  "view": "side",
+  "subject": "adult contestant on stage, swimsuit round of a public pageant, seen from her left side, standing on the far leg with the near leg set forward, high heels",
+  "method": "skin segmented from the stage by colour on the 1280 px rendition; widths of the standing leg taken square to its axis (it leans 14 degrees) every 10 px along it, median of five and a light smoothing along the leg; divided by the depth of the calf at its deepest (106 px). Only these numbers are kept, not the photo.",
+  "notes": "The other thigh hides the standing leg above the knee and a head in the audience hides its ankle, so neither the crotch nor the ankle can be placed: the samples are counted from the calf instead. In heels the calf is drawn up and ends sooner below, which is the way the model differs from 0.25 on (3 to 4 % deeper). Toward the knee (-1 and -1.25) the model is deeper as well: this leg is longer for the depth of its calf (about 3.9 calf depths from knee to ankle, read off the other leg; the model 3.3), so its knee lies further off in these units.",
+  "calf": {
+    "off": "distance below the deepest point of the calf / depth of the calf there (negative: toward the knee)",
+    "w": "depth of the leg / depth of the calf at its deepest",
+    "samples": [
+      [-1.25, 0.957], [-1.0, 0.925], [-0.75, 0.952], [-0.5, 0.972], [-0.25, 0.978], [0.0, 0.998],
+      [0.25, 0.959], [0.5, 0.901], [0.75, 0.827]
+    ]
+  }
+}

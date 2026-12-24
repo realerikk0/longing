@@ -6,7 +6,7 @@
 // through ry() and their widths through the figure's scale factors, so another set of knobs
 // gives another body without touching the tables.
 
-import { FOOT, H, H0, SLIM, STANCE, WAIST, leanAt, ry, waistShare } from './figure';
+import { FOOT, H, H0, SLIM, STANCE, WAIST, buildAt, leanAt, ry, waistShare } from './figure';
 
 export const B = {
   PELVIS: 0,
@@ -257,10 +257,13 @@ const LEG: number[][] = [
 ];
 const LEG_K = LEG.map((r) => {
   const w = SLIM * (1 + (WAIST - 1) * waistShare(r[0]));
-  const c = (r[1] + r[2]) / 2, m = r[3] + r[5] * (r[4] - r[3]);
+  // the build first (figure.ts): narrower about a line of its own across the leg, shallower about the widest point
+  const b = buildAt(r[0]), pin = r[1] + b.pin * (r[2] - r[1]);
+  const xi = pin + (r[1] - pin) * b.x, xo = pin + (r[2] - pin) * b.x;
+  const c = (xi + xo) / 2, m = r[3] + r[5] * (r[4] - r[3]), wz = w * b.z;
   // the table is drawn on a plumb line; the leg leans back from the hip (figure.ts)
   const y = ry(r[0]), dz = leanAt(y);
-  return [y, c + (r[1] - c) * w, c + (r[2] - c) * w, m + (r[3] - m) * w + dz, m + (r[4] - m) * w + dz, r[5], r[6] ?? 2, r[7] ?? 2];
+  return [y, c + (xi - c) * w, c + (xo - c) * w, m + (r[3] - m) * wz + dz, m + (r[4] - m) * wz + dz, r[5], r[6] ?? 2, r[7] ?? 2];
 });
 const LEG_TOP = LEG_K[LEG_K.length - 1][0];
 const KNEE_DOME = 0.05, ANKLE_DOME = 0.04, ANKLE_TOP = H.ankleJoint - 0.009 * FOOT;
@@ -337,8 +340,8 @@ const MOUND: number[][] = [
 ];
 {
   const K = MOUND.map((r) => {
-    const mid = r[2] + r[4] * (r[3] - r[2]);
-    return [ry(r[0]), r[1] * SLIM, mid + (r[2] - mid) * SLIM, mid + (r[3] - mid) * SLIM, r[4], r[5], r[6]];
+    const mid = r[2] + r[4] * (r[3] - r[2]), b = buildAt(r[0]), wz = SLIM * b.z;
+    return [ry(r[0]), r[1] * SLIM * b.x, mid + (r[2] - mid) * wz, mid + (r[3] - mid) * wz, r[4], r[5], r[6]];
   });
   const loft = makeLoft(0, K[0][0], K[K.length - 1][0], (y) => {
     const [hw, zb, zf, wz, nb, nf] = curve(K, y);
@@ -372,11 +375,14 @@ const BUTT: number[][] = [
 ];
 {
   const yb = ry(0.834);
-  const K = BUTT.map((r) => [
-    // below its fullest point the buttock keeps its own height, whatever the legs do
-    r[0] < 0.834 ? yb - (0.834 - r[0]) * ((H.buttock - H.furrow) / (H0.buttock - H0.furrow)) : ry(r[0]),
-    r[1] * SLIM, r[2] * SLIM, r[3] * SLIM, r[4] * SLIM,
-  ]);
+  const K = BUTT.map((r) => {
+    const b = buildAt(r[0]);
+    return [
+      // below its fullest point the buttock keeps its own height, whatever the legs do
+      r[0] < 0.834 ? yb - (0.834 - r[0]) * ((H.buttock - H.furrow) / (H0.buttock - H0.furrow)) : ry(r[0]),
+      r[1] * SLIM, r[2] * SLIM * b.x, r[3] * SLIM * b.x, r[4] * SLIM * b.z,
+    ];
+  });
   const loft = makeLoft(0, K[0][0], K[K.length - 1][0], (y) => {
     const [cx, ri, ro, zb] = curve(K, y);
     return [cx, 0, ro, ri, 0.03, -zb, 0, 2, 2];
@@ -391,6 +397,9 @@ LF('shin', makeLoft(0, ANKLE_TOP - ANKLE_DOME, DIM.KNEE[1] + KNEE_DOME, (y) =>
   shrink(legSection(y), y > DIM.KNEE[1] ? dome((y - DIM.KNEE[1]) / KNEE_DOME) : y < ANKLE_TOP ? dome((ANKLE_TOP - y) / ANKLE_DOME) : 1)), 1e-6);
 // kneecap: a soft, rounded plate in the middle of the front of the knee. It comes after the shin
 // so that it blends into both halves of the knee alike.
+const KNEECAP_P = raw.length / STRIDE;
+/** a primitive that sdfRest passes over (-1: none): see sdfNoKneecap */
+let LEFT_OUT = -1;
 {
   const zf = curve(LEG_K, H.patella)[3];
   // (set a little high: with the hollow under the knee, the proudest point comes out lower than the plate's middle)
@@ -666,14 +675,16 @@ const NAVEL = { z: 0, ready: false };
 
 /**
  * Rest-pose body distance. mask bit 1 includes the +X leg, bit 2 the -X leg;
- * pelvis primitives are always included.
+ * pelvis primitives are always included. noNavel: the belly without the dimple of the navel
+ * (what cloth lies on).
  */
-export function sdfRest(x: number, y: number, z: number, mask: number, noToes = false): number {
+export function sdfRest(x: number, y: number, z: number, mask: number, noToes = false, noNavel = false): number {
   let d = 1e9;
   for (let p = 0, o = 0; p < NPRIM; p++, o += STRIDE) {
     const g = P[o + 11];
     if (g !== 0 && !(mask & g)) continue;
     if (noToes && P[o] === 3) continue;
+    if (p === LEFT_OUT) continue;
     if (y < P[o + 12] - 0.07 || y > P[o + 13] + 0.07) continue;
     const b = p * 7, q = BOX[b + 6];
     if (q > 0) {
@@ -682,7 +693,7 @@ export function sdfRest(x: number, y: number, z: number, mask: number, noToes = 
     }
     d = meet(d, sdfPrim(o, x, y, z), kOf(o, x, y, z), o);
   }
-  if (NAVEL.ready && y > DIM.NAVEL_Y - 0.04 && y < DIM.NAVEL_Y + 0.04 && z > 0.04 && x > -0.05 && x < 0.05) {
+  if (NAVEL.ready && !noNavel && y > DIM.NAVEL_Y - 0.04 && y < DIM.NAVEL_Y + 0.04 && z > 0.04 && x > -0.05 && x < 0.05) {
     const dx = x, dy = (y - DIM.NAVEL_Y) * 0.8, dz = z - NAVEL.z;
     // (a shallow dimple: the navel itself is finer than the mesh and is drawn by the skin shader, bellyH)
     const dn = Math.sqrt(dx * dx + dy * dy + dz * dz) - 0.011;
@@ -696,6 +707,36 @@ export function sdfRest(x: number, y: number, z: number, mask: number, noToes = 
 
 export function sdfSide(x: number, y: number, z: number): number {
   return sdfRest(x, y, z, 1);
+}
+
+/**
+ * The +X leg at rest as it would be without its kneecap. A bent knee takes the kneecap along
+ * with the shin (body/flesh.ts): for that the skin has to be known without it.
+ */
+export function sdfNoKneecap(x: number, y: number, z: number): number {
+  LEFT_OUT = KNEECAP_P;
+  const d = sdfRest(x, y, z, 1);
+  LEFT_OUT = -1;
+  return d;
+}
+
+/**
+ * How far the skin stands out over the kneecap, along the way n from a point p of the +X leg
+ * without it (both in the rest pose's coordinates): the kneecap joined to a skin that is flat
+ * there and faces along n, with the blend it has in the body. 0 where the kneecap is out of reach.
+ */
+export function overKneecap(px: number, py: number, pz: number, nx: number, ny: number, nz: number): number {
+  const o = KNEECAP_P * STRIDE, k = P[o + 2];
+  const cx = px - P[o + 3], cy = py - P[o + 4], cz = pz - P[o + 5], rx = P[o + 6], ry = P[o + 7], rz = P[o + 8];
+  if (sdEllipsoid(cx, cy, cz, rx, ry, rz) >= k) return 0;
+  // the skin is at height t over the flat where the two distances, joined, come to nothing
+  let lo = 0, hi = 0.012;
+  for (let i = 0; i < 9; i++) {
+    const t = (lo + hi) / 2;
+    if (meet(t, sdEllipsoid(cx + nx * t, cy + ny * t, cz + nz * t, rx, ry, rz), k, o) < 0) lo = t;
+    else hi = t;
+  }
+  return (lo + hi) / 2;
 }
 
 /** the +X foot on its own: equal to the body's distance wherever nothing but the foot is near */

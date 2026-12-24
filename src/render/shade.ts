@@ -104,7 +104,7 @@ float skirtVisibility(vec3 p, vec3 n) {
   // the hem as an edge over the point: the lower it hangs past the point, the less sky is left
   float vis = 0.5 * (1.0 - down / sqrt(down * down + max(out_, 0.006) * max(out_, 0.006)));
   // not under the sheet at all: above where it hangs from, or facing away from it
-  float under = smoothstep(0.012, -0.012, dot(top - p, along)) * smoothstep(-0.03, 0.01, out_);
+  float under = (1.0 - smoothstep(-0.012, 0.012, dot(top - p, along))) * smoothstep(-0.03, 0.01, out_);
   return mix(1.0, vis, under * uSkirtOn);
 }
 `;
@@ -148,21 +148,57 @@ vec2 legOwn(vec3 rest) {
     smoothstep(${f(KNEE_Y + 0.04)}, ${f(KNEE_Y + 0.12)}, rest.y));
 }
 const float R_HIP = 0.088, R_KNEE = 0.056, R_SHIN = 0.058, R_ANKLE = 0.034;
+// Share of the half-space over a point that the bend of its own knee hides. The backs of thigh
+// and shin stand over each other there like two walls that meet in the fold: the nearer a point
+// lies to the plane between the two, and the more it faces across it, the less it sees. (The
+// capsules cannot say this: next to the knee a point lies on both.)
+float bendHide(vec3 p, vec3 n, vec3 rest, int s) {
+  vec3 k = uLeg[s + 1], t = normalize(uLeg[s] - k), a = normalize(uLeg[s + 2] - k);
+  float bent = smoothstep(-0.9, -0.2, dot(t, a));
+  // (a straight leg has no bend to stand in)
+  if (bent <= 0.0) return 0.0;
+  vec3 m = normalize(t - a), i = normalize(t + a);
+  float side = rest.y > ${f(KNEE_Y)} ? 1.0 : -1.0, d = side * dot(p - k, m);
+  // the other wall is as far beyond the plane as this one is short of it
+  float w = min(R_KNEE / max(2.0 * d, 1e-4), 1.0);
+  return bent * smoothstep(0.0, 0.03, dot(p - k, i)) * max(-side * dot(n, m), 0.0) * w * sqrt(w);
+}
 // what is left of the sky over a point between the legs
 float legSky(vec3 p, vec3 n, vec3 rest) {
   int s = rest.x < 0.0 ? 3 : 0, o = 3 - s;
   vec2 own = legOwn(rest);
+  float bend = bendHide(p, n, rest, s), below = step(rest.y, ${f(KNEE_Y)});
   float v = 1.0 - capHide(p, n, uLeg[o], uLeg[o + 1], R_HIP, R_KNEE, 0.25, 1.0);
   v *= 1.0 - capHide(p, n, uLeg[o + 1], uLeg[o + 2], R_SHIN, R_ANKLE, 0.0, 1.0);
-  v *= 1.0 - own.x * capHide(p, n, uLeg[s], uLeg[s + 1], R_HIP, R_KNEE, 0.25, 0.85);
-  v *= 1.0 - own.y * capHide(p, n, uLeg[s + 1], uLeg[s + 2], R_SHIN, R_ANKLE, 0.15, 1.0);
+  v *= 1.0 - max(own.x * capHide(p, n, uLeg[s], uLeg[s + 1], R_HIP, R_KNEE, 0.25, 0.85), below * bend);
+  v *= 1.0 - max(own.y * capHide(p, n, uLeg[s + 1], uLeg[s + 2], R_SHIN, R_ANKLE, 0.15, 1.0), (1.0 - below) * bend);
   return v;
+}
+// Share of a light from direction l that the bend of the point's own knee lets by: the wall the
+// other half of the leg makes stands in it, as far along and as wide as the leg is. (A shadow
+// map needs this too: where calf lies on thigh it lets the light in under the edge.)
+float bendPass(vec3 p, vec3 l, vec3 rest) {
+  int s = rest.x < 0.0 ? 3 : 0;
+  vec3 k = uLeg[s + 1], t = normalize(uLeg[s] - k), a = normalize(uLeg[s + 2] - k);
+  float bent = smoothstep(-0.9, -0.2, dot(t, a));
+  if (bent <= 0.0) return 1.0;
+  vec3 m = t - a, i = t + a;
+  // (sine and cosine of half the angle the two walls stand at)
+  float sn = 0.5 * length(m), cs = 0.5 * length(i);
+  m /= 2.0 * sn; i /= 2.0 * cs;
+  float side = rest.y > ${f(KNEE_Y)} ? 1.0 : -1.0, d = max(side * dot(p - k, m), 0.0), r = dot(p - k, i);
+  float q = -side * dot(l, m), li = dot(l, i), den = cs * q - li * sn;
+  // (a light on this side of the plane, or one that looks out of the bend, does not come by the other wall)
+  if (q <= 1e-4 || den <= 1e-5) return 1.0;
+  // where it comes through that wall: so far out from the fold, so far to the side of this point
+  float u = (r * q + li * d) / den, aside = (d + max(u, 0.0) * sn) / q * sqrt(max(1.0 - q * q - li * li, 0.0));
+  return 1.0 - bent * smoothstep(0.0, 0.03, r) * (1.0 - smoothstep(0.6 * R_KNEE, 1.4 * R_KNEE, aside)) * (1.0 - smoothstep(0.25, 0.4, u));
 }
 // what is left of a light without a shadow map of its own: the legs and the skirt stand in it
 float legLight(vec3 p, vec3 l, vec3 rest) {
   int s = rest.x < 0.0 ? 3 : 0, o = 3 - s;
   vec2 own = legOwn(rest);
-  float v = capPass(p, l, uLeg[o], uLeg[o + 1], R_HIP, R_KNEE, 0.25, 1.0);
+  float v = bendPass(p, l, rest) * capPass(p, l, uLeg[o], uLeg[o + 1], R_HIP, R_KNEE, 0.25, 1.0);
   v *= capPass(p, l, uLeg[o + 1], uLeg[o + 2], R_SHIN, R_ANKLE, 0.0, 1.0);
   v *= mix(1.0, capPass(p, l, uLeg[s], uLeg[s + 1], R_HIP, R_KNEE, 0.25, 0.85), own.x);
   v *= mix(1.0, capPass(p, l, uLeg[s + 1], uLeg[s + 2], R_SHIN, R_ANKLE, 0.15, 1.0), own.y);
@@ -178,12 +214,12 @@ export const WALE_PARS = /* glsl */ `
 uniform vec3 uFoot[2];
 vec3 waleWay(vec3 rest) {
   int s = rest.x < 0.0 ? 3 : 0;
-  vec3 w = mix(vec3(0.0, -1.0, 0.0), normalize(uLeg[s + 1] - uLeg[s]), smoothstep(${f(H.hipJoint + 0.03)}, ${f(CROTCH_Y - 0.02)}, rest.y));
-  w = mix(w, normalize(uLeg[s + 2] - uLeg[s + 1]), smoothstep(${f(KNEE_Y + 0.06)}, ${f(KNEE_Y - 0.06)}, rest.y));
+  vec3 w = mix(vec3(0.0, -1.0, 0.0), normalize(uLeg[s + 1] - uLeg[s]), (1.0 - smoothstep(${f(CROTCH_Y - 0.02)}, ${f(H.hipJoint + 0.03)}, rest.y)));
+  w = mix(w, normalize(uLeg[s + 2] - uLeg[s + 1]), (1.0 - smoothstep(${f(KNEE_Y - 0.06)}, ${f(KNEE_Y + 0.06)}, rest.y)));
   // Below the ankle they turn to run along the foot. (Between the two the way is a slant one,
   // and what is left of it on the surface is right: down the back of the heel, forward under it,
   // slanting around its sides and over the instep.)
-  return normalize(mix(w, uFoot[s / 3], smoothstep(${f(0.135 * FOOT)}, ${f(0.035 * FOOT)}, rest.y)));
+  return normalize(mix(w, uFoot[s / 3], (1.0 - smoothstep(${f(0.035 * FOOT)}, ${f(0.135 * FOOT)}, rest.y))));
 }
 `;
 
@@ -231,7 +267,8 @@ float knitWeight(vec3 rest) {
   float cut = ${f(CROTCH_Y + 0.004)} + 0.105 * smoothstep(0.035, 0.165, ax);
   float brief = smoothstep(cut - 0.003, cut + 0.003, rest.y);
   float seam = (1.0 - smoothstep(0.0008, 0.0022, ax)) * smoothstep(${f(CROTCH_Y - 0.012)}, ${f(CROTCH_Y + 0.004)}, rest.y);
-  float toes = ${f(DIM.ANKLE[2] + 0.108 * FOOT)} - 0.3 * (ax - ${f(DIM.ANKLE[0])});
+  // (the toe cap takes up the front quarter of the foot: it ends a centimetre behind the webs of the toes)
+  float toes = ${f(DIM.ANKLE[2] + 0.135 * FOOT)} - 0.3 * (ax - ${f(DIM.ANKLE[0])});
   float toe = smoothstep(toes - 0.004, toes + 0.004, rest.z) * (1.0 - smoothstep(${f(0.055 * FOOT)}, ${f(0.075 * FOOT)}, rest.y));
   return 1.0 + 1.3 * brief + 2.2 * band + 2.5 * seam + 1.0 * toe;
 }
@@ -396,11 +433,34 @@ vec3 tiltBy(vec3 n, vec2 dh) {
 }
 `;
 
+/**
+ * What a shader hands from the corners of a triangle to its pixels is worked out at the middle of the
+ * pixel, and at the edge of a triangle that may lie beside it. Where skin turns away from the viewer,
+ * at the rim of a finger or a nostril, beside it is far off: the pixel gets a place, a normal and a
+ * shadow of nowhere, and now and then the whole light of the key lamp, as one bright dot. With this
+ * it is worked out inside the triangle. (three.js writes `varying`, and says before the shader what
+ * that stands for; nothing changes for a pixel that lies in the triangle altogether.)
+ */
+export function insideEdges(sh: { vertexShader: string; fragmentShader: string }) {
+  sh.vertexShader = `#undef varying\n#define varying centroid out\n${sh.vertexShader}`;
+  sh.fragmentShader = `#undef varying\n#define varying centroid in\n${sh.fragmentShader}`;
+}
+
 /** swap a piece of a three.js shader chunk, loudly when the chunk no longer has it */
 export function swap(src: string, from: string, to: string): string {
   if (!src.includes(from)) throw new Error('shader: three.js chunk changed: ' + from);
   return src.replace(from, to);
 }
+
+/**
+ * A pixel is thrown away at the very end of the shader, not where it is found out that it should be.
+ * Pixels are worked out in squares of four, and once one of them has stopped every later difference
+ * between neighbours (dFdx, fwidth, the size a texture is read at) is undefined for the other three:
+ * along the edges of what was cut away some graphics cards drew black dashes. So a shader sets
+ * `cutAway` (CUT_PARS declares it) and goes on; cutLast lets it act on that.
+ */
+export const CUT_PARS = 'bool cutAway = false;\n';
+export const cutLast = (fragment: string): string => swap(fragment, '#include <dithering_fragment>', '#include <dithering_fragment>\nif (cutAway) discard;');
 
 /**
  * The loop over the directional lights, with hooks, each an expression in
@@ -410,14 +470,9 @@ export function swap(src: string, from: string, to: string): string {
  */
 export function lightsBegin(hooks: { unshadowed?: string; every?: string; shadowed?: (shadow: string) => string }): string {
   let src = THREE.ShaderChunk.lights_fragment_begin;
+  // (first what stands behind the shadow, for once that is wrapped its end can no longer be told)
   const anchor = /vDirectionalShadowCoord\[ i \] \) : 1\.0;\s*#endif/;
   if (!anchor.test(src)) throw new Error('shader: three.js chunk changed: the loop over the directional lights');
-  if (hooks.shadowed) {
-    const line = /directLight\.color \*= (\( directLight\.visible && receiveShadow \) \? getShadow\( directionalShadowMap\[ i \][^;]*vDirectionalShadowCoord\[ i \] \) : 1\.0);/;
-    if (!line.test(src)) throw new Error('shader: three.js chunk changed: the shadow of a directional light');
-    const wrap = hooks.shadowed;
-    src = src.replace(line, (_m, shadow: string) => `directLight.color *= ${wrap(shadow)};`);
-  }
   let add = '';
   if (hooks.unshadowed) add += `
 		#if ! defined( USE_SHADOWMAP ) || ( UNROLLED_LOOP_INDEX >= NUM_DIR_LIGHT_SHADOWS )
@@ -425,5 +480,12 @@ export function lightsBegin(hooks: { unshadowed?: string; every?: string; shadow
 		#endif`;
   if (hooks.every) add += `
 		directLight.color *= ${hooks.every};`;
-  return src.replace(/vDirectionalShadowCoord\[ i \] \) : 1\.0( \))?;\s*#endif/, (m) => m + add);
+  src = src.replace(anchor, (m) => m + add);
+  if (hooks.shadowed) {
+    const line = /directLight\.color \*= (\( directLight\.visible && receiveShadow \) \? getShadow\( directionalShadowMap\[ i \][^;]*vDirectionalShadowCoord\[ i \] \) : 1\.0);/;
+    if (!line.test(src)) throw new Error('shader: three.js chunk changed: the shadow of a directional light');
+    const wrap = hooks.shadowed;
+    src = src.replace(line, (_m, shadow: string) => `directLight.color *= ${wrap(shadow)};`);
+  }
+  return src;
 }

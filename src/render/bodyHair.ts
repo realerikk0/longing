@@ -112,6 +112,8 @@ function growth(x: number, y: number, z: number, nx: number, ny: number, nz: num
   // between the legs, and where the legs meet the trunk in front: none (the figure is a dress form there)
   per *= 1 - ss(0.35, 0.75, -out) * bell((y - H.crotch) / 0.05);
   per *= 1 - Math.min(1, 1.8 * bell(x / 0.06, (y - (H.crotch + 0.025)) / 0.05) * ss(-0.2, 0.3, nz));
+  // none where the skin of the trunk takes over (WAIST_SEAM of body/upperMesh.ts): that has no down
+  per *= 1 - ss(H.top - 0.11, H.top - 0.04, y);
   // the foot: a little on the instep and around the ankle, none on the sole, the heel and the toes
   per += foot * 4 * ss(0.3, 0.7, ny) * (1 - ss(0.07, 0.1, fz)) * ss(0.03, 0.05, y);
 

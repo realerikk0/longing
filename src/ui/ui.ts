@@ -22,6 +22,8 @@ export interface UIHooks {
   setHair(on: boolean): void;
   /** the skirt and the tights: on the figure, or off it */
   setWorn(on: boolean): void;
+  /** the top: on the figure, or off it */
+  setTop(on: boolean): void;
   setDebug(on: boolean): void;
   click(): void;
 }
@@ -164,6 +166,7 @@ export class UI {
       this.toolBtns.tear.disabled = !on;
       if (!on && this.toolBtns.tear.classList.contains('on')) { this.setTool('pose'); hooks.setTool('pose'); }
     }));
+    setPop.append(this.toggle('上衣', true, (on) => hooks.setTop(on)));
     setPop.append(this.toggle('性能读数', false, (on) => hooks.setDebug(on)));
     this.root.append(bar, setPop);
     this.bindPopover(gear, setPop);

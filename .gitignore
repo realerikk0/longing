@@ -3,6 +3,10 @@ dist
 .DS_Store
 .claude/
 .worktrees/
+__pycache__/
+
+# the pictures of the README as they were recorded (scripts/media)
+.media/
 
 # side-by-side pictures that contain screenshots of the reference site: for review only, not for publishing
 docs/shots/*-vs-filament-*.png

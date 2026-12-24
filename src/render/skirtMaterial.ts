@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLSL_NOISE, swap } from './shade';
+import { CUT_PARS, GLSL_NOISE, cutLast, swap } from './shade';
 import { bodyRing } from '../body/bodyMesh';
 import { SU, Y_WAIST } from '../sim/skirt';
 
@@ -10,38 +10,80 @@ varying float vFade;
 varying vec2 vSuv;
 varying vec2 vCloth;
 varying vec4 vFold;
+varying vec2 vOver;
+varying vec3 vShadowN;
+varying float vOut;
 `;
 
 const FRAG_PARS = /* glsl */ `
 ${GLSL_NOISE}
-// the ribs of the twill: up to the right, steeper than the diagonal, 0.85 mm apart
+${CUT_PARS}// the ribs of the twill: up to the right, steeper than the diagonal, 0.85 mm apart
 const vec2 RIB = vec2(0.891, 0.454) / 0.00085;
 // which side of the cloth is seen (1: the right side), and from where (1: from outside the skirt)
 float clothRight;
 float seenOut;
-// a normal tilted by the slope of a height (metres) that changes by dh from pixel to pixel
-vec3 tiltBy(vec3 n, vec2 dh) {
+// the slope of a height (metres) that changes by dh from pixel to pixel: its gradient over the surface
+vec3 slopeOf(vec3 n, vec2 dh) {
   vec3 px = dFdx(-vViewPosition), py = dFdy(-vViewPosition);
   vec3 r1 = cross(py, n), r2 = cross(n, px);
   float det = dot(px, r1);
-  if (abs(det) < 1e-12) return n;
-  return normalize(n - (dh.x * r1 + dh.y * r2) / det);
+  if (abs(det) < 1e-12) return vec3(0.0);
+  return (dh.x * r1 + dh.y * r2) / det;
 }
 `;
 
 const COLOR = /* glsl */ `
 {
   clothRight = gl_FrontFacing ? 1.0 : 0.0;
-  seenOut = step(0.0, (gl_FrontFacing ? 1.0 : -1.0) * vFold.z);
-  // what lies folded under the pleat before it is not seen from outside while the pleats lie closed
-  // (the layers are a millimetre apart: not drawing it is surer than trusting them to stay in order)
-  if (seenOut > 0.5 && vFold.x < -0.0004 && vFold.w < 0.005) discard;
+  // The shadow filter compares depths along the plane the surface lies in. Taken from each
+  // triangle (as the filter does by itself), that plane turns from one triangle of the grid to
+  // the next where the cloth is bunched (pleats pulled open beside a tear: 5 mm of depth over a
+  // 15 mm cell), and across the centimetre the filter looks over (SHADOW_CRISP) one triangle's
+  // plane runs under its neighbours: every other triangle stood in their shadow, a row of dark
+  // teeth down the pleat. The cloth's own normal turns smoothly from corner to corner.
+  #ifdef SHADOW_PLANE
+  shadowPlaneSlope = -vShadowN.xy / (vShadowN.z < 0.0 ? min(vShadowN.z, -1e-5) : max(vShadowN.z, 1e-5));
+  #endif
+  // The right side of a panel faces out of the skirt (vFold.z 1) or, folded back under the pleat
+  // before, into it (-1): seen there, it is seen from inside. Unless the eye is outside the skirt
+  // (vOut) and looks in under the fold at a pleat pulled open, the panel standing in it like the
+  // riser of a step. (A pleat opens from row to row, and vFold.z between a corner at -1 and one
+  // at 1 says nothing: taken at its word there, the lining began halfway across each cell, a
+  // step to every row.) The wrong side likewise: of a panel whose right side faces out it is
+  // seen from inside, of one folded back from outside, and between the two the eye says which.
+  // (Cloth pinched in the fingers lies pressed flat, a panel folded back at one row and laid
+  // open at the next: the cell between is twisted, half of it turned over. Taken as seen from
+  // inside wherever vFold.z came out above nothing, the half turned over was drawn as lining,
+  // on top of the panel that should cover it: pale triangles at the fingers.)
+  bool riser = gl_FrontFacing && vFold.z < 0.99;
+  seenOut = gl_FrontFacing ? (riser ? step(0.0, vOut) : 1.0) : vFold.z < 0.0 ? 1.0 : vFold.z < 0.99 ? step(0.0, vOut) : 0.0;
+  // What lies under the pleat before it, seen from outside. The panel folded back under there
+  // (its wrong side is the one seen) is not drawn while the pleats lie closed (the layers are a
+  // millimetre apart: not drawing it is surer than trusting them to stay in order). The panel
+  // that runs on under there is the floor of the gap under the fold: looked into from the side,
+  // it is what is seen in it, and without it the legs are. Either is drawn only where it lies
+  // clear of the panel over it, which goes under the surface by vOver.x for every metre in from
+  // the fold, as far as vOver.y: not where the two are pressed into one, and not where pleats
+  // that stand open unevenly (beside a tear, over a raised thigh) would bring it through the one
+  // over it. The floor is kept for the last 0.4 mm before the fold, where it comes out from
+  // under it. The panel folded back is not: it ends at the fold, where the panel over it ends
+  // too, and its wrong side is never seen from outside but through that one. (Kept there as
+  // well, it showed wherever the two lay out of order, in cloth bunched in the hand: a pale
+  // hairline down the fold, lit as the panel under it would be.)
+  float clearOf = vFold.y - min(vOver.x * -vFold.x, vOver.y), last = gl_FrontFacing ? -0.0004 : 0.0, dClear = fwidth(clearOf), dOut = fwidth(vOut);
+  vec4 dFold = fwidth(vFold);
+  if (seenOut > 0.5 && !riser && vFold.x < last && ((!gl_FrontFacing && vFold.w < 0.005) || clearOf < 0.0004)) {
+    // (No more is worked out for it here, for a good part of the cloth lies there, but only where the other three
+    // pixels of its square lie there as well, by more than any of this changes within the square: see cutLast.)
+    if (abs(vOut) > dOut && abs(vFold.z - 0.99) > dFold.z && abs(vFold.z) > dFold.z && vFold.x < last - dFold.x && ((!gl_FrontFacing && vFold.w < 0.005 - dFold.w) || clearOf < 0.0004 - dClear)) discard;
+    cutAway = true;
+  }
   vec3 pc = vec3(vCloth, 0.0);
   // screen-door fade for pieces that have fallen off
-  if (vFade < 0.999 && hash31(vec3(gl_FragCoord.xy, 1.0)) > vFade) discard;
+  if (vFade < 0.999 && hash31(vec3(gl_FragCoord.xy, 1.0)) > vFade) cutAway = true;
   // ragged edge along tears
   float fr = vnoise(pc * 1000.0) * 0.6 + vnoise(pc * 2700.0) * 0.4;
-  if (vTear > 0.01 && fr < vTear * 0.42 - 0.1) discard;
+  if (vTear > 0.01 && fr < vTear * 0.42 - 0.1) cutAway = true;
   float fray = smoothstep(0.25, 0.9, vTear);
   // heathered wool, and the ribs of its twill where they are wide enough to see
   float sp = vnoise(pc * 900.0);
@@ -75,14 +117,23 @@ const NORMAL = /* glsl */ `
 {
   float ph = dot(vCloth, RIB);
   float ribs = (1.0 - smoothstep(0.25, 0.7, fwidth(ph))) * seenOut;
-  // ribs 0.04 mm high
-  vec2 dh = 0.00004 * ribs * 6.2831853 * cos(6.2831853 * ph) * vec2(dFdx(ph), dFdy(ph));
+  // Ribs 0.04 mm high, and no steeper than they are woven. Where the grid of the cloth is
+  // squeezed (pinched in the fingers, crumpled at a lifted hem) the ribs come out closer
+  // together than their 0.85 mm, and at the same height that much steeper; lit from the side
+  // they showed as a row of black lines. The slope stops at what the ribs have in flat cloth.
+  vec3 across = slopeOf(normal, vec2(dFdx(ph), dFdy(ph)));
+  // The slope is measured on the triangle and laid on the normal the cloth is lit by. Where the
+  // two are far apart (a cell bent sharply at the pinch, the rim of a fold turning away: 45 to
+  // 60 degrees at the pinch) it tilts that normal the wrong way, and on the edge of the light
+  // one rib goes black along the crease. No ribs in the relief there; the colour keeps them.
+  float even = smoothstep(0.7, 0.9, abs(dot(normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))), normal)));
+  vec3 slope = 0.00004 * ribs * even * 6.2831853 * cos(6.2831853 * ph) * min(1.0, length(RIB) / max(length(across), 1.0)) * across;
 #ifndef BAND
   // the hem is turned up inside: the cloth stands half a millimetre proud of it
   float up = 0.0005 * smoothstep(0.846, 0.856, vSuv.y);
-  dh += vec2(dFdx(up), dFdy(up));
+  slope += slopeOf(normal, vec2(dFdx(up), dFdy(up)));
 #endif
-  normal = tiltBy(normal, dh);
+  normal = normalize(normal - slope);
 }`;
 
 const ROUGH = /* glsl */ `
@@ -100,6 +151,18 @@ const SHADE = /* glsl */ `
 }
 #include <opaque_fragment>`;
 
+/** metres: how far what runs on under the pleat before stands back along the line of sight (see below) */
+const UNDER_BACK = '0.002';
+/** metres: nothing nearer the light than this casts a shadow on the cloth (see below) */
+const SHADOW_GAP = '0.012';
+/**
+ * metres: the least width of the edge of a shadow on the cloth (see the shadow filter in studio.ts). A fold a
+ * few millimetres proud throws a shadow centimetres long in raking light, and where the cloth turns from
+ * the light it shades itself: on a grid this coarse the edges of both came out as steps, a row high.
+ * Softened over the width of a row they are the gradual shade they should be.
+ */
+const SHADOW_CRISP = '0.010';
+
 /**
  * Wool twill with hem stripes, a turned-up hem, a lining on the wrong side, frayed tear edges
  * and a dithered fade for fallen pieces. The same cloth makes the waistband (band = true).
@@ -116,6 +179,7 @@ export function makeSkirtMaterial(band = false): THREE.MeshPhysicalMaterial {
     envMapIntensity: 0.6,
   });
   m.shadowSide = THREE.DoubleSide;
+  m.defines = { ...m.defines, SHADOW_CRISP, SHADOW_PLANE: '' };
   if (band) m.defines = { ...m.defines, BAND: '' };
   m.onBeforeCompile = (sh) => {
     sh.vertexShader = swap(sh.vertexShader, '#include <common>', `#include <common>
@@ -124,17 +188,51 @@ attribute float aTear;
 attribute float aFade;
 attribute vec2 aCloth;
 attribute vec4 aFold;
+attribute vec2 aOver;
+attribute vec3 aOut;
 ${PARS}`);
     sh.vertexShader = swap(sh.vertexShader, '#include <begin_vertex>',
-      '#include <begin_vertex>\nvAng = aAng; vTear = aTear; vFade = aFade; vSuv = uv; vCloth = aCloth; vFold = aFold;');
+      '#include <begin_vertex>\nvAng = aAng; vTear = aTear; vFade = aFade; vSuv = uv; vCloth = aCloth; vFold = aFold; vOver = aOver;');
+    // (more than none: the eye is outside the skirt there)
+    sh.vertexShader = swap(sh.vertexShader, '#include <project_vertex>', `#include <project_vertex>
+vOut = dot(normalMatrix * aOut, -mvPosition.xyz);
+// The panel that runs on under the pleat before stands back along the line of sight, as seen
+// from outside: where it is on the screen stays, what it lies behind does not. A pleat all but
+// closed that runs in under one pulled open beside it (cloth held in a hand) is drawn a
+// millimetre or two from where the panel over it takes it to be, and came out through that
+// panel by a fraction of a millimetre: a dark hairline down the pleat, 3 mm from its fold.
+// Stood back, it loses to the panel just behind it and still covers whatever lies further off.
+if (aFold.x < 0.0 && aFold.z > 0.0 && vOut > 0.0) {
+  mvPosition.xyz *= 1.0 + ${UNDER_BACK} * min(1.0, aFold.x / -0.002) / length(mvPosition.xyz);
+  gl_Position = projectionMatrix * mvPosition;
+}`);
+    // The shadows the cloth takes from the map: none from anything less than SHADOW_GAP nearer
+    // the light than itself. The grid of the cloth is 5 to 10 mm wide: where it is pulled taut
+    // aslant (held in a hand), its triangles stand a few millimetres proud of one another, and in
+    // raking light the map had every other one in the shadow of the next: a row of teeth along
+    // the fold. What lies that close over the cloth is its own folds, and those are shaded from
+    // where they lie in the pleat (SHADE), not from the map.
+    sh.vertexShader = swap(sh.vertexShader, '#include <shadowmap_vertex>', `#include <shadowmap_vertex>
+#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+  // The cloth's own normal in the map's coordinates (the map's axes are square to each other, so
+  // a normal goes over as a direction does, each axis divided by its scale squared).
+  {
+    mat3 sm = mat3(directionalShadowMatrix[ 0 ]);
+    vec3 r0 = vec3(sm[0][0], sm[1][0], sm[2][0]), r1 = vec3(sm[0][1], sm[1][1], sm[2][1]), r2 = vec3(sm[0][2], sm[1][2], sm[2][2]);
+    vShadowN = (sm * shadowWorldNormal) / vec3(dot(r0, r0), dot(r1, r1), dot(r2, r2));
+  }
+  // (the third row of the matrix is how fast the depth in the map grows along the light, per metre)
+  vDirectionalShadowCoord[ 0 ].z -= ${SHADOW_GAP} * length(vec3(directionalShadowMatrix[ 0 ][ 0 ][ 2 ], directionalShadowMatrix[ 0 ][ 1 ][ 2 ], directionalShadowMatrix[ 0 ][ 2 ][ 2 ]));
+#endif`);
     const frag = (from: string, to: string) => { sh.fragmentShader = swap(sh.fragmentShader, from, to); };
     frag('#include <common>', '#include <common>\n' + PARS + FRAG_PARS);
     frag('#include <color_fragment>', '#include <color_fragment>\n' + COLOR);
     frag('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + ROUGH);
     frag('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + NORMAL);
     frag('#include <opaque_fragment>', SHADE);
+    sh.fragmentShader = cutLast(sh.fragmentShader);
   };
-  m.customProgramCacheKey = () => (band ? 'skirt-band-v5' : 'skirt-v5');
+  m.customProgramCacheKey = () => (band ? 'skirt-band-v16' : 'skirt-v16');
   return m;
 }
 
@@ -145,8 +243,10 @@ ${PARS}`);
 export function makeWaistband(): THREE.Mesh {
   const N = SU;
   // up the band, from the lip under its lower edge to the roll of its upper one: height over the waist seam, off the body
+  // (the lip goes inward and up: were it to hang a hair's breadth under the edge, it would be seen from above as a
+  // dark line a quarter of a pixel wide, here one dash of it and there another)
   const FACE = 6, y0 = -0.004, y1 = 0.03, o0 = 0.0098, o1 = 0.005;
-  const prof: number[][] = [[y0 + 0.0004, 0.0068, 0], [y0 - 0.0004, 0.0086, 0]];
+  const prof: number[][] = [[y0 + 0.0014, 0.0068, 0], [y0 + 0.0003, 0.0088, 0]];
   for (let k = 0; k <= FACE; k++) {
     const t = k / FACE;
     prof.push([y0 + (y1 - y0) * t, o0 + (o1 - o0) * t + 0.0003 * Math.sin(Math.PI * t), t]);
@@ -185,6 +285,8 @@ export function makeWaistband(): THREE.Mesh {
   g.setAttribute('aFade', new THREE.BufferAttribute(new Float32Array(W * ROWS).fill(1), 1));
   // (nothing folded: all of it lies on top, right side out)
   g.setAttribute('aFold', new THREE.BufferAttribute(new Float32Array(W * ROWS * 4).map((_, k) => [1, 0, 1, 0][k & 3]), 4));
+  g.setAttribute('aOver', new THREE.BufferAttribute(new Float32Array(W * ROWS * 2), 2));
+  g.setAttribute('aOut', new THREE.BufferAttribute(new Float32Array(W * ROWS * 3), 3));
   g.setIndex(idx);
   updateBandNormals(g);
   const mesh = new THREE.Mesh(g, makeSkirtMaterial(true));

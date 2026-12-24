@@ -13,6 +13,9 @@ import * as THREE from 'three';
 // and where a pixel is too coarse to show the lines it widens the highlight by the slope it can
 // no longer see (the mean square of the slopes is stored too, so every mip level knows how much
 // it has averaged away).
+//
+// The face has a tile of its own (makePores): there the lines are too fine to be seen, and what
+// is seen from near by are the pores.
 
 /** side of the tile, metres */
 export const DETAIL_TILE = 0.024;
@@ -214,24 +217,24 @@ export function flatSkinDetail(): THREE.DataTexture {
   return texture;
 }
 
-export function makeSkinDetail(maxAnisotropy = 1): SkinDetail {
-  const { h, sunk } = heights();
-  const texel = DETAIL_TILE / N;
-  let level = new Float32Array(N * N * 4);
+/** a relief of n by n texels over a tile of that side (metres) as the shader reads it, every mip level with the mean of what it takes in */
+function slopeMap(h: Float32Array, sunk: Float32Array, n: number, tile: number, maxAnisotropy: number): SkinDetail {
+  const texel = tile / n;
+  let level = new Float32Array(n * n * 4);
   let mean = 0, variance = 0;
-  for (let i = 0; i < N * N; i++) mean += sunk[i];
-  mean /= N * N;
-  for (let y = 0; y < N; y++) {
-    const yu = ((y + 1) % N) * N, yd = ((y + N - 1) % N) * N;
-    for (let x = 0; x < N; x++) {
-      const sx = (h[y * N + ((x + 1) % N)] - h[y * N + ((x + N - 1) % N)]) / (2 * texel);
+  for (let i = 0; i < n * n; i++) mean += sunk[i];
+  mean /= n * n;
+  for (let y = 0; y < n; y++) {
+    const yu = ((y + 1) % n) * n, yd = ((y + n - 1) % n) * n;
+    for (let x = 0; x < n; x++) {
+      const sx = (h[y * n + ((x + 1) % n)] - h[y * n + ((x + n - 1) % n)]) / (2 * texel);
       const sy = (h[yu + x] - h[yd + x]) / (2 * texel);
-      const o = (y * N + x) * 4;
-      level[o] = sx; level[o + 1] = sy; level[o + 2] = sx * sx + sy * sy; level[o + 3] = (sunk[y * N + x] - mean) / H_UNIT;
+      const o = (y * n + x) * 4;
+      level[o] = sx; level[o + 1] = sy; level[o + 2] = sx * sx + sy * sy; level[o + 3] = (sunk[y * n + x] - mean) / H_UNIT;
       variance += level[o + 2];
     }
   }
-  variance /= N * N;
+  variance /= n * n;
 
   const half = (src: Float32Array) => {
     const out = new Uint16Array(src.length);
@@ -239,7 +242,7 @@ export function makeSkinDetail(maxAnisotropy = 1): SkinDetail {
     return out;
   };
   const mipmaps: { data: Uint16Array; width: number; height: number }[] = [];
-  for (let size = N; size >= 1; size >>= 1) {
+  for (let size = n; size >= 1; size >>= 1) {
     mipmaps.push({ data: half(level), width: size, height: size });
     if (size === 1) break;
     const s2 = size >> 1, next = new Float32Array(s2 * s2 * 4);
@@ -249,7 +252,7 @@ export function makeSkinDetail(maxAnisotropy = 1): SkinDetail {
     }
     level = next;
   }
-  const texture = new THREE.DataTexture(mipmaps[0].data, N, N, THREE.RGBAFormat, THREE.HalfFloatType);
+  const texture = new THREE.DataTexture(mipmaps[0].data, n, n, THREE.RGBAFormat, THREE.HalfFloatType);
   texture.mipmaps = mipmaps as unknown as THREE.DataTexture['mipmaps'];
   texture.generateMipmaps = false;
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
@@ -259,4 +262,48 @@ export function makeSkinDetail(maxAnisotropy = 1): SkinDetail {
   texture.colorSpace = THREE.NoColorSpace;
   texture.needsUpdate = true;
   return { texture, variance };
+}
+
+// ---- the face ----------------------------------------------------------------------------
+/** side of the tile of the relief of the face, metres */
+export const PORE_TILE = 0.016;
+const PN = 256;
+/** pores along its side: one to a cell of 0.94 mm, moved about in it */
+const PORES = 17;
+
+/**
+ * The skin of a face: round pores of all sizes from too small to see up to a third of a
+ * millimetre across, each a shallow pit, and between them an unevenness that runs no particular
+ * way. (.w: how far down in a pore a place lies, as in makeSkinDetail.)
+ */
+function makePores(maxAnisotropy: number): SkinDetail {
+  const rnd = mulberry32(0x90e5), h = new Float32Array(PN * PN), sunk = new Float32Array(PN * PN), texel = PORE_TILE / PN;
+  const wave = [field(rnd, 5), field(rnd, 21), field(rnd, 38)];
+  for (let y = 0; y < PN; y++) for (let x = 0; x < PN; x++) {
+    const u = (x + 0.5) / PN, v = (y + 0.5) / PN;
+    h[y * PN + x] = 9e-6 * wave[0](u, v) + 4.5e-6 * wave[1](u, v) + 2.6e-6 * wave[2](u, v);
+  }
+  for (let j = 0; j < PORES; j++) for (let i = 0; i < PORES; i++) {
+    const cx = ((i + 0.1 + 0.8 * rnd()) / PORES) * PN, cy = ((j + 0.1 + 0.8 * rnd()) / PORES) * PN, size = 0.25 + 0.75 * rnd() ** 1.7;
+    const r = 0.00007 + 0.00010 * size, deep = 20e-6 * size, reach = Math.ceil((2.6 * r) / texel);
+    // (few are quite round: each is drawn out a little, this way or that)
+    const way = Math.PI * rnd(), long = 1 + 0.35 * rnd(), c = Math.cos(way), s = Math.sin(way);
+    for (let dy = -reach; dy <= reach; dy++) for (let dx = -reach; dx <= reach; dx++) {
+      const X = Math.round(cx) + dx, Y = Math.round(cy) + dy, ex = (X - cx) * texel, ey = (Y - cy) * texel;
+      const a = (ex * c + ey * s) / long, b = ex * s - ey * c, at = (((Y % PN) + PN) % PN) * PN + (((X % PN) + PN) % PN), pit = deep * Math.exp(-(a * a + b * b) / (r * r));
+      h[at] -= pit; sunk[at] -= pit;
+    }
+  }
+  return slopeMap(h, sunk, PN, PORE_TILE, maxAnisotropy);
+}
+
+/** what the head's material reads (skinMaterial.ts): a flat stand-in, until makeSkinDetail makes the tiles */
+export const FACE_RELIEF: { value: THREE.DataTexture } = { value: flatSkinDetail() };
+
+/** the tile of the skin of the body; that of the face is made with it */
+export function makeSkinDetail(maxAnisotropy = 1): SkinDetail {
+  FACE_RELIEF.value.dispose();
+  FACE_RELIEF.value = makePores(maxAnisotropy).texture;
+  const { h, sunk } = heights();
+  return slopeMap(h, sunk, N, DETAIL_TILE, maxAnisotropy);
 }

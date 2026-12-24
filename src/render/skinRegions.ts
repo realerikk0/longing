@@ -79,19 +79,30 @@ export function skinRegions(body: BodyMesh): Float32Array {
       const fz = z - az; // forward of the ankle joint
       // heel
       const heel = bell((ax - STANCE.ankle) / 0.036, (y - 0.022) / 0.03, (fz + 0.034) / 0.034);
-      flush += 0.5 * heel;
+      flush += 0.85 * heel;
       polish -= 0.3 * heel;
-      // sole: no pigment, and flushed where it carries the weight
+      // Sole: no pigment, and flushed where it carries the weight. That is the pad of the heel,
+      // the ball (a band askew across the foot, under the joints of the toes: further forward
+      // under the big toe than under the little one), the outer border between the two, and the
+      // pads of the toes. The arch never touches the floor and stays pale, and so does the
+      // groove between the ball and the toes.
       const sole = ss(0.2, 0.7, -ny) * (1 - ss(0.022, 0.042, y));
+      const across = ax - STANCE.ankle;
+      const heelPad = 1 - ss(-0.018, 0.04, fz);
+      const ball = bell((fz - (0.112 - 0.3 * across)) / 0.027);
+      const border = ss(0.0, 0.03, across) * ss(-0.01, 0.03, fz) * (1 - ss(0.08, 0.115, fz));
+      const pads = ss(0.148, 0.168, fz);
       pallor += 0.3 * sole;
-      flush += 0.2 * sole + 0.3 * sole * ss(0.085, 0.125, fz);
+      flush += sole * (0.12 + Math.max(0.55 * heelPad, 0.62 * ball, 0.45 * border, 0.65 * pads));
       polish -= 0.25 * sole;
       // toes
-      flush += 0.14 * ss(0.115, 0.14, fz) + 0.26 * ss(0.14, 0.185, fz);
+      flush += 0.24 * ss(0.115, 0.14, fz) + 0.4 * ss(0.14, 0.185, fz);
+      // the instep: thin skin over tendons and veins, with little blood of its own
+      pallor += 0.22 * ss(0.3, 0.75, ny) * (1 - ss(0.085, 0.115, fz)) * ss(0.028, 0.045, y);
       // ankle bones
       const inner = bell((y - H.malleolusIn) / 0.021, (fz - 0.004) / 0.024) * ss(0.3, 0.8, -out);
       const outer = bell((y - H.malleolusOut) / 0.021, (fz + 0.008) / 0.024) * ss(0.3, 0.8, out);
-      flush += 0.2 * (inner + outer);
+      flush += 0.25 * (inner + outer);
       polish += 0.25 * (inner + outer);
     }
     reg[v * 4] = Math.min(1, Math.max(0, flush));
@@ -147,7 +158,8 @@ export function skinTissue(body: BodyMesh): Float32Array {
     creased += 0.5 * bell((y - (H.ankleJoint + 0.012)) / 0.022, (fz - 0.03) / 0.03) * front;
     creased += 0.7 * ss(0.085, 0.105, fz) * ss(0.2, 0.7, ny) * (1 - ss(0.045, 0.06, y));
 
-    const ridged = ss(0.2, 0.7, -ny) * (1 - ss(0.018, 0.032, y));
+    // (the thick skin runs up around the back and the sides of the heel)
+    const ridged = Math.max(ss(0.2, 0.7, -ny) * (1 - ss(0.018, 0.032, y)), 0.85 * bell((ax - STANCE.ankle) / 0.04, (y - 0.016) / 0.024, (fz + 0.034) / 0.036));
     out4[v * 4] = Math.min(1, veins);
     out4[v * 4 + 1] = marbling;
     out4[v * 4 + 2] = Math.min(1, creased);

@@ -65,6 +65,13 @@ const SPEED_MOST = 25;
 // falls, and is flicked aside; from the waist to the floor it falls to 4.4 m/s.
 const RAG_MOST = 6;
 const MARGIN = 0.0065;
+// Cloth doubled back on itself, the inner side of one layer facing the inner side of the other
+// (pulled across itself in a hand): the folds of each are drawn no deeper than half the way to
+// the other. A layer is looked for as far under a particle as two pleats stand deep at the
+// most (LAP_REACH, metres), within LAP_WIDE of the line in under it, among the particles in a
+// grid of LAP_GRID cells each way, LAP_CELL wide, that hangs from the waist (1.44 m: all a skirt
+// can reach while it is worn; what is torn off and lies further away is not looked at).
+const LAP_REACH = 0.06, LAP_WIDE = 0.012, LAP_CELL = 0.03, LAP_GRID = 48;
 const WAIST_AXIS_Z = -0.012;
 const BAND_CLEARANCE = MARGIN + 0.005;
 const MAX_CAND = 48;
@@ -212,6 +219,23 @@ export class Skirt {
   private pD = new Float32Array(this.cap);
   /** how evenly the cloth lies round a particle: the least its normal agrees with those across the cells it is a corner of */
   private even = new Float32Array(this.cap);
+  /** how far under a particle cloth lies that is doubled back under it, inner side to inner side (metres; infinite: none near enough to be in the way) */
+  private lap = new Float32Array(this.cap);
+  /** how deep the deepest pleat stands that is drawn at a particle, its own or one that lies in under it (metres; none: no lap is looked for) */
+  private lapWant = new Float32Array(this.cap);
+  /** what the search itself found for a particle, before its neighbours' is taken into account */
+  private lapRaw = new Float32Array(this.cap);
+  /** how deep the pleat of a cell stands, where that is deeper than it may against the body in any case (else none) */
+  private lapDeep = new Float32Array(this.nCells);
+  /** the grid: the first particle in each of its cells and the next after each particle (-1: none) */
+  private lapHead = new Int32Array(LAP_GRID * LAP_GRID * LAP_GRID).fill(-1);
+  private lapNext = new Int32Array(this.cap);
+  /** between which bounds the normals of the particles in a cell of the grid lie, axis by axis */
+  private lapLo = new Float32Array(LAP_GRID * LAP_GRID * LAP_GRID * 3);
+  private lapHi = new Float32Array(LAP_GRID * LAP_GRID * LAP_GRID * 3);
+  /** the cells of the grid that hold particles */
+  private lapUsed = new Int32Array(this.cap);
+  private lapUsedN = 0;
   /** how deep the folds of a particle's pleat stand in under the simulated surface (it keeps that much further off the body) */
   private depth = new Float32Array(this.cap);
   /** which cells still hang on to the cell before them in their row: 1 along their upper edge, 2 along their lower */
@@ -243,6 +267,14 @@ export class Skirt {
    * the skirt (1) or in (-1); and how deep the folds of its pleat stand there, metres.
    */
   rFold = new Float32Array(this.rCount * 4);
+  /**
+   * What lies over a corner that runs on under the pleat before it: the panel of that pleat,
+   * which goes under the surface by so much for every metre in from its fold (first), as far
+   * as the room under the cloth lets it (second, metres).
+   */
+  rOver = new Float32Array(this.rCount * 2);
+  /** the way out of the skirt at a corner: the normal of the simulated surface where the corner lies in it */
+  rOut = new Float32Array(this.rCount * 3);
 
   /** where each column hangs from (first row) and where it ends now (second row), xyz in four floats each */
   readonly span = new Float32Array(SU * 2 * 4);
@@ -1597,13 +1629,129 @@ export class Skirt {
   }
 
   /**
+   * How far under each particle the cloth lies doubled back, for updatePleats.
+   *
+   * The pleats are drawn in under the simulated surface, and nothing keeps that surface from
+   * lying over itself. Pulled sideways in a hand it is drawn across the cloth beside it and
+   * doubles back: two layers a centimetre apart, the inner side of one to the inner side of
+   * the other. Pleats half open stand 2 cm deep, and those of the layer behind were drawn out
+   * through the one in front: a pale flap of lining on the outside of the skirt.
+   *
+   * Only looked for where a pleat stands deeper than it may against the body in any case (and
+   * for the particles such a pleat is drawn under: those of the seven columns before it), no
+   * further under than that pleat could reach, and only in cells of the grid that hold cloth
+   * turned the other way at all: hanging, the skirt has none, and no two particles are compared.
+   */
+  private findLaps() {
+    const { pos, nrm, cc, alive, nCells, n, nEdge, pD, even, rowP, ringCut, lap, lapRaw, lapWant, lapDeep, lapHead, lapNext, lapLo, lapHi, lapUsed } = this;
+    lap.fill(Infinity, 0, n);
+    lapWant.fill(0, 0, n);
+    for (let c = 0; c < nCells; c++) {
+      let d = 0;
+      if (alive[c]) {
+        for (let o = c * 4, e = o + 4; o < e; o++) {
+          // (on a whole row the folds are pressed flat into crumpled cloth only later, in fitPleats; on a cut one they are already)
+          const q = cc[o], h = ringCut[rowP[q]] ? pD[q] : pD[q] * even[q];
+          if (h > d) d = h;
+        }
+      }
+      lapDeep[c] = d > MARGIN - 0.003 ? d : 0;
+    }
+    let any = false;
+    for (let r0 = 0; r0 < nCells; r0 += SU) {
+      for (let i = 0; i < SU; i++) {
+        const c = r0 + i;
+        if (!alive[c]) continue;
+        let d = 0;
+        for (let k = 0, j = i; k <= PER; k++) { const e = lapDeep[r0 + j]; if (e > d) d = e; if (++j === SU) j = 0; }
+        if (d === 0) continue;
+        for (let b = c * 4, e = b + 4; b < e; b++) {
+          const p = cc[b];
+          if (lapWant[p] < d) lapWant[p] = d;
+        }
+        any = true;
+      }
+    }
+    for (let i = 0; i < this.lapUsedN; i++) lapHead[lapUsed[i]] = -1;
+    this.lapUsedN = 0;
+    if (!any) return;
+    // the grid: round the middle of the waist, and more of it below than above
+    const inv = 1 / LAP_CELL, G = LAP_GRID, half = 0.5 * G * LAP_CELL;
+    let x0 = 0, y0 = 0, z0 = 0;
+    for (let p = 0; p < SU; p++) { x0 += pos[p * 3]; y0 += pos[p * 3 + 1]; z0 += pos[p * 3 + 2]; }
+    x0 = x0 / SU - half; y0 = y0 / SU - 1.4 * half; z0 = z0 / SU - half;
+    for (let p = 0; p < n; p++) {
+      if (nEdge[p] === 0) continue;
+      const o = p * 3;
+      const ix = Math.floor((pos[o] - x0) * inv), iy = Math.floor((pos[o + 1] - y0) * inv), iz = Math.floor((pos[o + 2] - z0) * inv);
+      if (ix < 0 || ix >= G || iy < 0 || iy >= G || iz < 0 || iz >= G) { lapWant[p] = 0; continue; }
+      const key = (ix * G + iy) * G + iz, b = key * 3;
+      if (lapHead[key] < 0) {
+        lapUsed[this.lapUsedN++] = key;
+        lapLo[b] = lapHi[b] = nrm[o]; lapLo[b + 1] = lapHi[b + 1] = nrm[o + 1]; lapLo[b + 2] = lapHi[b + 2] = nrm[o + 2];
+      } else {
+        for (let k = 0; k < 3; k++) {
+          const v = nrm[o + k];
+          if (v < lapLo[b + k]) lapLo[b + k] = v; else if (v > lapHi[b + k]) lapHi[b + k] = v;
+        }
+      }
+      lapNext[p] = lapHead[key]; lapHead[key] = p;
+    }
+    // Every other particle looks, chequered (and all of those a tear has made), and what one
+    // finds counts for those next to it along the edges of its cells as well: they are nearer to
+    // one another than the search is wide.
+    const wide2 = LAP_WIDE * LAP_WIDE, first = SU * SV;
+    let found = false;
+    lapRaw.fill(Infinity, 0, n);
+    for (let p = 0; p < n; p++) {
+      if (lapWant[p] === 0 || (p < first && ((p % SU + ((p / SU) | 0)) & 1))) continue;
+      // (a layer further under than both may stand deep, each to half the way, is in the way of neither)
+      const reach = Math.min(LAP_REACH, 2 * (lapWant[p] + PLY));
+      const o = p * 3, x = pos[o], y = pos[o + 1], z = pos[o + 2], nx = nrm[o], ny = nrm[o + 1], nz = nrm[o + 2];
+      const ex = x - nx * reach, ey = y - ny * reach, ez = z - nz * reach;
+      const ax = Math.max(0, Math.floor((Math.min(x, ex) - LAP_WIDE - x0) * inv)), bx = Math.min(G - 1, Math.floor((Math.max(x, ex) + LAP_WIDE - x0) * inv));
+      const ay = Math.max(0, Math.floor((Math.min(y, ey) - LAP_WIDE - y0) * inv)), by = Math.min(G - 1, Math.floor((Math.max(y, ey) + LAP_WIDE - y0) * inv));
+      const az = Math.max(0, Math.floor((Math.min(z, ez) - LAP_WIDE - z0) * inv)), bz = Math.min(G - 1, Math.floor((Math.max(z, ez) + LAP_WIDE - z0) * inv));
+      let least = reach;
+      for (let ix = ax; ix <= bx; ix++) for (let iy = ay; iy <= by; iy++) for (let iz = az; iz <= bz; iz++) {
+        const key = (ix * G + iy) * G + iz;
+        if (lapHead[key] < 0) continue;
+        // (nothing in that cell can be turned away from this particle: all of it its own layer)
+        const b = key * 3;
+        if (Math.min(nx * lapLo[b], nx * lapHi[b]) + Math.min(ny * lapLo[b + 1], ny * lapHi[b + 1]) + Math.min(nz * lapLo[b + 2], nz * lapHi[b + 2]) >= 0) continue;
+        for (let q = lapHead[key]; q >= 0; q = lapNext[q]) {
+          const b = q * 3, dx = pos[b] - x, dy = pos[b + 1] - y, dz = pos[b + 2] - z;
+          const under = -(dx * nx + dy * ny + dz * nz);
+          if (under <= 0 || under >= least) continue;
+          if (dx * dx + dy * dy + dz * dz - under * under > wide2) continue;
+          // (the inner side of the other layer faces this one)
+          if (nrm[b] * nx + nrm[b + 1] * ny + nrm[b + 2] * nz < 0) least = under;
+        }
+      }
+      if (least < reach) { lapRaw[p] = least; found = true; }
+    }
+    if (!found) return;
+    lap.set(lapRaw.subarray(0, n));
+    for (let c = 0; c < nCells; c++) {
+      if (!alive[c]) continue;
+      const o = c * 4, a = cc[o], b = cc[o + 1], d = cc[o + 2], e = cc[o + 3];
+      const ab = Math.min(lapRaw[a], lapRaw[b]), de = Math.min(lapRaw[d], lapRaw[e]), ad = Math.min(lapRaw[a], lapRaw[d]), be = Math.min(lapRaw[b], lapRaw[e]);
+      const la = Math.min(ab, ad), lb = Math.min(ab, be), ld = Math.min(de, ad), le = Math.min(de, be);
+      if (la < lap[a]) lap[a] = la;
+      if (lb < lap[b]) lap[b] = lb;
+      if (ld < lap[d]) lap[d] = ld;
+      if (le < lap[e]) lap[e] = le;
+    }
+  }
+
+  /**
    * On a whole row both panels must agree on a single inner fold. Clipping each
    * corner independently can put the middle of the return deeper than its tip.
    * Fit the triangle O-I-O' to the available room at every sample along it.
    * A cut row keeps its local folds so nothing reaches across a tear.
    */
   private fitPleats() {
-    const { pW, pA, pD, room, even } = this;
+    const { pW, pA, pD, room, even, lap } = this;
     // The opening ratios have been converted to widths. Reuse their storage.
     const free = this.contact.pleatRoom(this.pos, this.openQ);
     for (let r = 0; r < SV; r++) {
@@ -1620,7 +1768,9 @@ export class Skirt {
           const v = u + 1 === row + SU ? row : u + 1;
           flat = Math.min(flat, even[u], even[v]);
           if (free) space = Math.min(space, free[u], free[v]);
-          D = Math.min(D, (MARGIN - 0.003 + Math.max(0, Math.min(room[u], room[v]))) / t);
+          // (and against cloth doubled back under it, as updatePleats has it for each corner)
+          const under = Math.min(room[u], room[v], 0.5 * Math.min(lap[u], lap[v]) - PLY - (MARGIN - 0.003));
+          D = Math.min(D, (MARGIN - 0.003 + Math.max(0, under)) / t);
         }
         if (space < 1 && D > 2 * PLY) D = 2 * PLY + (D - 2 * PLY) * space;
         pD[i] = D * flat;
@@ -1652,7 +1802,7 @@ export class Skirt {
    * under one another however the skirt curves.
    */
   updatePleats() {
-    const { pos, nrm, cc, vc, alive, nCells, n, tan, openQ, nEdge, qCell, pW, pA, pD, depth, restH, wide, rowP, room: slack, joinL, even } = this;
+    const { pos, nrm, cc, vc, alive, nCells, n, tan, openQ, nEdge, qCell, pW, pA, pD, depth, restH, wide, rowP, room: slack, joinL, even, lap } = this;
     if (this.joinDirty) {
       this.joinDirty = false;
       for (let c = 0; c < nCells; c++) {
@@ -1722,8 +1872,9 @@ export class Skirt {
       const l = Math.sqrt(tx * tx + ty * ty + tz * tz) || 1;
       tan[o3] = tx / l; tan[o3 + 1] = ty / l; tan[o3 + 2] = tz / l;
     }
+    this.findLaps();
     this.fitPleats();
-    const { rPos, rNrm, rTear, rFade, rFold, tear, fade } = this;
+    const { rPos, rNrm, rTear, rFade, rFold, rOver, rOut, tear, fade } = this;
     for (let c = 0; c < nCells; c++) {
       if (!alive[c]) continue;
       const m0 = c % SU % PER, under = m0 < UNDER;
@@ -1738,7 +1889,9 @@ export class Skirt {
         else { const g = (m - UNDER) / (PER - UNDER); along = a + (W - a) * g; sink = D * (1 - g); }
         // the particle of this column lies m columns on from the outer fold: so many columns back from it
         const back = m - (along * PER) / W;
-        let x: number, y: number, z: number, nx: number, ny: number, nz: number, tx: number, ty: number, tz: number, room: number;
+        let x: number, y: number, z: number, nx: number, ny: number, nz: number, tx: number, ty: number, tz: number, room: number, lapped: number;
+        // how steeply the panel of the pleat before goes under: as this pleat stands, or (below) as steeply as any stretch of the row from here back to where the corner lies would have it
+        let steep = D / (W - a);
         let whole = true;
         if (back <= 0) {
           // (a hair further on, where the pleat is laid out flat)
@@ -1746,6 +1899,7 @@ export class Skirt {
           nx = nrm[o3]; ny = nrm[o3 + 1]; nz = nrm[o3 + 2]; tx = tan[o3]; ty = tan[o3 + 1]; tz = tan[o3 + 2];
           x = pos[o3] + tx * e; y = pos[o3 + 1] + ty * e; z = pos[o3 + 2] + tz * e;
           room = slack[p];
+          lapped = lap[p];
         } else {
           // walk back along the row, cell by cell, as far as the cloth is whole
           const steps = back | 0, bit = k < 2 ? 1 : 2, base = k & 2;
@@ -1757,11 +1911,21 @@ export class Skirt {
             if (q1 < row) q1 += SU;
             q0 = q1 === row ? row + SU - 1 : q1 - 1;
             s = steps + 1;
+            // (the panel over this corner is that of the pleats from this one back to the one q0 is of)
+            for (let f = fold, left = m - s; left < 0; left += PER) {
+              f -= PER;
+              if (f < row) f += SU;
+              const st = (pD[f] * pW[f]) / (W * (pW[f] - pA[f]));
+              if (st > steep) steep = st;
+            }
           }
           while (s <= steps) {
             if (right) right = false;
             else { if (!(joinL[cur] & bit)) break; cur = cur % SU === 0 ? cur + SU - 1 : cur - 1; }
             q1 = q0; q0 = cc[cur * 4 + base]; s++;
+            // (the panel over this corner is drawn from the particles between here and the corner's own)
+            const st = (pD[q0] * pW[q0]) / (W * (pW[q0] - pA[q0]));
+            if (st > steep) steep = st;
           }
           const a3 = q0 * 3;
           if (s > steps) {
@@ -1771,6 +1935,7 @@ export class Skirt {
             nx = nrm[b3] * g + nrm[a3] * f; ny = nrm[b3 + 1] * g + nrm[a3 + 1] * f; nz = nrm[b3 + 2] * g + nrm[a3 + 2] * f;
             tx = tan[b3] * g + tan[a3] * f; ty = tan[b3 + 1] * g + tan[a3 + 1] * f; tz = tan[b3 + 2] * g + tan[a3 + 2] * f;
             room = Math.min(slack[q1], slack[q0]);
+            lapped = Math.min(lap[q1], lap[q0]);
           } else {
             // torn off before that: straight on from the last of it, and nothing lies over it any more
             whole = false;
@@ -1778,10 +1943,11 @@ export class Skirt {
             nx = nrm[a3]; ny = nrm[a3 + 1]; nz = nrm[a3 + 2]; tx = tan[a3]; ty = tan[a3 + 1]; tz = tan[a3 + 2];
             x = pos[a3] - tx * e; y = pos[a3 + 1] - ty * e; z = pos[a3 + 2] - tz * e;
             room = slack[q0];
+            lapped = lap[q0];
           }
         }
-        // against the body the folds lie as flat as the room under the cloth makes them
-        const most = MARGIN - 0.003 + Math.max(0, room), deep = Math.min(sink, most);
+        // against the body the folds lie as flat as the room under the cloth makes them, and against cloth doubled back under them (findLaps): never flatter than against the body itself
+        const most = MARGIN - 0.003 + Math.max(0, Math.min(room, 0.5 * lapped - PLY - (MARGIN - 0.003))), deep = Math.min(sink, most);
         rPos[v3] = x - nx * deep; rPos[v3 + 1] = y - ny * deep; rPos[v3 + 2] = z - nz * deep;
         // the right side of the panel: the one that faces out when the pleat is open
         const ct = under ? D : -D, cn = under ? a : W - a;
@@ -1789,6 +1955,8 @@ export class Skirt {
         const il = 1 / (Math.sqrt(px * px + py * py + pz * pz) || 1);
         rNrm[v3] = px * il; rNrm[v3 + 1] = py * il; rNrm[v3 + 2] = pz * il;
         rFold[v * 4] = whole ? along : 1; rFold[v * 4 + 1] = deep; rFold[v * 4 + 2] = cn < 0 ? -1 : 1; rFold[v * 4 + 3] = cut ? Math.min(D, most) : D;
+        rOver[v * 2] = steep; rOver[v * 2 + 1] = most;
+        rOut[v3] = nx; rOut[v3 + 1] = ny; rOut[v3 + 2] = nz;
         rTear[v] = tear[p];
         rFade[v] = fade[p];
       }

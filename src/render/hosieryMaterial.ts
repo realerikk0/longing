@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { NU } from '../body/bodyMesh';
-import { COURSES, GLSL_NOISE, KNIT_PARS, SHARED, SURROUND_FRAG_PARS, SURROUND_VERT, SURROUND_VERT_PARS, WALE_PARS, lightsBegin, swap } from './shade';
+import { COURSES, CUT_PARS, GLSL_NOISE, KNIT_PARS, SHARED, SURROUND_FRAG_PARS, SURROUND_VERT, SURROUND_VERT_PARS, WALE_PARS, cutLast, lightsBegin, swap } from './shade';
 import { KNIT_VERT_PARS } from './knitMesh';
 import { WALES } from '../sim/hosiery';
 
@@ -48,6 +48,9 @@ varying vec3 vRest;
 float hTau = 1.0;
 // how much of the stitches a pixel can show, and which way the yarn of the stitch under it leans
 float hShow = 0.0, hLean = 0.0;
+// how much yarn there is at this place of the knit, for what there is of it on the average, and
+// how well the yarn of this stitch lies for mirroring a lamp
+float hYarn = 1.0, hGlint = 1.0;
 // the knit in view space: its normal, the way to the eye, the way around the leg, the way along
 // it, and the way the legs of the loops run (along the leg, leaning)
 vec3 hN = vec3(0.0, 0.0, 1.0), hV = vec3(0.0, 0.0, 1.0), hTu = vec3(1.0, 0.0, 0.0), hTv = vec3(0.0, 1.0, 0.0), hTw = vec3(0.0, 1.0, 0.0);
@@ -61,6 +64,7 @@ ${SURROUND_FRAG_PARS}
 ${KNIT_PARS}
 ${WALE_PARS}
 float hosLit(vec3 l) { return legLight(vWorld, inverseTransformDirection(l, viewMatrix), vRest); }
+float hosBend(vec3 l) { return bendPass(vWorld, inverseTransformDirection(l, viewMatrix), vRest); }
 // Yarn mirrors a lamp wherever the half vector between the lamp and the eye stands square to
 // it, whatever the surface does: that is what draws one long highlight down a shin lit from
 // above. The yarn of a knit runs two ways, around the leg in the heads of its loops and along
@@ -91,21 +95,53 @@ vec3 yarnRoom(vec3 across) {
 const HOS_COLOR = /* glsl */ `
 {
   vec4 k = knitAt(vHuv, vHSide, vStretch.x, vRest, vLay.x);
-  if (k.x <= 0.0) discard;
+  if (k.x <= 0.0) cutAway = true;
   // the stitches at the size they have, shown where a pixel is fine enough to hold them. (The
   // wales are counted along the row by its length: the columns of the mesh are not all as wide.)
   vec2 kf = vec2(vLay.x * ${f(WALES)}, vHuv.y * uGrid.y * ${f(COURSES)});
   hShow = 1.0 - smoothstep(0.22, 0.6, max(fwidth(kf.x), fwidth(kf.y)));
   float knit = 1.0;
+  // which row of yarn this is, counted from the middle of one gap between rows to the next
+  float row = kf.y;
   if (hShow > 0.0) {
-    float v = fract(kf.x);
+    // No knit is a lattice. The loops do not sit square: the rows drift, a wale leans on its
+    // neighbour. And no two stitches hold as much yarn.
+    vec2 kq = kf + vec2(0.3, 0.42) * (vec2(vnoise(vec3(kf * 0.29, 7.0 + vHSide)), vnoise(vec3(kf * 0.23, 3.0 + vHSide))) - 0.5)
+      + 0.22 * (vec2(vnoise(vec3(kf * 1.3, 17.0 + vHSide)), vnoise(vec3(kf * 1.1, 23.0 + vHSide))) - 0.5);
+    // How wide a stitch lies for its height, as the knit is drawn over the leg here. Drawn wide,
+    // a loop is two runs of yarn across the leg with short legs between them: what shows is the
+    // rows, line after line. Left narrow, down at the ankle, its legs stand up and the wales show
+    // with the rows: a mesh.
+    vec3 px = dFdx(vViewPosition), py = dFdy(vViewPosition);
+    vec2 jx = dFdx(kf), jy = dFdy(kf);
+    float wide = smoothstep(0.45, 0.85, length(px * jy.y - py * jx.y) / max(length(py * jx.x - px * jy.x), 1e-9));
+    float v = fract(kq.x);
     // the legs of the loops lean together into a V, wale by wale
-    float d = 0.5 + 0.5 * cos(6.2831853 * (kf.y + 0.5 * abs(2.0 * v - 1.0)));
-    float rib = 0.6 + 0.4 * cos(6.2831853 * v);
+    float along = kq.y + mix(0.5, 0.14, wide) * abs(2.0 * v - 1.0);
+    row = mix(kf.y, along, min(4.0 * hShow, 1.0));
+    float d = 0.5 + 0.5 * cos(6.2831853 * along);
+    float rib = 1.0 + mix(0.667, 0.2, wide) * cos(6.2831853 * v);
+    // (the yarn is one thread from stitch to stitch: it does not change at the edge of a stitch)
+    float own = 1.0 + mix(1.2, 0.8, wide) * (vnoise(vec3(kq, 41.0 + vHSide)) - 0.5);
     // (no stitches where the wale has run: knitAt has drawn the floats it left)
-    knit = mix(1.0, 0.3 + 2.3333 * d * rib, hShow * (1.0 - k.z));
+    knit = mix(1.0, (0.3 + 1.4 * d * rib) * own, hShow * (1.0 - k.z));
+    // A loop mirrors a lamp from the stretch of its yarn that happens to lie right for it, and no
+    // two loops lie alike: of a highlight on the knit, a few stitches give most and most give little.
+    float glint = smoothstep(0.2, 0.8, vnoise(vec3(kq + 0.5, 67.0 + vHSide)));
+    hGlint = mix(1.0, 0.4 + 1.8 * glint * glint, hShow * (1.0 - k.z));
     hLean = (v < 0.5 ? 1.0 : -1.0) * hShow * (1.0 - k.z);
   }
+  // One course is not knitted quite as tight as the next, and the yarn is not quite as thick from
+  // one turn around the leg to the next: the rows are not all as dark. (By little: in a
+  // photograph of tights the rows are told apart by it, and no stripes are seen from further off.
+  // Each of the two is dropped where a pixel no longer tells it apart.)
+  {
+    float fy = fwidth(kf.y);
+    float bands = (hash31(vec3(floor(row + 0.5), 11.0, 5.0)) - 0.5) * (1.0 - smoothstep(0.4, 0.9, fy))
+      + 0.4 * (vnoise(vec3(kf.y * 0.37, 2.0, 9.0)) - 0.5) * (1.0 - smoothstep(0.4, 0.9, fy * 0.37));
+    knit *= 1.0 + 0.14 * bands * (1.0 - k.z);
+  }
+  hYarn = knit;
   hTau = k.x * knit;
   diffuseColor.rgb = uFiber * (1.0 + 0.25 * (k.w - 0.5));
 }
@@ -199,9 +235,10 @@ const HOS_SHADE = /* glsl */ `
   // there its yarns stand in front of one another, and what the eye meets is their shaded sides.
   hSeen = mix(0.15, 1.0, smoothstep(0.08, 0.55, dot(hN, hV)));
   reflectedLight.indirectDiffuse *= sky;
-  reflectedLight.indirectSpecular = room * (${f(MIRROR_ROOM)} * uGloss * hSeen * sky * sky);
+  // (it is the yarn that shines: between the stitches there is none)
+  reflectedLight.indirectSpecular = room * (${f(MIRROR_ROOM)} * uGloss * hSeen * sky * sky * hYarn);
   reflectedLight.directDiffuse *= mix(1.0, floorOcc, 0.4);
-  reflectedLight.directSpecular = hSpec * (${f(MIRROR_LAMP)} * uGloss * hSeen * floorOcc);
+  reflectedLight.directSpecular = hSpec * (${f(MIRROR_LAMP)} * uGloss * hSeen * floorOcc * hYarn * hGlint);
 }
 `;
 
@@ -232,9 +269,6 @@ export function makeHosieryMaterial() {
     depthWrite: false,
     side: THREE.FrontSide,
     envMapIntensity: 1,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -2,
   });
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, SHARED, uniforms);
@@ -254,11 +288,19 @@ ${SURROUND_VERT_PARS}`);
     sh.vertexShader = swap(sh.vertexShader, '#include <begin_vertex>', `vec3 transformed = kPos;
 vHSide = aSide; vStretch = kStr; vHuv = uv; vLay = aLay; vRest = aRest;
 ${SURROUND_VERT}`);
+    // The knit rests 0.6 mm off the skin, and in the folds of a bent leg the flat faces of the two meshes lie further
+    // out than that. So it is drawn as if it were 0.8 mm nearer to the eye: where it is on the screen stays, what it
+    // lies before does not. (Not by the card's own offset. The part of that which grows with the slope of a triangle
+    // knows no bounds at the outline of the hips, and the tights stood before waistband and skirt there as a row of
+    // dots; without that part bare skin showed in the folds.)
+    sh.vertexShader = swap(sh.vertexShader, '#include <project_vertex>', `#include <project_vertex>
+gl_Position = projectionMatrix * vec4(mvPosition.xyz * (1.0 - 0.0008 / length(mvPosition.xyz)), 1.0);`);
     const frag = (from: string, to: string) => { sh.fragmentShader = swap(sh.fragmentShader, from, to); };
-    frag('#include <lights_physical_pars_fragment>', '#include <lights_physical_pars_fragment>\n' + HOS_PARS);
+    sh.fragmentShader = cutLast(sh.fragmentShader);
+    frag('#include <lights_physical_pars_fragment>', '#include <lights_physical_pars_fragment>\n' + CUT_PARS + HOS_PARS);
     frag('#include <color_fragment>', '#include <color_fragment>\n' + HOS_COLOR);
     frag('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + HOS_NORMAL);
-    frag('#include <lights_fragment_begin>', lightsBegin({ unshadowed: 'hosLit( directLight.direction )', every: 'yarnLight( directLight.direction, directLight.color )' }));
+    frag('#include <lights_fragment_begin>', lightsBegin({ shadowed: (shadow) => `( ${shadow} ) * hosBend( directLight.direction )`, unshadowed: 'hosLit( directLight.direction )', every: 'yarnLight( directLight.direction, directLight.color )' }));
     frag('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + HOS_SHADE);
     frag('#include <opaque_fragment>', `{
   float cosT = abs(dot(hN, hV));
@@ -271,7 +313,7 @@ ${SURROUND_VERT}`);
 }
 #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'hosiery-v15';
+  m.customProgramCacheKey = () => 'hosiery-v21';
   return { material: m, uniforms };
 }
 

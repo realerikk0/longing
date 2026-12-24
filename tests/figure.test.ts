@@ -48,6 +48,12 @@ interface Ref {
   perLeg?: boolean;
   leg?: { samples: number[][] };
   trunk?: { samples: number[][] };
+  /**
+   * Side views where neither the crotch nor the ankle shows: the leg's depth around the calf, each
+   * sample how far below the deepest point of the calf (in calf depths, negative toward the knee)
+   * and the depth there over the depth of the calf.
+   */
+  calf?: { samples: number[][] };
 }
 
 const dir = fileURLToPath(new URL('./refs/', import.meta.url));
@@ -68,6 +74,15 @@ describe('figure "default": silhouettes against photographs', async () => {
       for (const [h, w] of ref.trunk?.samples ?? []) {
         const s = dev.bodySection(crotch + h * unit, 144);
         err.push(((ref.view === 'side' ? s.depth : s.breadth) - w * unit) / hipB);
+      }
+      if (ref.calf) {
+        // the deepest stretch of a calf is flat: its place is the middle of where the depth is within 1.5 % of the most
+        let deep = 0;
+        const ys: number[] = [];
+        for (let y = 0.2; y <= 0.4; y += 0.002) deep = Math.max(deep, dev.legSection(y, 96).depth);
+        for (let y = 0.2; y <= 0.4; y += 0.002) if (dev.legSection(y, 96).depth >= 0.985 * deep) ys.push(y);
+        const at = (ys[0] + ys[ys.length - 1]) / 2;
+        for (const [off, w] of ref.calf.samples) err.push((dev.legSection(at - off * deep, 96).depth - w * deep) / hipB);
       }
       const rms = Math.sqrt(err.reduce((a, e) => a + e * e, 0) / err.length);
       const worst = err.reduce((a, e) => (Math.abs(e) > Math.abs(a) ? e : a), 0);

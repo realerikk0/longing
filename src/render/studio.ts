@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Skeleton } from '../body/skeleton';
 import { DIM } from '../body/sdf';
+import { UP } from '../body/figure';
 import type { Stage } from './renderer';
 
 // The light of a photo studio: softboxes in a dark room, baked into the environment the
@@ -30,10 +31,10 @@ export const PANELS: Record<string, Panel> = {
   rim: { dir: [2.2, 1.0, -2.6], dist: 3.0, w: 0.6, h: 2.4, power: 7, tint: [0.92, 0.96, 1] },
   rimLeft: { dir: [-2.6, 0.6, -2.0], dist: 3.0, w: 0.5, h: 2.2, power: 3.5, tint: [1, 0.96, 0.92] },
   top: { dir: [0, 1, 0.08], dist: 2.8, w: 2.0, h: 2.0, power: 1.4, tint: [1, 1, 1] },
-  fill: { dir: [2.6, 0.4, 2.0], dist: 3.5, w: 2.4, h: 2.4, power: 0.55, tint: [0.94, 0.97, 1] },
+  fill: { dir: [2.6, 0.4, 2.0], dist: 3.5, w: 2.4, h: 2.4, power: 1.2, tint: [1, 0.975, 0.95] },
 };
 /** what the walls and the floor of the room give back */
-export const ROOM = { walls: 0.06, floor: 0.03 };
+export const ROOM = { walls: 0.09, floor: 0.03 };
 
 function studioScene(): THREE.Scene {
   const scene = new THREE.Scene();
@@ -79,6 +80,11 @@ const SHADOW_SOFT = 0.17;
  * distance to the caster cannot be read; it is bracketed by asking the map whether anything
  * lies more than 0, 1.2, 4, 12 and 35 cm in front of the surface. The depth compared against
  * follows the plane of the surface, so a wide filter does not shade the surface with itself.
+ * A shadow is never crisper than SHADOW_CRISP metres: 1.2 mm, unless a material defines its own
+ * (cloth on a coarse grid does: render/skirtMaterial.ts).
+ * A material that defines SHADOW_PLANE gives the plane itself, as the slope of the map's depth
+ * across the map, in shadowPlaneSlope before the lights are added up (the cloth does, from its
+ * smooth normal, where the triangles of its grid do not lie in one plane).
  *
  * The radius of the light's shadow carries the width of the map in metres.
  */
@@ -88,7 +94,14 @@ function patchShadowFilter() {
   const b = src.indexOf('#elif defined( SHADOWMAP_TYPE_VSM )');
   if (a < 0 || b < a || !src.includes('vogelDiskSample( int sampleIndex')) throw new Error('studio: the shadow filter of three.js changed');
   const f = (v: number) => v.toFixed(5);
-  THREE.ShaderChunk.shadowmap_pars_fragment = src.slice(0, a) + `float getShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord ) {
+  THREE.ShaderChunk.shadowmap_pars_fragment = src.slice(0, a) + `
+#ifndef SHADOW_CRISP
+#define SHADOW_CRISP 0.0012
+#endif
+#ifdef SHADOW_PLANE
+vec2 shadowPlaneSlope = vec2( 0.0 );
+#endif
+float getShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord ) {
 
 			shadowCoord.xyz /= shadowCoord.w;
 			#ifdef USE_REVERSED_DEPTH_BUFFER
@@ -100,9 +113,13 @@ function patchShadowFilter() {
 			#endif
 
 			// how the depth of this surface changes across the map
+			#ifdef SHADOW_PLANE
+			vec2 slope = shadowPlaneSlope;
+			#else
 			vec3 cx = dFdx( shadowCoord.xyz ), cy = dFdy( shadowCoord.xyz );
 			float det = cx.x * cy.y - cy.x * cx.y;
 			vec2 slope = abs( det ) > 1e-12 ? vec2( cx.z * cy.y - cy.z * cx.y, cy.z * cx.x - cx.z * cy.x ) / det : vec2( 0.0 );
+			#endif
 			float perMetre = 1.0 / shadowRadius;
 			float steep = length( slope ) * ${f(SHADOW_DEPTH)} * perMetre;
 			slope *= min( 1.0, 3.0 / max( steep, 1e-6 ) );
@@ -131,7 +148,7 @@ function patchShadowFilter() {
 			if ( hit.x == 0.0 ) return 1.0;
 			// mean distance to what stands in the light, from the share of it beyond each depth
 			float far = ( 0.006 * ( hit.x + hit.y ) + 0.014 * ( hit.y + hit.z ) + 0.04 * ( hit.z + hit.w ) + 0.115 * ( hit.w + hit4 ) + 0.15 * hit4 ) / hit.x;
-			float radius = clamp( ${f(SHADOW_SOFT)} * far, 0.0012, 0.045 ) * perMetre;
+			float radius = clamp( ${f(SHADOW_SOFT)} * far, SHADOW_CRISP, 0.045 ) * perMetre;
 			float lit = 0.0;
 			for ( int i = 0; i < 20; i ++ ) {
 				vec2 o = vogelDiskSample( i, 20, phi ) * radius;
@@ -152,6 +169,10 @@ export class Studio {
     patchShadowFilter();
     const { renderer, scene } = stage;
     this.light();
+    // The browser may take the graphics card away from a page and give it back. three.js sends again what it was
+    // handed, but this light was worked out on the card. (It is asked for from the first moment on: the page is
+    // still waiting for its parts when somebody opens it and looks at something else.)
+    stage.canvas.addEventListener('webglcontextrestored', () => this.light());
     // Exposed for skin of its measured tone, which is darker than a painted mannequin's.
     renderer.toneMappingExposure = 1.5;
     const white = new THREE.Color(1, 1, 1);
@@ -208,6 +229,10 @@ export class Studio {
     // trunk and skirt, then the joints of both legs and the toes
     add(0, DIM.Y_TOP - 0.1, 0, 0.3);
     add(0, DIM.HIP[1] - 0.05, 0, 0.36);
+    // the chest with the arms as they hang, and the head (above the waist the figure keeps to itself)
+    add(0, UP.axilla - 0.05, 0, 0.4);
+    add(0, DIM.HIP[1] - 0.03, 0, 0.42);
+    add(0, UP.vertex - 0.11, 0, 0.16);
     const o = skel.o, R = skel.R;
     for (let s = 0; s < 2; s++) {
       const k = (2 + s * 3) * 3, a = (3 + s * 3) * 3, f = (3 + s * 3) * 9;
