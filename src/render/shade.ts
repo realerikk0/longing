@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { SU } from '../sim/skirt';
-import { LADDERS, WALES, Y_TOP } from '../sim/hosiery';
+import { KNIT_EDGE, LADDERS, WALES, Y_TOP } from '../sim/hosiery';
 import { FOOT, H } from '../body/figure';
 import { DIM } from '../body/sdf';
 import { NU, NR } from '../body/bodyMesh';
@@ -250,12 +250,7 @@ uniform sampler2D uTrack;
 uniform float uTau;
 uniform vec2 uGrid;
 uniform float uHosOn;
-const float WALES = ${f(WALES)}, COURSES = ${f(COURSES)};
-// How whole the cells of the mesh must be around a stitch for it to hold. A hole is wider than
-// the cells that are gone: the knit ends on the cells that are left, which have drawn back from
-// the hole, not on those that have been pulled open into it. (Within a cell that is gone the
-// wholeness around stays under three quarters.)
-const float KNIT_EDGE = 0.86;
+const float WALES = ${f(WALES)}, COURSES = ${f(COURSES)}, KNIT_EDGE = ${f(KNIT_EDGE)};
 // whether a hole is near the pixel (0: none), and how whole the knit is at it by its stitches
 // (under one half: a hole); knitAt sets them
 float knitNear = 0.0, knitInteg = 1.0;
@@ -272,10 +267,14 @@ float knitWeight(vec3 rest) {
   float toe = smoothstep(toes - 0.004, toes + 0.004, rest.z) * (1.0 - smoothstep(${f(0.055 * FOOT)}, ${f(0.075 * FOOT)}, rest.y));
   return 1.0 + 1.3 * brief + 2.2 * band + 2.5 * seam + 1.0 * toe;
 }
-// the damage of the cells of the mesh: .r how whole, .g how many wales have run, .b whether a
-// hole is near
-vec4 knitCell(vec2 uv, float side) {
-  return side < 0.5 ? textureLod(uTex0, uv, 0.0) : textureLod(uTex1, uv, 0.0);
+// The damage of the cells of the mesh: .r how whole, .g how many wales have run, .b whether a
+// hole is near. While the tights are mended (Hosiery.stepMend) .a says by how much what is whole
+// is more than that, and .r is a share of it; not at the top of the tights, which is no hole.
+vec4 knitCell(vec2 uv, float side, float hem) {
+  vec4 c = side < 0.5 ? textureLod(uTex0, uv, 0.0) : textureLod(uTex1, uv, 0.0);
+  c.a *= hem;
+  c.r *= 1.0 + c.a;
+  return c;
 }
 // The ladder that a wale is part of at a row of the mesh, if there is one: .x how
 // plainly it shows there, .y how many wales of the ladder lie before this one, .z how many wales
@@ -331,7 +330,7 @@ float knitWob(vec2 st, float side) {
 }
 // How firmly the stitch numbered st holds, whose middle lies at uv: from one half up it is there.
 float knitHold(vec2 st, vec2 uv, float side, float hem) {
-  return knitCell(uv, side).r + hem * (0.5 - KNIT_EDGE + 0.07 * knitWob(st, side) + 0.1 * (hash31(vec3(st, 11.0 + side)) - 0.5));
+  return knitCell(uv, side, hem).r + hem * (0.5 - KNIT_EDGE + 0.07 * knitWob(st, side) + 0.1 * (hash31(vec3(st, 11.0 + side)) - 0.5));
 }
 vec4 knitAt(vec2 uv, float side, float stretch, vec3 rest, float lay) {
   vec2 g = uv * uGrid;
@@ -349,20 +348,21 @@ vec4 knitAt(vec2 uv, float side, float stretch, vec3 rest, float lay) {
   vec2 gq = uq * uGrid;
   float nz = vnoise(vec3(gq * 1.9, side * 9.0)) * 0.55 + vnoise(vec3(gq * 5.3, 3.0 + side)) * 0.3 + vnoise(vec3(gq * 13.0, 1.0)) * 0.15;
   float tau = uTau * knitWeight(rest) * (2.0 / max(stretch, 0.5)) * (0.93 + 0.14 * nz);
-  vec4 dmg = knitCell(uv, side);
+  // (the top of the tights is no hole: it ends straight)
+  float hem = 1.0 - smoothstep(${f(Y_TOP - 0.014)}, ${f(Y_TOP - 0.006)}, rest.y);
+  vec4 dmg = knitCell(uv, side, hem);
   knitNear = dmg.b;
   knitInteg = 1.0;
   if (dmg.b <= 0.0 && dmg.g <= 0.0) return vec4(tau, 0.0, 0.0, nz);
 
-  // (the top of the tights is no hole: it ends straight)
-  float hem = 1.0 - smoothstep(${f(Y_TOP - 0.014)}, ${f(Y_TOP - 0.006)}, rest.y);
   float fq = fine.x * fine.y;
   // The outline of a hole is uneven below the size of a cell. Seen from afar that is all there is
   // to it; from near by, the stitches around the pixel are there or not, and the outline runs
   // between those that are and those that are not.
   float level = dmg.r + hem * (0.5 - KNIT_EDGE + 0.07 * knitWob(kf - 0.5, side));
-  // (from afar: as steep across the outline as it is from one stitch to the next)
-  float whole = clamp(0.5 + 6.0 * (level - 0.5), 0.0, 1.0), slope = 0.96 * fw.x + 0.75 * fw.y, sideways = 0.0;
+  // (from afar: as steep across the outline as it is from one stitch to the next. What is more than
+  // whole lies the further inside of it, and is no more edge than the knit away from the hole.)
+  float whole = clamp(0.5 + 6.0 * (level - 0.5), 0.0, 1.0 + 7.0 * dmg.a), slope = 0.96 * fw.x + 0.75 * fw.y, sideways = 0.0;
   if (fq > 0.0) {
     vec2 p = kf - 0.5, i0 = floor(p), t = p - i0;
     vec2 u0 = uv + (i0 + 0.5 - kf) * unit;
@@ -377,13 +377,14 @@ vec4 knitAt(vec2 uv, float side, float stretch, vec3 rest, float lay) {
     // how much the outline here is the side of a hole, not its top or bottom
     sideways = fq * abs(gs.x) / (abs(gs.x) + 1.7 * abs(gs.y) + 1e-4);
   }
-  knitInteg = whole;
+  knitInteg = min(whole, 1.0);
   // how much of the pixel is knit
   float edge = clamp((whole - 0.5) / max(slope, 1e-4) + 0.5, 0.0, 1.0);
   float ends = edge < 1.0 && fq > 0.0 ? 0.95 * fq * hem * knitEnds(kf, fw.y, dmg.r + 0.5 - KNIT_EDGE, side) : 0.0;
   if (edge <= 0.0) return vec4(ends > 0.0 ? -log(1.0 - ends) : 0.0, 0.0, 1.0, nz);
 
-  float rim = 1.0 - smoothstep(0.5, 0.58, level);
+  // (the edge of a hole that is being mended lies flat again: it is no denser than the knit around it)
+  float flat_ = 1.0 - dmg.a, rim = flat_ * (1.0 - smoothstep(0.5, 0.58, level));
   // Above and below a hole the wales it cut through have run a little way, each as far as its
   // next stitch held: the edge there is a comb of short ladders.
   float reach = hash31(vec3(own.x, side, 5.0));
@@ -391,7 +392,7 @@ vec4 knitAt(vec2 uv, float side, float stretch, vec3 rest, float lay) {
   reach = (0.03 + 0.8 * reach * reach) * fine.x * hem / uGrid.y;
   float lad = 0.0;
   if (reach > 0.0 && dmg.b > 0.0) {
-    float held = min(knitCell(uq + vec2(0.0, reach), side).r, knitCell(uq - vec2(0.0, reach), side).r) + 0.5 - KNIT_EDGE + 0.07 * knitWob(own, side);
+    float held = min(knitCell(uq + vec2(0.0, reach), side, hem).r, knitCell(uq - vec2(0.0, reach), side, hem).r) + 0.5 - KNIT_EDGE + 0.07 * knitWob(own, side);
     lad = (1.0 - step(0.5, held)) * (1.0 - sideways);
   }
   float x = fract(kf.x), id = own.x, knot = 0.0;
@@ -406,8 +407,8 @@ vec4 knitAt(vec2 uv, float side, float stretch, vec3 rest, float lay) {
   }
   // At the sides of a hole the yarn of the courses it cut has drawn back onto the last wale that
   // held: an edge of little bunches, course by course.
-  float roll = sideways * (1.0 - smoothstep(0.5, 1.0, whole)) * (0.4 + 1.2 * hash31(vec3(own.y, side, 31.0)));
-  tau *= (1.0 + mix(2.2, 1.2, hem) * rim) * (1.0 + 1.6 * knot) * (1.0 + 5.0 * roll);
+  float roll = flat_ * sideways * (1.0 - smoothstep(0.5, 1.0, whole)) * (0.4 + 1.2 * hash31(vec3(own.y, side, 31.0)));
+  tau *= (1.0 + mix(2.2, 1.2, hem) * rim) * (1.0 + 1.6 * flat_ * knot) * (1.0 + 5.0 * roll);
   if (lad > 0.0) tau = mix(tau, knitRungs(kf, fw.y, x, id, fine.y), lad);
   if (edge < 1.0) tau = -log(1.0 - edge * (1.0 - exp(-tau)) - (1.0 - edge) * ends);
   return vec4(tau, rim, lad, nz);

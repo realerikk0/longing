@@ -39,6 +39,17 @@ export const Y_TOP = Y_WAIST + 0.028;
 /** edges shorter than this on the body are measured as if they had this length when judging a tear */
 const MIN_EDGE = 0.0015;
 const MAX_AWAKE = 9000;
+/**
+ * How whole the cells of the mesh must be around a stitch for it to hold (knitAt in render/shade.ts). A hole is
+ * wider than the cells that are gone: the knit ends on the cells that are left, which have drawn back from the
+ * hole, not on those that have been pulled open into it. (Within a cell that is gone the wholeness around stays
+ * under three quarters.)
+ */
+export const KNIT_EDGE = 0.86;
+/** how long it takes to mend the tights, seconds, and after which share of that the last hole has closed */
+const MEND = 0.9, CLOSED = 0.88;
+/** how much deeper a cell counts for every cell it is nearer to where its hole closes last: so the hole narrows to a point there, and no part of it closes all at once */
+const TILT = 0.35;
 
 export interface HosSnapshot {
   integ: Float32Array;
@@ -171,7 +182,15 @@ export class Hosiery {
   private jHi = 0;
   private quiet = 0;
   private awakeAge = 0;
+  /** how much of the mend is done, 0..1 (0: nothing is being mended) */
   private mendT = 0;
+  /** what it closes: the cells of every hole, how deep in the hole each of them lies, and how deep the hole is (planMend) */
+  private holes: { cells: number[]; deep: number[]; most: number }[] = [];
+  /** the cells that are whole, but had been pulled away from where they belong when it began */
+  private slid: number[] = [];
+  /** how whole each cell of a hole is by now, and by how much the knit around the holes is more than whole (stepMend) */
+  private shut: Float32Array;
+  private over = 0;
   private floatT: Uint8Array;
 
   // grab
@@ -247,6 +266,7 @@ export class Hosiery {
     const nc = (this.nCells = body.nCells);
     this.cellOK = new Uint8Array(nc);
     this.integ = new Float32Array(nc).fill(1);
+    this.shut = new Float32Array(nc);
     this.ladder = new Float32Array(nc);
     this.ladders = new Float32Array(WALES * 2 * LADDERS * 4);
     this.ladderTex = new THREE.DataTexture(this.ladders, WALES, 2 * LADDERS, THREE.RGBAFormat, THREE.FloatType);
@@ -391,8 +411,8 @@ export class Hosiery {
     out[o + 2] = S[k3 + 2] + a * 0.5 * (S[u1 + 2] - S[u0 + 2]) + b * 0.5 * (S[v1 + 2] - S[v0 + 2]) + c * N[k3 + 2];
   }
 
-  /** express a particle's world position as offsets in its tracked skin frame */
-  private storeOffsets(v: number, off = this.off, hasOff = this.hasOff) {
+  /** express a particle's world position as offsets in its tracked skin frame (no lower over the skin than `least`) */
+  private storeOffsets(v: number, off = this.off, hasOff = this.hasOff, least = H0) {
     const S = this.body.gPos, N = this.body.gNrm, P = this.pos;
     const k = this.track[v], k3 = k * 3, v3 = v * 3;
     const u0 = this.nb(k, -1, 0) * 3, u1 = this.nb(k, 1, 0) * 3, v0 = this.nb(k, 0, -1) * 3, v1 = this.nb(k, 0, 1) * 3;
@@ -405,7 +425,7 @@ export class Hosiery {
     const du = dx * tux + dy * tuy + dz * tuz, dv = dx * tvx + dy * tvy + dz * tvz;
     const det = uu * vv - uv * uv || 1e-12;
     const a = (du * vv - dv * uv) / det, b = (dv * uu - du * uv) / det;
-    off[v3] = a; off[v3 + 1] = b; off[v3 + 2] = Math.max(H0, c);
+    off[v3] = a; off[v3 + 1] = b; off[v3 + 2] = Math.max(least, c);
     hasOff[v] = Math.abs(a) + Math.abs(b) > 0.012 || c > H0 + 3e-5 || k !== v ? 1 : 0;
     if (!hasOff[v]) { off[v3] = 0; off[v3 + 1] = 0; off[v3 + 2] = H0; }
   }
@@ -1062,8 +1082,29 @@ export class Hosiery {
       sumNow[a] += area; sumNow[b] += area; sumNow[d] += area; sumNow[e] += area;
       if (fresh) { const g = this.garmentArea[c]; sumRest[a] += g; sumRest[b] += g; sumRest[d] += g; sumRest[e] += g; }
     }
+    if (this.mendT > 0) this.countMended();
     for (let v = 0; v < this.n; v++) if (sumRest[v] > 0) this.stretch[v] = sumNow[v] / sumRest[v];
     this.evenAnkles();
+  }
+
+  /**
+   * While the tights are mended the knit soon counts for the stretch as it is going to lie: what closes a hole
+   * is as wide as the skin it was made for, however far the edge of the hole is still pulled out, and what
+   * the pull has crowded together (or folded over) along that edge is no denser than the rest of the knit.
+   */
+  private countMended() {
+    const S = this.body.gPos, N = this.body.gNrm, P = this.pos, cc = this.body.cellCorner, { over, sumNow, sumRest } = this;
+    const area = (c: number, at: (o: number) => number) => {
+      const a = cc[c * 4] * 3, b = cc[c * 4 + 1] * 3, d = cc[c * 4 + 2] * 3, e = cc[c * 4 + 3] * 3;
+      const ux = at(e) - at(a), uy = at(e + 1) - at(a + 1), uz = at(e + 2) - at(a + 2);
+      const vx = at(b) - at(d), vy = at(b + 1) - at(d + 1), vz = at(b + 2) - at(d + 2);
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      return 0.5 * Math.sqrt(nx * nx + ny * ny + nz * nz);
+    };
+    const home = (o: number) => S[o] + H0 * N[o], lies = (o: number) => P[o];
+    const count = (c: number, now: number, made: number) => { for (let q = 0; q < 4; q++) { const v = cc[c * 4 + q]; sumNow[v] += now; sumRest[v] += made; } };
+    for (const { cells } of this.holes) for (const c of cells) count(c, over * area(c, home), over * this.garmentArea[c]);
+    for (const c of this.slid) count(c, over * (area(c, home) - area(c, lies)), 0);
   }
 
   /** about the ankles: the area of the knit as a mean over some way of its wale (see ANKLE) */
@@ -1089,20 +1130,24 @@ export class Hosiery {
   /**
    * What the shaders read of the damage (KNIT_PARS in render/shade.ts): per cell how whole it is,
    * how many of its wales have run and whether a hole is next to it, and the table of the ladders.
+   * While the tights are mended the knit is more than whole (stepMend), by as much as the last of
+   * the four numbers says, and the first is a share of that.
    */
   private updateTextures() {
     if (this.texDirty) this.restStale = true;
     const t0 = performance.now();
     this.texDirty = false;
-    const rows = NR - 1;
-    const shut = this.mendT * this.mendT, fade = this.mendT > 0 ? 1 - this.mendT : 1;
+    const rows = NR - 1, { shut } = this;
+    const mending = this.mendT > 0, fade = mending ? 1 - this.mendT : 1;
+    const over = mending ? Math.round(this.over * 255) : 0, one = 255 / (1 + over / 255);
     for (let s = 0; s < 2; s++) {
       const data = this.texData[s];
       for (let c = s * rows * NU, o = 0, end = c + rows * NU; c < end; c++, o += 4) {
         const whole = this.cellOK[c] ? this.integ[c] : 0;
-        data[o] = whole < 0.5 && this.mendT > 0 ? Math.round(shut * 255) : whole > 0.5 ? 255 : 0;
+        data[o] = whole > 0.5 ? 255 : mending ? Math.min(255, Math.round(shut[c] * one)) : 0;
         data[o + 1] = Math.min(255, Math.round(this.ladder[c] * fade * 31.875));
         data[o + 2] = this.cellOK[c] ? 0 : 255;
+        data[o + 3] = over;
       }
       // what lies beside a hole is drawn with more care than the rest: mark it
       for (let j = 0, c = s * rows * NU; j < rows; j++) {
@@ -1314,23 +1359,84 @@ export class Hosiery {
     this.runs = [];
     this.pinch.at.w = 0;
     // Knit that has slid lies on skin it was not made for. It is to go home: from here on it is
-    // counted from its own skin, so that it glides there as the holes close, and does not jump.
+    // counted from its own skin, so that it glides there as the holes close, and does not jump. (It may
+    // lie round the bend of the leg from there, and so lower than the plane that touches the leg there.)
     for (let v = 0; v < this.n; v++) {
       if (!this.hasOff[v] || this.dead[v] || this.track[v] === v) continue;
       this.track[v] = v;
-      this.storeOffsets(v);
+      this.storeOffsets(v, this.off, this.hasOff, -Infinity);
     }
+    this.planMend();
     this.mendT = 0.0001;
   }
 
+  /**
+   * How the holes are to close: each from its edge inward, to the one place in it that lies deepest. How deep
+   * a cell lies is how many cells it is from the edge, and a little more the nearer it is to that place (TILT).
+   */
+  private planMend() {
+    const { nCells, holes, slid } = this, cc = this.body.cellCorner;
+    holes.length = slid.length = 0;
+    this.shut.fill(0);
+    // from every cell that is gone to the nearest that is whole (no hole is deeper than a leg is long)
+    const far = new Float64Array(nCells), open: number[] = [];
+    for (let c = 0; c < nCells; c++) {
+      if (!this.cellOK[c]) continue;
+      if (this.integ[c] < 0.5) { far[c] = NR; open.push(c); }
+      else if (this.hasOff[cc[c * 4]] || this.hasOff[cc[c * 4 + 1]] || this.hasOff[cc[c * 4 + 2]] || this.hasOff[cc[c * 4 + 3]]) slid.push(c);
+    }
+    const around = (c: number, f: (n: number, di: number, dj: number) => void) => {
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+        const n = this.cellNb(c, di, dj);
+        if (n >= 0 && n !== c && this.cellOK[n]) f(n, di, dj);
+      }
+    };
+    for (let again = true; again; open.reverse()) {
+      again = false;
+      for (const c of open) around(c, (n, di, dj) => {
+        const d = far[n] + (di && dj ? Math.SQRT2 : 1);
+        if (d < far[c] - 1e-6) { far[c] = d; again = true; }
+      });
+    }
+    const seen = new Uint8Array(nCells);
+    for (const first of open) {
+      if (seen[first]) continue;
+      seen[first] = 1;
+      // the cells that hang together with this one, and where each lies from it
+      const cells = [first], x = [0], y = [0];
+      for (let k = 0; k < cells.length; k++) around(cells[k], (n, di, dj) => {
+        if (far[n] === 0 || seen[n]) return;
+        seen[n] = 1;
+        cells.push(n); x.push(x[k] + di); y.push(y[k] + dj);
+      });
+      // it closes last where it is deepest: of several such places, at the one nearest to its middle
+      const mean = (a: number[]) => a.reduce((sum, v) => sum + v, 0) / a.length, mx = mean(x), my = mean(y);
+      const rank = cells.map((c, k) => far[c] - 1e-3 * Math.hypot(x[k] - mx, y[k] - my)), last = rank.indexOf(Math.max(...rank));
+      const away = cells.map((_, k) => Math.hypot(x[k] - x[last], y[k] - y[last])), reach = Math.max(...away);
+      holes.push({ cells, deep: cells.map((c, k) => far[c] + TILT * (reach - away[k])), most: far[cells[last]] + TILT * reach });
+    }
+  }
+
   private stepMend(dt: number) {
-    this.mendT = Math.min(1, this.mendT + dt / 0.9);
+    this.mendT = Math.min(1, this.mendT + dt / MEND);
+    // The edge of a hole is where the knit is whole by KNIT_EDGE, and it comes in as the cells of the hole fill up
+    // one after the other. So that it stays as steep as the edge of any other hole, the knit around it goes on
+    // rising past whole while the next cell fills. (Were it to stop there, the last of a hole would be as good as
+    // level when it comes near KNIT_EDGE: every little unevenness of the knit would show in it, and all of it be edge.)
+    const t = Math.min(1, this.mendT / CLOSED), after = Math.max(0, (this.mendT - CLOSED) / (1 - CLOSED));
+    // how many cells deep a hole has filled up: its deepest cell comes to KNIT_EDGE at CLOSED, and then to where the knit around it is
+    const filled = (most: number) => t * (most - 1 + KNIT_EDGE) + after * (2 - KNIT_EDGE);
+    this.over = Math.min(1, Math.max(0, ...this.holes.map((h) => filled(h.most))));
+    for (const { cells, deep, most } of this.holes) for (let k = 0; k < cells.length; k++) this.shut[cells[k]] = Math.min(1 + this.over, Math.max(0, 1 - deep[k] + filled(most)));
     const k = Math.min(1, dt * 7);
     for (let v = 0; v < this.n; v++) {
       if (!this.hasOff[v]) continue;
       const o = v * 3;
       this.off[o] *= 1 - k; this.off[o + 1] *= 1 - k;
-      this.off[o + 2] += (H0 - this.off[o + 2]) * k;
+      // (round the bend of the leg it comes back over the skin, not straight through the leg: how much lower
+      // the skin is there goes with the square of how far off it is)
+      const over = this.off[o + 2] - H0;
+      this.off[o + 2] = H0 + over * (over < 0 ? (1 - k) * (1 - k) : 1 - k);
     }
     // (the ladders fade as the holes close)
     for (let o = 0; o < this.ladders.length; o += 4) if (this.ladders[o + 2] > 0) this.ladders[o + 3] = 1 - this.mendT;
