@@ -901,6 +901,8 @@ function frame(now: number) {
 }
 stir();
 window.addEventListener('resize', () => { stage.resize(); wake(); });
+// (the next frame draws the first picture)
+stage.appear();
 // (nobody heard of it if the window changed while the page was still waiting for its parts)
 stage.resize();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
@@ -909,6 +911,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) wake
 // the room, which the studio bakes again, and all that the rays had found.
 canvas.addEventListener('webglcontextrestored', () => {
   rays.forget();
+  stage.appear();
   wake();
 });
 // Whatever a hand does on the page may move the figure or change its picture: the loop is set
