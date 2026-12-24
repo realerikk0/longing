@@ -45,7 +45,8 @@ void main() {
   gl_Position = vec4(position.xy, 1.0, 1.0);
 }`;
 
-const BG_FRAG = /* glsl */ `
+/** the backdrop (the page shows the same until the first picture is there: #backdrop in ui/ui.css) */
+export const BG_FRAG = /* glsl */ `
 ${DISPLAY_COLOR}
 varying vec2 vUv;
 uniform float uAspect;
@@ -142,6 +143,16 @@ export class Stage {
     this.scene.add(floor);
 
     this.resize();
+  }
+
+  /**
+   * Let the picture be seen: the backdrop that the page shows until there is one fades from over it (ui/ui.css).
+   * To be called before the frame that draws the first picture, not after it: what begins within a frame Safari
+   * shows only with the next, which waits for the skin to be refined, and most of the fade would be over by then.
+   */
+  appear() {
+    // (no picture comes if the card is known to be gone: this is called again when the browser gives it back)
+    if (!this.renderer.getContext().isContextLost()) this.canvas.classList.add('shown');
   }
 
   setQuality(pixelRatio: number, shadows: boolean) {
