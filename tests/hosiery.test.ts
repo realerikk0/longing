@@ -1,7 +1,8 @@
 import { BufferAttribute, BufferGeometry, Vector3 } from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 import { describe, expect, it } from 'vitest';
-import { BodyMesh } from '../src/body/bodyMesh';
+import { BodyMesh, J_FAN, NU } from '../src/body/bodyMesh';
+import { Skeleton } from '../src/body/skeleton';
 import { Hosiery } from '../src/sim/hosiery';
 
 const body = new BodyMesh();
@@ -27,6 +28,29 @@ function take(h: Hosiery, v: number) {
     h.step(STEP, false);
   };
 }
+
+describe('the knit over the ankle', () => {
+  // The rows of the mesh lie a millimetre apart over the instep, and a foot that points bends right there: row by row
+  // the knit would be drawn out to eight times its area in a band 10 mm broad, and be gone from sight, like a plaster on the skin.
+  it('goes on evenly from the leg to the foot, standing and with the toes pointed', () => {
+    const own = new BodyMesh(), skel = new Skeleton();
+    for (const side of [0, 1]) for (const [bent, most, step] of [[0, 1.9, 0.1], [0.62, 2.8, 0.9]]) {
+      skel.leg[0].ankle = skel.leg[1].ankle = 0;
+      skel.leg[side].ankle = bent;
+      skel.update(); own.skin(skel);
+      const h = new Hosiery(own);
+      for (let i = 0; i < 2; i++) h.step(STEP, true);
+      const row = (j: number) => Array.from({ length: NU }, (_, i) => h['stretch'][own.vid(side, i, j)]);
+      for (let j = J_FAN - 20, was = row(j - 1); j < J_FAN + 34; j++) {
+        const now = row(j), where = `leg ${side} bent ${bent}, row ${j - J_FAN} of the fan`;
+        expect(Math.max(...now), where).toBeLessThan(most);
+        expect(Math.min(...now), where).toBeGreaterThan(1.2);
+        expect(Math.max(...now.map((v, i) => Math.abs(v - was[i]))), where).toBeLessThan(step);
+        was = now;
+      }
+    }
+  });
+});
 
 describe('pinching the tights', () => {
   it('keeps the whole pinch outside the calf on an inward drag, without losing the slide', () => {

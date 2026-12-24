@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BodyMesh, NU, NR, J_WEB } from '../body/bodyMesh';
+import { BodyMesh, NU, NR, J_FAN, J_FOOT, J_WEB } from '../body/bodyMesh';
 import { Y_WAIST } from './skirt';
 
 /** wales around one leg: the needles of the machine that knitted it */
@@ -22,8 +22,18 @@ const ADH = 3.5e-5;
 /** a wale that has run lies this many times as wide as it was knitted: its stitches are floats now */
 const LADDER_SLACK = 2.2;
 const SV_STRETCH = 1.2;
-/** rows either way over which the slack of the knit along the leg is taken */
-const SPAN = 4;
+/** rows either way over which the slack of the knit along the leg is taken: about so far, metres */
+const SPAN = 4, SPAN_LONG = 0.022;
+/**
+ * Over the instep the rows of the mesh fan out from one line, to go round the heel: there a dozen of them lie
+ * within 10 mm, and when the foot points they take most of the bend. Told row by row, the knit there would be
+ * drawn out to eight times its area, and gone from sight: a pale patch across the ankle. But a knit slides over
+ * the skin until it is as taut here as there. So about the ankle, between the first and the last of these rows
+ * (and wholly from the second to the third), its area is a mean over SPAN_LONG of the wale either way.
+ */
+const ANKLE = [J_FAN - 14, J_FAN - 6, J_FOOT + 4, J_FOOT + 10], ANKLES = ANKLE[3] - ANKLE[0];
+/** outside of them SPAN_LONG is fewer rows than this */
+const BEYOND = 6;
 /** rest-pose height of the top edge of the tights: under the skirt's waistband */
 export const Y_TOP = Y_WAIST + 0.028;
 /** edges shorter than this on the body are measured as if they had this length when judging a tear */
@@ -138,6 +148,11 @@ export class Hosiery {
   private spanDn: Int32Array;
   private sumNow: Float32Array;
   private sumRest: Float32Array;
+  /** for the vertices about the ankle (ANKLE), row by row: where on their wale the mean begins and where it ends, in rows */
+  private readonly evenFrom = new Float32Array(2 * NU * ANKLES);
+  private readonly evenTo = new Float32Array(2 * NU * ANKLES);
+  /** down one wale past the ankle: how much knit there is from the first of the rows to the middle of each, as it lies and as it was made */
+  private readonly upTo = [new Float64Array(ANKLES + 2 * BEYOND), new Float64Array(ANKLES + 2 * BEYOND)];
 
   tex: [THREE.DataTexture, THREE.DataTexture];
   private texData: [Uint8Array, Uint8Array];
@@ -329,12 +344,28 @@ export class Hosiery {
     const t0 = mk(), t1 = mk();
     this.tex = [t0.t, t1.t];
     this.texData = [t0.data, t1.data];
-    for (let v = 0; v < n; v++) {
-      const j = body.rowOf[v];
-      this.spanUp[v] = this.nb(v, 0, -Math.min(SPAN, Math.max(0, j - jTop)));
-      this.spanDn[v] = this.nb(v, 0, SPAN);
-    }
     this.measureAlong(body.gRest, this.along0);
+    for (let v = 0; v < n; v++) {
+      const j = body.rowOf[v], a = this.along0;
+      let up = Math.min(SPAN, Math.max(0, j - jTop)), dn = SPAN;
+      if (j > ANKLE[0] && j < ANKLE[3]) {
+        // (where the rows lie close, as many of them as it takes)
+        while (a[v] - a[this.nb(v, 0, -up)] < SPAN_LONG) up++;
+        while (a[this.nb(v, 0, dn)] - a[v] < SPAN_LONG) dn++;
+        // the row, and how far it is on to the next, so many metres down the wale from here
+        const at = (far: number) => {
+          let r = -up;
+          while (a[this.nb(v, 0, r + 1)] - a[v] < far) r++;
+          const p = a[this.nb(v, 0, r)] - a[v], q = a[this.nb(v, 0, r + 1)] - a[v];
+          return j + r + (far - p) / (q - p);
+        };
+        // (the last column of all is the seam up the back of the body: on the leg it is the first one once more)
+        const k = (body.sideOf[v] * NU + body.colOf[v]) * ANKLES + j - ANKLE[0];
+        if (body.colOf[v] < NU) { this.evenFrom[k] = at(-SPAN_LONG); this.evenTo[k] = at(SPAN_LONG); }
+      }
+      this.spanUp[v] = this.nb(v, 0, -up);
+      this.spanDn[v] = this.nb(v, 0, dn);
+    }
     this.followSkin();
     this.updateStretch(3);
     this.updateTextures();
@@ -1032,6 +1063,27 @@ export class Hosiery {
       if (fresh) { const g = this.garmentArea[c]; sumRest[a] += g; sumRest[b] += g; sumRest[d] += g; sumRest[e] += g; }
     }
     for (let v = 0; v < this.n; v++) if (sumRest[v] > 0) this.stretch[v] = sumNow[v] / sumRest[v];
+    this.evenAnkles();
+  }
+
+  /** about the ankles: the area of the knit as a mean over some way of its wale (see ANKLE) */
+  private evenAnkles() {
+    const { sumNow, sumRest, evenFrom, evenTo, stretch } = this, [now, rest] = this.upTo, first = ANKLE[0] - BEYOND;
+    for (let w = 0; w < 2 * NU; w++) {
+      const v0 = (w < NU ? 0 : NR * NU) + (w % NU);
+      let a = 0, b = 0;
+      for (let r = 0, v = v0 + first * NU; r < now.length; r++, v += NU) {
+        now[r] = a + 0.5 * sumNow[v]; a += sumNow[v];
+        rest[r] = b + 0.5 * sumRest[v]; b += sumRest[v];
+      }
+      for (let r = 1, k = w * ANKLES + 1, v = v0 + (ANKLE[0] + 1) * NU; r < ANKLES; r++, k++, v += NU) {
+        const p = evenFrom[k] - first, q = evenTo[k] - first, i = p | 0, h = q | 0, t = p - i, u = q - h;
+        const made = rest[h] + (rest[h + 1] - rest[h]) * u - rest[i] - (rest[i + 1] - rest[i]) * t;
+        if (made <= 0 || sumRest[v] <= 0) continue;
+        const lies = now[h] + (now[h + 1] - now[h]) * u - now[i] - (now[i + 1] - now[i]) * t;
+        stretch[v] += (lies / made - stretch[v]) * Math.min(1, r / (ANKLE[1] - ANKLE[0]), (ANKLES - r) / (ANKLE[3] - ANKLE[2]));
+      }
+    }
   }
 
   /**
