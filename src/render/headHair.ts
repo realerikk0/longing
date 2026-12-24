@@ -6,7 +6,7 @@ import { HEAD } from '../body/headShape';
 import { UB, type Stand } from '../body/upperBody';
 import { FACE_LIGHT } from './lamps';
 
-// The hair of the head as it is drawn: single hairs, some forty-two thousand of them.
+// The hair of the head as it is drawn: single hairs, some forty-four thousand of them.
 //
 // The locks they belong to are worked out once (body/hairStrands.ts) and lie on the card as a few
 // small pictures. A hair is a ribbon a hair wide that always turns its breadth to the camera; its
@@ -23,14 +23,14 @@ import { FACE_LIGHT } from './lamps';
 // ceiling lies mirrored in the hair wherever it turns from lying to hanging.
 //
 // Hair and not satin it is by light and shade of every size. The round of the head is light where it
-// is turned to a lamp and dark on the other side; on it lie strands of a few locks each, that catch
-// the light in one place and not in the next; and one hair differs a little from the other. On black
-// hair, looked at with a millimetre to the pixel, lightness strays by 1 to 1.5 within a millimetre or
-// two (from hair to hair), and by 2 to 4 within 5 to 20 mm (from strand to strand): much of the first
-// and little of the second is wire, little of the first is satin. The picture's tone curve
-// (renderer.ts) squares what is dark: at the lightness of this hair (L 10) a hundredth more light is
-// a sixth of a step of lightness, and from the darkest place on the head (L 5) to the middle of the
-// sheen (L 20) there is no more than 2.3 times as much of it.
+// is turned to a lamp and dark on the other side; on it lie strands, a millimetre or a few broad,
+// that catch the light in one place and not in the next; and one hair differs a little from the
+// other. On black hair, looked at with a millimetre to the pixel, lightness strays by 1 to 1.5 within
+// a millimetre or two (from hair to hair), and by 2 to 4 within 5 to 20 mm (from strand to strand):
+// much of the first and little of the second is wire, little of the first is satin. The picture's
+// tone curve (renderer.ts) squares what is dark: at the lightness of this hair (L 10) a hundredth
+// more light is a sixth of a step of lightness, and from the darkest place on the head (L 5) to the
+// middle of the sheen (L 20) there is no more than 2.3 times as much of it.
 //
 // Black hair is nearly all mirror: what little colour it has shows in its depth. What the scene
 // has to hold for it to look so is worked out backward from the picture's tones: a tenth more red
@@ -42,14 +42,54 @@ import { FACE_LIGHT } from './lamps';
 // the rest are drawn softly over the picture, as faint as they are thin: otherwise they would be
 // wires.
 
+/**
+ * Where the hair hangs its bundles wave, each its own way, and many go through one another at a flat angle: there the hairs of
+ * the one would all end within a centimetre, cut off square, and those of the other begin so. Therefore one lies over the
+ * other from end to end: each bundle is taken to be up to so much nearer to the eye than it is, metres, by its rank
+ * (Locks.rank), when it is asked what hides it, and only then. (Along the edge of the neck or of a shoulder that shifts what is
+ * seen by a millimetre.)
+ */
+const OVER = 0.012;
+/**
+ * And every strand leans: when it is asked what hides it, its middle is taken to be so much nearer to the eye than it is, metres, its
+ * one edge twice as much and the other not at all (`hair`: at the most, each has a lean of its own; `band`: so much of its breadth). Where two that run nearly side by side change places, the one
+ * beneath then goes out in a long slant point. Flat to the eye it was cut off square, like a chip. (From afar, where a hair is
+ * a pixel wide, no such end is seen, and they only glittered with every breath she takes: it goes out as a pixel grows from
+ * the one of `far` to the other, metres.)
+ */
+const LEAN = { hair: 0.0015, band: 0.4, far: [0.0005, 0.0009] };
 /** how thick a hair is drawn, metres (a real one is 0.08 mm; there are three times as many of those) */
 const WIDTH = 0.00025;
-/** no thinner than so much of a pixel; the last part of a hair, from here on, is drawn softly */
-const LEAST = 0.6, TIP = 0.8;
-/** where the mass hangs there are fewer hairs to a place than on the head: each is drawn so much wider there, or the cloth would show through in specks */
-const FILLS = 0.55;
-/** points along a hair: one of the outside and its soft end, one of those underneath and its end, one of the short ones in front and its end, one of a thin lock, long or short, and one that stands alone, long or short. (The straight lines from one of 25 to the next stray from the curve by 0.33 mm on the mean on the head and by 0.65 mm below it, one in a hundred by 1.5 mm) */
-const POINTS = { over: 25, tip: 7, under: 17, end: 4, front: 19, point: 6, thin: 36, veil: 22, loose: 22, down: 15 };
+/**
+ * No thinner than so much of a pixel; the last part of a hair, from TIP on, is drawn softly. Beneath its soft end it goes on as far as
+ * CORE and runs out to a point: the soft ends lie over one another in the order in which they are kept, not by how far off they are,
+ * so the end of a lock was painted over by those of the locks behind it, and what was left of it was cut off square.
+ */
+const LEAST = 0.6, TIP = 0.8, CORE = 0.9;
+/**
+ * One hair of every lock of the long mass is a band: where the hair hangs it is so much of the breadth of
+ * its lock wide, lies on the inner side of it, takes so much of the lights on the strands, and down the back is
+ * so dark against the hairs before it. (With none of those lights every hair before it was a line drawn on
+ * black.) The rest of the lock hides it; between those one sees hair, and not the skin or the cloth in specks.
+ * `each`: so broad is one of the hairs it is drawn as, metres.
+ *
+ * It goes on to the end of its lock, or that would be a fan of threads one looks through. Past `ends` of its
+ * length it draws in, by so much, and past `frays` the hairs it is drawn as end one by one: those at its sides
+ * so much of the rest of the way sooner than the middle ones, and one up to so much sooner than the next. So a
+ * lock ends in a dense point of single hairs.
+ */
+const BAND = { thick: 12.4, wide: 0.75, lights: 0.7, tone: 0.80, each: 0.00035, ends: 0.80, draws: 0.4, frays: 0.88, sides: 0.55, apart: 0.35 };
+/** points along a hair: one of the outside and its soft end, one of those underneath and its end, one of the short ones in front and its end, one of a thin lock, long or short, and one that stands alone, long or short. (The straight lines from one of the first 28 to the next stray from the curve by 0.27 mm on the mean on the head and by 0.48 mm below it, one in a hundred by 1.1 mm) */
+const POINTS = { over: 28, tip: 7, under: 19, end: 4, front: 28, point: 6, thin: 36, veil: 22, loose: 30, down: 15 };
+/**
+ * Where a pixel is smaller than the first of these, metres, the long thin locks and the long single hairs get another point
+ * between each two: they lie over the light cloth one by one, and hung in knees over her shoulder. Where it is smaller
+ * than the second, the soft ends of the mass, the thin locks of the bangs and the short single hairs do too; and where it is
+ * smaller than the third, those of the outside along all their length: a few of them stand off the crown and the back of the
+ * head, and were polygons against the light. And where it is larger than the fourth, every hair has only every other of its
+ * points, but for those of the first kind. (The dark locks, which fill up under the rest, never get more.)
+ */
+const LONE = 0.00055, NEAR = 0.00036, CLOSE = 0.00025, FAR = 0.0006;
 /** a thin lock shorter than this is one of the bangs, metres; and a single hair shorter than this one of the hairline, or one that stands up by the parting, if it has its root where it begins (at the temples there are short ones that come out of the bangs: begun at once in full, a bundle of those is a black wedge on the thin hair behind it) */
 const SHORT = 0.33, DOWN = 0.08;
 /** single hairs through which less light comes than this are small locks as dark as the mass, that fill up under it and between it */
@@ -62,13 +102,15 @@ const ON_CHEST = 0.35;
 const SWINGS = [{ hz: 0.85, damp: 0.20, takes: 1.25, air: 1.3 }, { hz: 1.05, damp: 0.22, takes: 1.05, air: 1 }, { hz: 1.30, damp: 0.24, takes: 0.85, air: 0.8 }, { hz: 1.65, damp: 0.27, takes: 0.65, air: 0.7 }];
 /** the ends are so long behind the middle, seconds */
 const LATE = 0.10;
+/** so far may the mass of the hair be from where it belongs, metres: the last seconds of the swing are less, and nobody sees them in its shadow, but the light on all of her would be reckoned anew each time */
+const SLACK = 0.0001;
 /** no harder than this does the head pull at the hair, m/s^2 */
 const PUSH = 6;
 /** what lies on the head stirs too where it hangs loose, most the single hairs, so far from its root: of the swing of the ends, and metres from the root */
 const STIRS = { single: 0.35, bangs: 0.20, from: 0.02, to: 0.18 };
 /** the middle of the head, from which its hair is lit as one round: how high, and how far forward, metres in the world at rest */
 const MIDDLE = { y: UP.chin + 0.12, z: 0.0035 };
-/** the boxes in which the way of the hair and the light on it are evened: how large, metres, how many across, up and forward, and from which corner on (three more to the sides, before, behind and above than the hair fills, nearly one below) */
+/** the boxes in which the way of the hair and the light on it are evened: how large, metres, how many across, up and forward, and from which corner on (three more to the sides, before, behind and above than the hair fills, one and a half below) */
 export const BOX = 0.015, BOXES = [32, 53, 26], CORNER = [-0.24, UP.chin - 0.500, -0.207];
 /**
  * So many locks stand one under another in the pictures of them, and the next as many beside
@@ -76,6 +118,16 @@ export const BOX = 0.015, BOXES = [32, 53, 26], CORNER = [-0.24, UP.chin - 0.500
  * than 4096, whatever the card could do, and WebGL 2 itself promises 2048.)
  */
 const ROWS = 2048;
+/**
+ * The lights on the strands: at so many heights, one so far under the other, metres, it is laid down
+ * how much light a hair catches there, and between two of them it goes over from the one to the other.
+ * So a light runs along a hair for some six centimetres and rises and falls softly, down to its very end:
+ * the lowest of the heights lies under the longest of them. What is laid down
+ * goes by the place and not by the hair: hairs of several locks lie in between one another there, and
+ * those side by side catch the same light, or each would be a line by itself. `fine`, `broad`: how far
+ * it is from the middle of one strand to that of the next, metres: a small one, and one of several.
+ */
+export const LIGHTS = { rows: 16, step: 0.057, top: UP.chin + 0.270, fine: 0.0019, broad: 0.0042 };
 /** which side of her is turned away from the light before the face: 1 her left, -1 her right */
 const AWAY = FACE_LIGHT[0] < 0 ? 1 : -1;
 const f = (v: number) => v.toFixed(5), v3 = (v: number[]) => `vec3(${v.map(f).join(', ')})`;
@@ -112,6 +164,49 @@ function evened(L: Locks): { way: Uint8Array; reach: Uint8Array } {
     for (let c = 0; c < 4; c++) { way[i * 4 + c] = Math.round(127.5 + (127.5 * sum[i * 8 + c]) / w); reach[i * 4 + c] = Math.round((255 * sum[i * 8 + 4 + c]) / w); }
   }
   return { way, reach };
+}
+
+/** how far down its way a place of the hair is, in steps of LIGHTS: by its height, and on the head by how far it is from the middle of it, for there the hair runs outward */
+export const downTo = (x: number, y: number, z: number) => (LIGHTS.top - y + 0.5 * Math.sqrt(x * x + (z - MIDDLE.z) ** 2)) / LIGHTS.step;
+/** where round the figure a place of the hair is, metres: before the chest straight across it, else round the head and the back (`row`: how far down, in steps; near the crown the way round is short) */
+function roundAt(x: number, y: number, z: number, row: number): number {
+  return z > 0.03 && y < UP.chin + 0.03 ? x + 2 : Math.atan2(x, MIDDLE.z - z) * Math.min(0.11, 0.03 + 0.6 * LIGHTS.step * row);
+}
+
+/**
+ * How much light each hair of a list catches at each of the heights of LIGHTS (0..255), worked out
+ * once from where it passes them. It takes some 20 ms for all of them.
+ */
+function strandLights(L: Locks): (list: number[][]) => Uint8Array {
+  const { rows, fine, broad } = LIGHTS, P = LOCK_POINTS, at = new Float32Array(L.n * rows), by = new Float32Array(L.n * rows), h = new Float32Array(P);
+  for (let l = 0; l < L.n; l++) {
+    const o = l * P * 4, [root, half, tip, own] = L.size.subarray(l * 4);
+    for (let k = 0; k < P; k++) h[k] = downTo(L.pos[o + k * 4], L.pos[o + k * 4 + 1], L.pos[o + k * 4 + 2]);
+    for (let r = 0, k = 0; r < rows; r++) {
+      // (each bundle has its heights a little higher or lower than the next, or the lights would lie in rows)
+      const to = r - own;
+      while (k < P - 2 && h[k + 1] < to) k++;
+      const u = Math.min(1, Math.max(0, (to - h[k]) / Math.max(1e-4, h[k + 1] - h[k]))), a = o + k * 4, s = (k + u) / (P - 1);
+      const x = L.pos[a] + (L.pos[a + 4] - L.pos[a]) * u, y = L.pos[a + 1] + (L.pos[a + 5] - L.pos[a + 1]) * u, z = L.pos[a + 2] + (L.pos[a + 6] - L.pos[a + 2]) * u;
+      // the way across the lock there: aside of the way it runs and of the way out
+      const tx = L.pos[a + 4] - L.pos[a], ty = L.pos[a + 5] - L.pos[a + 1], tz = L.pos[a + 6] - L.pos[a + 2], nx = L.out[a], ny = L.out[a + 1], nz = L.out[a + 2];
+      const sx = ty * nz - tz * ny, sy = tz * nx - tx * nz, sz = tx * ny - ty * nx, long = Math.hypot(sx, sy, sz) || 1, across = s < 0.35 ? THREE.MathUtils.lerp(root, half, THREE.MathUtils.smoothstep(s, 0, 0.35)) : THREE.MathUtils.lerp(half, tip, THREE.MathUtils.smoothstep(s, 0.62, 1));
+      const here = roundAt(x, y, z, to), next = roundAt(x + (across * sx) / long, y + (across * sy) / long, z + (across * sz) / long, to), wide = next - here;
+      at[l * rows + r] = here + 40; by[l * rows + r] = Math.abs(wide) > 0.02 ? 0 : wide;
+    }
+  }
+  const dice = new Uint8Array(4096);
+  for (let i = 0, v = 11; i < dice.length; i++) { v = (Math.imul(v, 1103515245) + 12345) & 0x7fffffff; dice[i] = v >>> 16; }
+  /** a number that goes softly from one to the next as x goes on, 0..255 */
+  const soft = (x: number, row: number) => { const i = x | 0, f = x - i, a = dice[(i + row * 611) & 4095], b = dice[(i + 1 + row * 611) & 4095]; return a + (b - a) * f * f * (3 - 2 * f); };
+  return (list) => {
+    const out = new Uint8Array(list.length * rows);
+    for (let i = 0; i < list.length; i++) {
+      const o = list[i][0] * rows, across = list[i][1];
+      for (let r = 0; r < rows; r++) { const x = at[o + r] + across * by[o + r]; out[i * rows + r] = 0.5 * soft(x / fine, r) + 0.5 * soft(x / broad, r + 29); }
+    }
+    return out;
+  };
 }
 
 const LIGHT = /* glsl */ `
@@ -158,6 +253,7 @@ precision highp sampler3D;
 ${LIGHT}
 attribute vec4 aHair;   // which lock; its place in it (across, out); a number of its own
 attribute vec3 aMore;   // its rank among all hairs, 0..1: from afar those of the last ranks are left out (of a single hair, of which none is left out: over how much of its length it comes out of the mass; 0 if it has its root there); how thick it is against the others; how much light comes through it from behind
+attribute vec4 aLit0, aLit1, aLit2, aLit3;   // how much light it catches at each of the heights of LIGHTS
 uniform sampler2D uLock, uOut, uSize;
 uniform sampler3D uWay, uReach;   // evened in boxes: which way the hair runs, and how much of each lamp gets there
 uniform mat4 uHead, uChest;
@@ -173,19 +269,22 @@ uniform float uSingle;  // from this lock on they are single hairs
 varying vec3 vGiven;
 #ifdef SOFT
 varying vec4 vSoft;     // which side of the hair it is; how wide the hair is and how wide it is drawn, in pixels; and how much of it is left toward its end
+varying vec3 vBand;     // of a band: on which of the hairs it stands for the place is, and how far along them; and how far on its way out (of a hair 0)
 #else
-varying float vSide;    // which side of the hair it is, -1 to 1
+varying vec4 vSide;     // which side of the hair it is, -1 to 1; and of a band: how many hairs it stands for (of a hair 0), how far along it the place is, and a number of its own
 #endif
 float h1(float n) { return fract(sin(n * 78.233 + 1.7) * 43758.5453); }
 void main() {
   int lock = int(aHair.x);
-  bool single = aHair.x >= uSingle, leaves = single && aMore.x > 0.0;
+  bool single = aHair.x >= uSingle, leaves = single && aMore.x > 0.0, band = aMore.y > ${f(0.75 * BAND.thick)};
   float seed = aHair.w, t = position.x;
   vec4 size = texelFetch(uSize, ivec2(lock % 256, lock / 256), 0);
-  // each ends at its own length, those of the bangs over a quarter of it: their ends are feathered
+  float rank = floor(size.w) / 255.0;
+  size.w = 2.0 * fract(size.w);
+  // each ends at its own length, those of the bangs over a quarter of it: their ends are feathered; and a wisp grows thinner from hair to hair over the lower half of its own (did they end together it would be a claw)
   bool bangs = !single && aHair.x >= uBangs;
   float whole = h1(seed);
-  whole = 1.0 - (bangs ? 0.24 : 0.07) * whole * whole;
+  whole = single && aMore.z > ${f(DARK)} ? 1.0 - 0.5 * whole : 1.0 - (bangs ? 0.24 : 0.07) * whole * whole;
   float s = t * whole, k = s * ${LOCK_POINTS - 1}.0;
   // the line of the lock, smooth through its points
   int i = int(min(floor(k), ${LOCK_POINTS - 2}.0));
@@ -202,8 +301,9 @@ void main() {
   float run = on.w;
   // its place beside it: spread over the scalp at the root, drawn together toward the ends
   float across = s < 0.35 ? mix(size.x, size.y, smoothstep(0.0, 0.35, s)) : mix(size.y, size.z, smoothstep(0.62, 1.0, s));
+  float breadth = 2.0 * across;
   // (one in thirty strays from its lock, and more of the thin ones do; not where it bends over by the parting, or it would stand up there in a loop)
-  float stray = single ? 0.0 : step(0.97 - 0.35 * aMore.z, h1(seed + 3.0)) * smoothstep(0.03, 0.15, s);
+  float stray = single || band ? 0.0 : step(0.97 - 0.35 * aMore.z, h1(seed + 3.0)) * smoothstep(0.03, 0.15, s);
   float deep = mix(0.0006, 0.45 * across + 0.0005, smoothstep(0.0, 0.12, s)) * (1.0 + 1.1 * stray);
   // (Where the hair hangs a lock has no edge: some of its hairs lie closer to its line, some
   // further off, up to half as far again, and those are finer. So one lock runs into the next, and
@@ -212,11 +312,15 @@ void main() {
   off *= off;
   across *= 1.0 + 0.8 * stray + (off - 0.33) * hung;
   // (within a lock the hairs change places on the way down)
-  float turn = (h1(seed + 9.0) - 0.5) * 2.2 * s;
+  float turn = band ? 0.0 : (h1(seed + 9.0) - 0.5) * 2.2 * s;
   vec2 q = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * aHair.yz;
   vec2 by = vec2(across * q.x, (0.5 + 0.5 * q.y) * deep);
   // the waver of the hair
   by += (0.0005 + 0.0004 * smoothstep(0.3, 0.8, s) + 0.0012 * stray) * smoothstep(0.02, 0.2, run) * vec2(sin(run * 47.0 + 40.0 * seed), sin(run * 36.0 + 23.0 * seed));
+  // (a hair of a wisp bends a little its own way, by up to a twelfth of how far it has come: bent all alike they are the teeth of a comb.
+  // No more than 3 mm, and 1.25 mm in the dark small locks that fill up under the rest and hang over the shoulders: further apart these are no strands any more but a grey net)
+  // (Those of a thin lock, which hangs clear of the rest, waver more than the others, or they would be one before the neck.)
+  by.x += single ? (h1(seed + 23.0) - 0.5) * min(0.17 * run, aMore.z > ${f(DARK)} ? 0.006 : 0.0025) * s : aMore.z > 0.0 ? 0.0017 * smoothstep(0.10, 0.25, run) * sin(run * 41.0 + 29.0 * seed) : 0.0;
   p += B * by.x + N * by.y;
 
   // with the head, and lower down with the chest
@@ -246,8 +350,15 @@ void main() {
   float pixel = uPixel * -mv.z, least = ${f(LEAST)} * pixel;
   // (a single hair grows fine from half its length on; those of a small dark lock only toward its tip, or it would end as a veil)
   float wide = ${f(WIDTH)} * aMore.y * (single ? 1.0 - 0.8 * smoothstep(mix(0.75, 0.5, smoothstep(0.1, 0.6, aMore.z)), 1.0, t) : mix(1.0, 0.42, smoothstep(0.76, 1.0, t)));
-  if (!single && aMore.z == 0.0) wide *= 1.0 + ${f(FILLS)} * smoothstep(0.45, 0.65, s);
   wide *= 1.0 - 0.45 * hung * smoothstep(0.3, 0.9, off);
+  float shows = band ? 1.0 - smoothstep(${f(UP.chin + 0.02)}, ${f(UP.chin + 0.09)}, p.y) : 0.0;
+  if (band) {
+    // (a lock is a quarter as deep as it is broad: seen from its side the band is so much narrower, and in the middle of it, or it would stand out beside the lock as a strap)
+    vec3 outOf = (viewMatrix * vec4(N, 0.0)).xyz;
+    float aslant = min(1.0, abs(dot(outOf, side)));
+    wide = mix(${f(WIDTH)}, ${f(BAND.wide)} * (breadth * sqrt(1.0 - aslant * aslant) + deep * aslant), shows) * (1.0 - ${f(BAND.draws)} * smoothstep(${f(BAND.ends)}, 1.0, t));
+    mv.xyz += 0.5 * deep * aslant * outOf;
+  }
   float drawn = single ? wide : max(wide, least) * step(aMore.x * least, wide);
 #ifdef SOFT
   // (a pixel wider than it is: its edges are drawn as soft as a line's that is only partly in a pixel.
@@ -255,12 +366,22 @@ void main() {
   // lies behind it through, but at its root)
   float alone = max(0.45 * aMore.z, single ? 0.4 : 0.0) * (leaves ? 1.0 : smoothstep(0.01, 0.05, run));
   vSoft = vec4(position.y, drawn / pixel, drawn > 0.0 ? drawn / pixel + 1.0 : 0.0, (leaves ? smoothstep(0.0, aMore.x, run) : 1.0) * (1.0 - alone) * (1.0 - smoothstep(single ? 0.75 : 0.92, 1.0, t)));
+  vBand = band ? vec3(0.5 * position.y * shows * wide * ${f(1 / BAND.each)} + 19.0 * seed + 0.7 * sin(31.0 * run + 5.0 * seed), 55.0 * run, 0.001 + smoothstep(${f(BAND.frays)}, 1.0, t)) : vec3(0.0);
   drawn = vSoft.z * pixel;
 #else
-  vSide = position.y;
+  // (under its soft end; one hardly wider than a pixel has no more than that end)
+  float point = t > ${f(TIP + 0.001)} ? (1.0 - smoothstep(${f(TIP)}, ${f(CORE)}, t)) * smoothstep(1.0, 2.0, drawn / pixel) : 1.0;
+  vSide = vec4(position.y * point, band ? shows * wide * ${f(1 / BAND.each)} : 0.0, run, seed);
+  drawn *= point;
 #endif
   mv.xyz += side * position.y * 0.5 * drawn;
   gl_Position = projectionMatrix * mv;
+  // (all by one height, long and short, thick and single, or what crosses would not lie in one order; what only fills up under the rest has no rank)
+  mv.z += ${f(OVER)} * rank * (1.0 - smoothstep(${f(UP.chin + 0.02)}, ${f(UP.chin + 0.12)}, p.y));
+  // (toward the eye only, or it would go under the skin it lies on)
+  float lean = (2.0 * h1(seed + 29.0) - 1.0) * (1.0 - smoothstep(${f(LEAN.far[0])}, ${f(LEAN.far[1])}, pixel));
+  mv.z += (band ? ${f(LEAN.band)} * wide : ${f(LEAN.hair)} * smoothstep(0.01, 0.08, run)) * (lean * position.y + abs(lean));
+  gl_Position.z = gl_Position.w * (projectionMatrix[2].z * mv.z + projectionMatrix[3].z) / (projectionMatrix[2].w * mv.z + projectionMatrix[3].w);
 
   // ---- how it takes the light ----
   // How far down it is: 0 on the head, 1 on the chest and the back; and how far it hangs: 0 where it
@@ -278,48 +399,72 @@ void main() {
   // (by the parting the hair of the one side and of the other are evened together, which run apart: there a hair goes by its own way)
   float line = (1.0 - smoothstep(0.012, 0.042, abs(p.x - ${f(HAIR.part * HEAD.s)}))) * smoothstep(${f(UP.chin + 0.150)}, ${f(UP.chin + 0.175)}, p.y) * smoothstep(-0.030, 0.005, p.z);
   vec3 box = (p - ${v3(CORNER)}) / ${v3(BOXES.map((n) => n * BOX))};
-  T = mix(T, turnBy * (2.0 * textureLod(uWay, box, 0.0).xyz - 1.0), mix(mix(0.50, 0.05, line), mix(0.50, 0.10, low), hangs));
+  // (how far it runs askew to the hair about it, where it hangs: there one lock lies across another)
+  vec3 way = turnBy * (2.0 * textureLod(uWay, box, 0.0).xyz - 1.0);
+  float askew = (1.0 - smoothstep(0.80, 0.95, dot(T, way))) * hangs;
+  T = mix(T, way, mix(mix(0.50, 0.05, line), mix(0.50, 0.10, low), hangs));
   T = normalize(T - mix(0.5 - 0.5 * line, 0.12, hangs) * dot(T, outward) * outward);
   vec3 F = normalize(mix(normalize(outward - dot(outward, T) * T), N, 0.15));
   // How much a hair takes of all the light: at the root it stands in the shade of the others; what
   // lies deeper in its lock, and at its sides, gets less; and no lock is quite like the next, nor
-  // any hair. (Hair against hair only by 10 in a hundred at the most: with a third every hair is a drawn
-  // line, and with the sides of a lock half as light as its middle each lock is a cord.)
+  // any hair. (Hair against hair only by 5 in a hundred at the most, before the chest, where one stands near
+  // to it, by 10: with a third every hair is a drawn line, and with the sides of a lock half as light as
+  // its middle each lock is a cord.)
   float own = h1(seed + 13.0) - 0.5, about = size.w - 0.5, which = h1(aHair.x + 0.37);
+  float level = clamp((${f(LIGHTS.top)} - p.y + 0.5 * length(p.xz - vec2(0.0, ${f(MIDDLE.z)}))) * ${f(1 / LIGHTS.step)} + size.w, 0.0, ${f(LIGHTS.rows - 1)});
+  const vec4 ROW = vec4(0.0, 1.0, 2.0, 3.0);
+  float caught = dot(max(vec4(0.0), 1.0 - abs(level - ROW)), aLit0) + dot(max(vec4(0.0), 1.0 - abs(level - 4.0 - ROW)), aLit1) + dot(max(vec4(0.0), 1.0 - abs(level - 8.0 - ROW)), aLit2) + dot(max(vec4(0.0), 1.0 - abs(level - 12.0 - ROW)), aLit3);
   // Soft lights lie over all of it, two centimetres broad and eight long, drawn out along the hair;
-  // at their edges they break up into single hairs. On the head they stir the tone by a quarter, in
-  // front by half; where it hangs some of them shine out of the dark. (They go by the place and not by the lock:
+  // at their edges they break up into single hairs. On the head they stir the tone by a fifth, at its sides
+  // by a quarter, in front by four tenths; and where the hair hangs, before the chest and down the back, its waves
+  // are seen by them: two and a half times as much light on one place as beside it. (They go by the place and not by the lock:
   // the locks run into one another, and what is light and dark from lock to lock is so from hair to
   // hair where they do. Across the hair is, on the sides of the head, forward and up; at the back
   // of it, and where it hangs, to the side.)
-  float before = smoothstep(-0.04, 0.03, p.z), behind = 1.0 - before, down = 1.0 - smoothstep(${f(UP.chin - 0.02)}, ${f(UP.chin + 0.08)}, p.y), wander = 1.5 * sin(19.0 * p.y) + 1.4 * own;
+  float before = smoothstep(-0.04, 0.03, p.z), behind = 1.0 - before, front = before * hangs, flanks = smoothstep(0.45, 0.85, abs(bulk.x)), down = 1.0 - smoothstep(${f(UP.chin - 0.02)}, ${f(UP.chin + 0.08)}, p.y), wander = 1.5 * sin(19.0 * p.y) + 1.4 * own;
   float spots = mix(sin(150.0 * (p.z - 0.7 * p.y + p.x * mix(0.4, 1.0, behind)) + wander), sin(190.0 * p.x + 120.0 * p.z * behind + wander), down) * sin(38.0 * p.y + 25.0 * p.x + 1.6 * own), bright = max(0.0, spots);
-  // A bundle catches the light in its own places, some four centimetres long and one from the next
-  // by 16, and most of it lies in between; its locks do so a little sooner or later than one another,
-  // and each of them in places of its own besides: so a light is as broad as a strand of hair, and
-  // ragged at its ends. (A lock that were lighter all along would look dyed; were each lit by itself
-  // alone, they would be wires.) Within a lock the hairs stick together to strands a good millimetre
-  // broad, one a little lighter, one darker, and where it hangs one a third lighter or darker than the
-  // next: else a bundle in the light would be a patch of one tone. On the sides and the back of the
-  // head, where they lie close, all this is half as strong.
-  float lights = 0.5 + 0.5 * sin(6.2832 * which + 42.0 * run + 2.2 * q.x), shared = 0.5 + 0.5 * sin(9.4 * size.w + 38.0 * run + 1.2 * q.x), fine = sin(31.4 * which + 25.0 * run + 7.0 * q.x);
+  // On that lie the lights of the strands (LIGHTS): two millimetres or a few more broad and some
+  // six centimetres long, they thin out toward both ends, and between them it is dark. Where the hair
+  // hangs they are half of what is light; on the head, where it lies close, they stir its tone by three tenths, and at its sides by four: all
+  // of one tone those are a helmet. And a bundle catches the light in its own places too, some four centimetres long and one
+  // from the next by 16, its locks a little sooner or later than one another, and each of them in
+  // places of its own besides: on the back of the head, where one looks along the hair, hardly at all, or its
+  // bundles are stripes, and most where it hangs down the back and they part and cross. (There the lightness of the
+  // hair strays by 1 to 1.5 within 2 mm, by 2 within 7 and by more than 2 within 25: a few broad lights and not many
+  // thin ones, which are scratches.) (All this goes by the bundle and the lock: where locks run into one another
+  // the hairs of a dark one lie across a light one, and each is a line or a torn edge. So it is less
+  // than what goes by the place; and where one lock lies across another, and is seen in short pieces
+  // between its hairs, the lights of both are weaker. Before the chest one hair catches such a light a
+  // little sooner than the next, and within a lock it goes from side to side: hairs side by side of one
+  // tone are there a flat stroke that ends in steps.)
+  float lights = 0.5 + 0.5 * sin(6.2832 * which + 42.0 * run + 2.2 * q.x), shared = 0.5 + 0.5 * sin(9.4 * size.w + 38.0 * run + 1.2 * q.x), shines = smoothstep(mix(0.44, 0.36, hangs * behind), mix(0.88, 0.80, hangs * behind), caught + 0.35 * own * front) * (1.0 - ${f(1 - BAND.lights)} * shows);
   lights *= lights; shared *= shared;
-  float strands = (1.0 + mix(mix(0.28, 0.55, before), 0.55, hangs) * (0.44 * lights * lights + 0.66 * shared * shared - 0.24)) * (1.0 + mix(0.08, 0.30, hangs) * fine);
+  float strands = 1.0 + mix(mix(0.85, 1.25, flanks), mix(1.2, 0.95, before), hangs) * (1.0 - 0.7 * askew) * (shines - 0.2) + mix(mix(0.10, 0.55, before), mix(0.70, 0.35, before), hangs) * (0.44 * lights * lights + 0.66 * shared * shared - 0.24);
+  strands *= 1.0 + 0.30 * front * sin(31.4 * which + 25.0 * run + 7.0 * q.x);
   // (few of the soft ones toward the ends: there the hairs cross, and where it is light each shows)
   bright *= bright * mix(0.8, 1.0, smoothstep(${f(UP.chin - 0.27)}, ${f(UP.chin - 0.12)}, p.y));
-  float takes = (1.0 + 0.9 * about) * mix(1.0 + mix(0.27, 0.45, before) * spots, 0.78 + 1.10 * bright, hangs) * (1.0 + 0.20 * own) * (single ? mix(1.0, strands, 0.4) : strands) * (1.0 + mix(0.22 * smoothstep(${f(UP.chin + 0.01)}, ${f(UP.chin + 0.09)}, p.y) + 0.16 * smoothstep(${f(UP.chin + 0.165)}, ${f(UP.chin + 0.215)}, p.y), 0.18 * smoothstep(${f(UP.chin + 0.125)}, ${f(UP.chin + 0.175)}, p.y), before)) * (single ? mix(0.75, 1.0, hangs) : 1.0);
-  // (Of the lengths what lies before the chest and down the back hangs in the shade of the head, and is
-  // nearly black between its lights: a fifth less gets there than the grid says, before the chest a
-  // quarter. What hangs at the sides stands out of it, seen from there, and the ends come out below it.)
+  // (A bundle that were lighter than the next from the crown to its end would be a stripe: on the back of the head, where it lies smooth, it is so by a quarter at the most, on its sides by four tenths, and by a fifth where it hangs down the back. In front, where they part and cross, by four tenths too.)
+  float takes = (1.0 + mix(mix(mix(0.45, 0.85, flanks), 0.40, hangs), 0.80, before) * about) * mix((1.0 + mix(mix(0.20, 0.27, flanks), 0.43, before) * spots) * mix(0.90, 1.0, before), mix(0.72, 0.74, before) + mix(1.20, 1.10, before) * bright, hangs) * (1.0 + mix(0.10, 0.20, front) * own) * (single ? mix(1.0, strands, 0.4) : strands) * (1.0 + mix(0.22 * smoothstep(${f(UP.chin + 0.01)}, ${f(UP.chin + 0.09)}, p.y) + 0.16 * smoothstep(${f(UP.chin + 0.165)}, ${f(UP.chin + 0.215)}, p.y), 0.18 * smoothstep(${f(UP.chin + 0.125)}, ${f(UP.chin + 0.175)}, p.y), before)) * (single ? mix(0.75, 1.0, hangs) : 1.0);
+  // (Of the lengths what lies before the chest hangs in the shade of the head, and is nearly black between
+  // its lights: three tenths less gets there than the grid says, or an eighth on the side that is turned away
+  // from the key lamp, where little gets anyway. What hangs at the sides stands out of it, seen from there, and
+  // the ends come out below it. Down the back it is less and less from the neck on, by a sixth at the last.)
   float flank = 1.0 - max(before, 1.0 - smoothstep(-0.10, -0.05, p.z)) * (1.0 - smoothstep(0.100, 0.130, abs(p.x)) * smoothstep(0.4, 0.9, abs(V.x)));
-  takes *= 1.0 + mix(mix(-0.20, -0.25, before), 0.12, flank) * (1.0 - smoothstep(${f(UP.chin - 0.11)}, ${f(UP.chin - 0.02)}, p.y)) * smoothstep(${f(UP.chin - 0.31)}, ${f(UP.chin - 0.20)}, p.y);
+  takes *= 1.0 + mix(before * mix(-0.30, -0.12, smoothstep(-0.03, 0.03, ${f(AWAY)} * p.x)), 0.12, flank) * (1.0 - smoothstep(${f(UP.chin - 0.11)}, ${f(UP.chin - 0.02)}, p.y)) * smoothstep(${f(UP.chin - 0.31)}, ${f(UP.chin - 0.20)}, p.y);
   takes *= (leaves ? 1.0 : mix(mix(0.6, 1.1, line), 1.0, smoothstep(0.008, 0.050, run))) * mix(0.64, 0.74, clamp(0.5 + 0.5 * q.y, 0.0, 1.0)) * (1.0 - 0.1 * min(1.0, q.x * q.x));
+  takes *= (1.0 - 0.18 * behind * (1.0 - smoothstep(${f(UP.chin - 0.25)}, ${f(UP.chin + 0.04)}, p.y))) * (1.0 - ${f(1 - BAND.tone)} * shows * behind);
   // What gets here through the rest of the hair, from each lamp and from the room: of a lamp what
-  // gets to all the hair about this place, and less of it the more hair lies over this one. (By the
-  // cheeks, in the hollow behind the bangs, a sixth of all light is there whatever lies before it:
-  // it comes back from the skin, and without it the hair there is a hole.)
-  float beside = 0.17 * (1.0 - smoothstep(${f(UP.chin + 0.06)}, ${f(UP.chin + 0.15)}, p.y)) * smoothstep(${f(UP.chin - 0.12)}, ${f(UP.chin - 0.03)}, p.y), clearAbove = max(mix(b4.w, c4.w, u), 0.48 * low);
-  vec4 lamp = (beside + (1.0 - beside) * smoothstep(0.05, 0.55, clearAbove) * textureLod(uReach, box, 0.0)) * takes;
+  // gets to all the hair about this place, and less of it the more hair lies over this one, down to a
+  // seventh, that comes through however much it is (before the chest, where light falls straight into the gaps between
+  // the locks and shows how deep they are, down to a thirtieth). (By the
+  // cheeks and the neck, in the hollow behind the bangs, a third of all light is there whatever lies before
+  // it, and on the side that is turned to the key lamp two thirds: it comes back from the skin, and without
+  // it the hair there is a hole.)
+  float beside = mix(0.65, 0.32, smoothstep(-0.03, 0.03, ${f(AWAY)} * p.x)) * (1.0 - smoothstep(${f(UP.chin + 0.06)}, ${f(UP.chin + 0.15)}, p.y)) * smoothstep(${f(UP.chin - 0.16)}, ${f(UP.chin - 0.03)}, p.y), clearAbove = max(mix(b4.w, c4.w, u), 0.48 * low);
+  // (Past the neck one looks at the inner side of what hangs behind it: of the light there a third is missing.)
+  float inner = smoothstep(0.0, 0.35, -dot(outward, V)) * behind * (1.0 - smoothstep(${f(UP.chin + 0.06)}, ${f(UP.chin + 0.10)}, p.y)) * smoothstep(${f(UP.chin - 0.12)}, ${f(UP.chin - 0.07)}, p.y);
+  takes *= 1.0 - 0.3 * inner;
+  vec4 lamp = (beside + (1.0 - beside) * mix(mix(0.15, 0.03, front), 1.0, smoothstep(0.05, 0.55, clearAbove)) * textureLod(uReach, box, 0.0)) * takes;
   // A lamp that strikes the round of the hair aslant goes through more of it on its way to what is
   // seen than one that stands square over it: the grid is too coarse for that, it lets it through or
   // it does not, and the head would be as light on the one side as on the other. (1.65: over the whole
@@ -330,14 +475,14 @@ void main() {
   lamp *= 1.65 * smoothstep(vec4(0.0), vec4(1.0), vec4(dot(outward, uLampDir[0]), dot(outward, uLampDir[1]), dot(outward, uLampDir[2]), dot(outward, uLampDir[3])));
   float turned = before * (1.0 - hangs) * smoothstep(0.015, 0.060, ${f(AWAY)} * p.x);
   lamp.y *= 1.0 - 0.7 * turned;
-  float sky = (0.12 + beside + (0.88 - beside) * 0.85 * (1.0 - exp(-2.5 * clearAbove))) * takes * (1.0 - 0.35 * turned);
+  float sky = (0.15 + beside + (0.85 - beside) * 0.85 * (1.0 - exp(-2.5 * clearAbove))) * takes * (1.0 - 0.35 * turned);
   // Of the room a thread mirrors what lies on a cone about it. Three places on that are looked at,
   // the one over against the eye and one to either side: how near each is to the ceiling, and
   // whether it can be seen from there at all or lies behind the hair. (Toward the ends the hair
   // hangs straight down and looks the ceiling no more in the face: the wall before it and the
   // floor, which are lit too, come to that there, or it would be a black hole.)
   vec3 along = -dot(T, V) * T, toEye = V + along, sideways = cross(T, V);
-  float lift = 0.15 * about + 0.08 * spots + 0.75 * (1.0 - smoothstep(${f(UP.chin - 0.22)}, ${f(UP.chin - 0.13)}, p.y));
+  float lift = mix(0.05, 0.15, before) * about + 0.08 * spots + 0.75 * (1.0 - smoothstep(${f(UP.chin - 0.22)}, ${f(UP.chin - 0.13)}, p.y));
   const vec3 AHEAD = vec3(1.0, 0.3, 0.3), ASIDE = vec3(0.0, 0.95, -0.95);
   vec3 seen = dot(along, F) + dot(toEye, F) * AHEAD + dot(sideways, F) * ASIDE, high = along.y + toEye.y * AHEAD + sideways.y * ASIDE + lift;
   float mirrored = dot(vec3(0.45, 0.35, 0.35), smoothstep(-0.3, 0.5, seen) * (0.15 + 0.85 * smoothstep(0.05, 1.0, high)));
@@ -350,8 +495,8 @@ void main() {
   // black hair, nor in the hollow under the bangs, where there is none to come through. Whether it
   // is skin: the face and the neck stand in an egg, and what the eye sees past the hair goes
   // through that or not. (Over the brows only when seen from before: from the side the bangs lie
-  // there between the eye and the forehead. The head turns by some 12 degrees at most, too little
-  // to turn the egg with it.)
+  // there between the eye and the forehead. She turns her head by 20 degrees at the most, too
+  // little to turn the egg with it.)
   const vec3 EGG = vec3(0.072, 0.145, 0.065);
   vec3 past = cross((vec3(0.0, ${f(UP.chin + 0.045)}, 0.030) - p) / EGG, normalize(V / EGG));
   past *= past;
@@ -368,12 +513,14 @@ void main() {
   // it mirrors comes back from the room, and is less blue.)
   vec4 room = vec4(sky * vec3(open,
     (0.22 * open + mix(0.70, 0.50, hangs) * mirrored + 0.2 * away) * (1.0 - 0.5 * max(aMore.z, brow)),
-    8.0 * thin * thin * open * smoothstep(0.05, 0.40, clearAbove) + 0.5 * brow + 1.0 * fringe * lamp[0] + 0.4 * max(0.0, -N.y) + 0.6 * away + hangs * (0.45 * bright + 0.5 * mirrored * mirrored) * before),
+    8.0 * thin * thin * open * smoothstep(0.05, 0.40, clearAbove) + 0.5 * brow + 1.0 * fringe * lamp[0] + 0.4 * max(0.0, -N.y) + 0.6 * away + hangs * (0.20 * bright * shines + 0.35 * mirrored * mirrored) * before),
     max(low, 0.35 * (1.0 - smoothstep(-0.55, 0.15, bulk.z))));
   // (Of the bangs beyond the forehead the inner side is seen. No lamp gets there, but it looks at the lit forehead, and mirrors that: without it there is a black hole beside the brow.)
   room.z = max(room.z, 0.7 * smoothstep(0.0, 0.4, -facing) * smoothstep(0.02, 0.05, p.z) * smoothstep(${f(UP.chin + 0.05)}, ${f(UP.chin + 0.10)}, p.y));
+  // (So does what hangs behind the neck: it looks at the skin of that, most on the side of the key lamp.)
+  room.z = max(room.z, 0.35 * inner * strands * mix(1.0, 0.6, smoothstep(-0.03, 0.03, ${f(AWAY)} * p.x)));
   // no two hairs are of one colour, nor are two locks, and the ends are paler; the scales of a hair lean toward its end, those of one more than those of another
-  vec3 tone = vec3((1.0 + 0.1 * own + 0.3 * about) * (1.0 + 0.25 * smoothstep(0.45, 1.0, s)), 0.07 + 0.02 * own + 0.03 * spots + 0.04 * about, low);
+  vec3 tone = vec3((1.0 + 0.1 * own + mix(0.15, 0.30, before) * about) * (1.0 + 0.25 * smoothstep(0.45, 1.0, s)), 0.07 + 0.02 * own + 0.03 * spots + 0.04 * about, low);
   vGiven = given(T, V, lamp, tone, room);
   // (What the locks lose in contrast by being lit in part as all the hair about them is given back
   // here, about a lightness of 7 to 8, the middle of the lengths: lighter than that it grows lighter,
@@ -383,11 +530,12 @@ void main() {
   // others at 10 are bright wires. Up to L 20 this changes less than half a step.)
   float most = vGiven.g * vGiven.g / (0.075 * 0.075);
   vGiven *= pow(1.0 + most * most * most, -1.0 / 6.0);
-  // (The more a lock gives back the browner it is, most of all in the lengths and at the ends, where it
-  // is paler. What shines on the surface alone is as blue as the lamps behind her: light at L 20
-  // would be violet there, where it is a brown: a* of 3 on the head and of 4 to 7 further down, and
-  // half as much of b* there, or it is a pink.)
-  vGiven *= mix(vec3(1.0, 1.0, 1.0 - 0.03 * low * behind), mix(vec3(1.08, 0.985, 1.02), vec3(1.17, 0.96, 0.88), low), smoothstep(mix(0.045, 0.030, low), mix(0.090, 0.070, low), vGiven.g) * (1.0 - 0.7 * skin));
+  // (Black hair, and yet no grey: the more a lock gives back the warmer it is, most of all in the lengths,
+  // where it is paler. What shines on the surface alone is as blue as the lamps behind her, and light at
+  // L 20 would be violet there. An a* of 3 with next to no b* down the back; before the chest, where it is
+  // seen against the skin and the light cloth, it turns so a little sooner, and a* is 4 and b* 1 to 2: more
+  // of either and the hair is brown.)
+  vGiven *= mix(vec3(1.0, 1.0, 1.0 - 0.03 * low * behind), mix(vec3(1.08, 0.985, 1.02), mix(vec3(1.13, 0.973, 0.93), vec3(1.10, 0.980, 0.96), before), low), smoothstep(mix(0.045, mix(0.030, 0.022, before), low), mix(0.090, 0.070, low), vGiven.g) * (1.0 - 0.7 * skin));
 }`;
 
 const FRAG = /* glsl */ `
@@ -395,17 +543,40 @@ precision highp float;
 varying vec3 vGiven;
 #ifdef SOFT
 varying vec4 vSoft;
+varying vec3 vBand;
 #else
-varying float vSide;
+varying vec4 vSide;
 #endif
+float h2(vec2 n) { return fract(sin(dot(n, vec2(12.9898, 78.233))) * 43758.5453); }
+float lines(vec2 at) {
+  vec2 i = floor(at), u = at - i;
+  u = u * u * (3.0 - 2.0 * u);
+  return mix(mix(h2(i), h2(i + vec2(1.0, 0.0)), u.x), mix(h2(i + vec2(0.0, 1.0)), h2(i + vec2(1.0, 1.0)), u.x), u.y);
+}
 #include <common>
 void main() {
 #ifdef SOFT
   // how much of the pixel the hair covers: all, some at its edge, and never more than it is wide
-  gl_FragColor = vec4(vGiven, clamp(0.5 * vSoft.y + 0.5 - 0.5 * vSoft.z * abs(vSoft.x), 0.0, min(1.0, vSoft.y)) * vSoft.w);
+  float light = 1.0, left = vSoft.w, shown = 1.0 - smoothstep(0.35, 0.95, fwidth(vBand.x));
+  // (the end of a band: the hairs it stands for, as in the rest of it, and each of them ends in its own place)
+  if (vBand.z > 0.0) {
+    light += 1.4 * shown * (lines(vBand.xy) - 0.5) - 0.15 * smoothstep(0.6, 1.0, abs(vSoft.x));
+    float last = 1.0 - ${f(BAND.sides)} * vSoft.x * vSoft.x - ${f(BAND.apart)} * mix(0.5, lines(vec2(vBand.x, 0.5)), shown);
+    left *= 1.0 - smoothstep(last - 0.12, last + 0.12, vBand.z);
+  }
+  gl_FragColor = vec4(vGiven * light, clamp(0.5 * vSoft.y + 0.5 - 0.5 * vSoft.z * abs(vSoft.x), 0.0, min(1.0, vSoft.y)) * left);
 #else
   // (a thread is round: at its sides it is turned away, and darker)
-  gl_FragColor = vec4(vGiven * mix(0.9, 1.05, sqrt(max(0.0, 1.0 - vSide * vSide))), 1.0);
+  float light = mix(0.9, 1.05, sqrt(max(0.0, 1.0 - vSide.x * vSide.x)));
+  // Near to one sees the bands between the hairs before them, some five pixels broad: of one tone each would be the stroke of
+  // a brush. So they are drawn as the hairs they stand for: lines along them, one lighter, the next darker by up to
+  // seven tenths, that come and go within two centimetres. Where a line is finer than a pixel they are of one tone after all.
+  vec2 at = vec2(0.5 * vSide.x * vSide.y + 19.0 * vSide.w + 0.7 * sin(31.0 * vSide.z + 5.0 * vSide.w), 55.0 * vSide.z);
+  float shown = 1.0 - smoothstep(0.35, 0.95, fwidth(vSide.x) * 0.5 * vSide.y);
+  if (vSide.y > 0.5) {
+    light *= 1.0 + 1.4 * shown * (lines(at) - 0.5) - 0.15 * smoothstep(0.6, 1.0, abs(vSide.x));
+  }
+  gl_FragColor = vec4(vGiven * light, 1.0);
 #endif
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -440,6 +611,9 @@ export class HeadHair {
   private jolt = [0, 0];
   private clock = 0;
   private was = '';
+  /** how head and chest stood when the mass was last brought to where it belongs, and how far it had swung then */
+  private stood = '';
+  private hangs = [0, 0];
 
   /** `lamps`: the lamps of the room, the one with a shadow first */
   constructor(rig: Stand, private readonly lamps: THREE.DirectionalLight[] = []) {
@@ -470,7 +644,8 @@ export class HeadHair {
       return tex(out, wide, ROWS);
     };
     const rows = Math.ceil(L.n / 256), size = new Float32Array(256 * rows * 4);
-    size.set(L.size);
+    // (the rank of a lock and the number of its own go together in the last of the four)
+    L.size.forEach((v, i) => { size[i] = i % 4 < 3 ? v : 0.5 * Math.min(0.9999, v) + Math.round(255 * L.rank[i >> 2]); });
     const uniforms = this.uniforms = {
       uLock: { value: locks(L.pos) }, uOut: { value: locks(L.out) }, uWay: { value: round(way) }, uReach: { value: round(reach) }, uSize: { value: tex(size, 256, rows) }, uSingle: { value: L.n - L.loose - 0.5 }, uBangs: { value: L.n - L.loose - L.bangs - 0.5 },
       uHead: { value: new THREE.Matrix4() }, uChest: { value: new THREE.Matrix4() }, uSwayX: { value: new THREE.Vector4() }, uSwayZ: { value: new THREE.Vector4() }, uLateX: { value: new THREE.Vector4() }, uLateZ: { value: new THREE.Vector4() }, uPixel: { value: 0.001 },
@@ -493,8 +668,9 @@ export class HeadHair {
       for (let k = 0; k < count; k++) {
         // (evenly over a lock of the mass; in a thin one, where each is seen, by chance: here two together, there a gap)
         const strewn = kind > 1.5, r = strewn ? Math.pow(roll(), 0.6) : Math.pow((k + 0.5) / count, 0.4), a = strewn ? 6.2832 * roll() : k * 2.39996 + l, across = r * Math.cos(a) + (roll() - 0.5) * 0.25, own = roll() * 10;
-        // (one is up to a quarter thicker or thinner than the next)
-        list.push([l, across, r * Math.sin(a), own, thick * (0.75 + 0.5 * ((own * 7.13) % 1)), clear, 0]);
+        // (one is up to a quarter thicker or thinner than the next; and the first of a lock of the long mass is its band)
+        if (k === 0 && kind < 2 && casts > 0.5 && l < L.n - L.loose - L.bangs) list.push([l, 0, -1, own, BAND.thick, clear, 0]);
+        else list.push([l, across, r * Math.sin(a), own, thick * (0.75 + 0.5 * ((own * 7.13) % 1)), clear, 0]);
       }
     }
     // Each has its rank by chance, so that any first so many of them are spread over the whole head.
@@ -508,28 +684,40 @@ export class HeadHair {
       was.forEach((h, i) => { h[6] = (i + 0.5) / was.length; order[i] = Math.round((1e6 * h[6]) / h[4]) * 65536 + i; });
       order.sort().forEach((v, i) => { list[i] = was[v % 65536]; });
     }
+    const lit = strandLights(L), kept = new Map<number[][], THREE.InterleavedBufferAttribute[]>();
+    /** the lights of the hairs of a list, four heights to a part (its soft ends have the same as the rest of it) */
+    const litOf = (list: number[][]) => {
+      let a = kept.get(list);
+      if (!a) { const b = new THREE.InstancedInterleavedBuffer(lit(list), LIGHTS.rows); kept.set(list, a = [0, 4, 8, 12].map((o) => new THREE.InterleavedBufferAttribute(b, 4, o, true))); }
+      return a;
+    };
     const size2 = new THREE.Vector2();
-    /** the hairs of a list from one part of their length to another, in so many points */
-    const strands = (list: number[][], from: number, to: number, points: number, soft: boolean): Strands => {
-      const g = new THREE.InstancedBufferGeometry(), strip = new Float32Array(points * 6), idx: number[] = [], n = list.length;
+    /** the hairs of a list from one part of their length to another, in so many points (and as many again between them where a pixel is smaller than `fine`, metres: nought for never) */
+    const strands = (list: number[][], from: number, to: number, count: number, soft: boolean, fine = soft ? NEAR : 0): Strands => {
+      const points = fine > 0 ? 2 * count - 1 : count, g = new THREE.InstancedBufferGeometry(), strip = new Float32Array(points * 6), idx: number[] = [], n = list.length;
       for (let k = 0; k < points; k++) for (let e = 0; e < 2; e++) { strip[(k * 2 + e) * 3] = from + ((to - from) * k) / (points - 1); strip[(k * 2 + e) * 3 + 1] = e * 2 - 1; }
-      // (all the points; and after them every other one, for the hair seen from afar)
-      for (const by of [1, 2]) for (let k = 0; k < points - 1; k += by) { const a = k * 2, b = Math.min(points - 1, k + by) * 2; idx.push(a, a + 1, b, a + 1, b + 1, b); }
-      const near = (points - 1) * 6;
+      // (one after the other: all the points; every other one; and of what is fine every fourth, but for the thin locks and the long single hairs: over the cloth one sees each by itself, and it would hang in knees)
+      const alone = list === lists.thin || list === lists.loose, lies = (fine > 0 && !alone ? [1, 2, 4] : [1, 2]).map((by) => {
+        const start = idx.length;
+        for (let k = 0; k < points - 1; k += by) { const a = k * 2, b = Math.min(points - 1, k + by) * 2; idx.push(a, a + 1, b, a + 1, b + 1, b); }
+        return [start, idx.length - start];
+      });
+      if (fine <= 0) lies.unshift(lies[0]); else if (alone) lies.push(lies[1]);
       g.setAttribute('position', new THREE.BufferAttribute(strip, 3));
       g.setAttribute('aHair', new THREE.InstancedBufferAttribute(new Float32Array(list.flatMap((h) => h.slice(0, 4))), 4));
       g.setAttribute('aMore', new THREE.InstancedBufferAttribute(new Float32Array(list.flatMap((h) => [h[6], h[4], h[5]])), 3));
+      litOf(list).forEach((a, i) => g.setAttribute(`aLit${i}`, a));
       g.setIndex(idx);
       const m = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide, uniforms, transparent: soft, depthWrite: !soft, defines: soft ? { SOFT: 1 } : {} });
       const mesh = new THREE.Mesh(g, m), single = list === lists.dark || list === lists.loose || list === lists.down;
       // (how wide the thinnest hair that is drawn can get before this one is left out all along itself)
-      const goes = Float32Array.from(list, (h) => (WIDTH * h[4] * (h[5] > 0 ? 1 : 1 + FILLS)) / h[6]);
+      const goes = Float32Array.from(list, (h) => (WIDTH * h[4]) / h[6]);
       mesh.frustumCulled = false;
       // What is drawn softly goes in this order, from wherever one looks: the dark locks that fill up
       // under the rest, the fine loose hair, and the soft ends of the mass, which by the ears are the
       // ends of the bangs and lie over both. (Left to itself three.js goes by the middle of these
       // ribbons as they are kept, and turns them about when the eye passes from one side of her to
-      // the other.)
+      // the other. The lashes of the eye that is nearer come before all of it, and those of the other after it: eyes.ts.)
       if (soft) mesh.renderOrder = list === lists.dark ? 4 : from > 0 ? 6 : 5;
       mesh.onBeforeRender = (renderer, _scene, camera) => {
         const cam = camera as THREE.PerspectiveCamera;
@@ -540,17 +728,17 @@ export class HeadHair {
         let some = single ? n : 0;
         if (!single) for (let step = 1 << 16; step >= 1; step /= 2) if (some + step <= n && goes[some + step - 1] > LEAST * px * off) some += step;
         g.instanceCount = some;
-        const far = px * off > 0.0006;
-        g.setDrawRange(far ? near : 0, far ? idx.length - near : near);
+        const [first, long] = lies[px * off < fine ? 0 : px * off > FAR ? 2 : 1];
+        g.setDrawRange(first, long);
         this.lamps.slice(0, 4).forEach((l, i) => uniforms.uLampColor.value[i].copy(l.color).multiplyScalar(l.intensity));
         m.uniformsNeedUpdate = true;
       };
       return mesh;
     };
     // (the hairs of the outside but for their ends, what lies under them, and what rises over the forehead; those ends; then the thin locks and the single hairs)
-    this.mesh.add(strands(lists.over, 0, TIP, POINTS.over, false), strands(lists.under, 0, TIP, POINTS.under, false), strands(lists.front, 0, TIP, POINTS.front, false));
+    this.mesh.add(strands(lists.over, 0, CORE, POINTS.over, false, CLOSE), strands(lists.under, 0, CORE, POINTS.under, false), strands(lists.front, 0, CORE, POINTS.front, false));
     this.mesh.add(strands(lists.over, TIP, 1, POINTS.tip, true), strands(lists.under, TIP, 1, POINTS.end, true), strands(lists.front, TIP, 1, POINTS.point, true));
-    this.mesh.add(strands(lists.thin, 0, 1, POINTS.thin, true), strands(lists.veil, 0, 1, POINTS.veil, true), strands(lists.dark, 0, 1, POINTS.loose, true), strands(lists.loose, 0, 1, POINTS.loose, true), strands(lists.down, 0, 1, POINTS.down, true), this.caster);
+    this.mesh.add(strands(lists.thin, 0, 1, POINTS.thin, true, LONE), strands(lists.veil, 0, 1, POINTS.veil, true), strands(lists.dark, 0, 1, POINTS.loose, true, 0), strands(lists.loose, 0, 1, POINTS.loose, true, LONE), strands(lists.down, 0, 1, POINTS.down, true), this.caster);
     this.update(rig, 0, false);
   }
 
@@ -572,7 +760,7 @@ export class HeadHair {
 
   /**
    * Move the hair with the head and the chest, and let what hangs swing: `dt` seconds on,
-   * stirred a little by the air while `lively`. Returns whether it has moved.
+   * stirred a little by the air while `lively`. Returns whether what throws its shadow has moved.
    */
   update(rig: Stand, dt: number, lively: boolean): boolean {
     const R = rig.R, T = rig.T, h = UB.HEAD, c = UB.CHEST;
@@ -595,16 +783,21 @@ export class HeadHair {
       this.jolt = [0, 0];
       if (!lively && most < 1e-5 && fast < 1e-4) for (const a of [this.sway, this.swayV, this.late]) a.fill(0);
     }
-    const key = `${[...this.sway, ...this.late].map((v) => v.toFixed(5)).join(' ')} ${R[h * 9].toFixed(6)} ${R[h * 9 + 1].toFixed(6)} ${R[h * 9 + 5].toFixed(6)} ${T[h * 3].toFixed(5)} ${T[h * 3 + 1].toFixed(5)} ${T[h * 3 + 2].toFixed(5)} ${R[c * 9 + 1].toFixed(6)} ${T[c * 3].toFixed(5)} ${T[c * 3 + 2].toFixed(5)}`;
+    const stands = `${R[h * 9].toFixed(6)} ${R[h * 9 + 1].toFixed(6)} ${R[h * 9 + 5].toFixed(6)} ${T[h * 3].toFixed(5)} ${T[h * 3 + 1].toFixed(5)} ${T[h * 3 + 2].toFixed(5)} ${R[c * 9 + 1].toFixed(6)} ${T[c * 3].toFixed(5)} ${T[c * 3 + 2].toFixed(5)}`;
+    const key = `${[...this.sway, ...this.late].map((v) => v.toFixed(5)).join(' ')} ${stands}`;
     if (key === this.was) return false;
     this.was = key;
     const a = h * 9, b = c * 9, ta = h * 3, tb = c * 3, u = this.uniforms, { sway, late } = this;
-    // (the mass, which only casts the shadow, goes by the mean of them)
-    const mean = (c: number) => (late[c] + late[c + 2] + late[c + 4] + late[c + 6]) / 4, sx = mean(0), sz = mean(1);
     u.uHead.value.set(R[a], R[a + 1], R[a + 2], T[ta], R[a + 3], R[a + 4], R[a + 5], T[ta + 1], R[a + 6], R[a + 7], R[a + 8], T[ta + 2], 0, 0, 0, 1);
     u.uChest.value.set(R[b], R[b + 1], R[b + 2], T[tb], R[b + 3], R[b + 4], R[b + 5], T[tb + 1], R[b + 6], R[b + 7], R[b + 8], T[tb + 2], 0, 0, 0, 1);
     u.uSwayX.value.set(sway[0], sway[2], sway[4], sway[6]); u.uSwayZ.value.set(sway[1], sway[3], sway[5], sway[7]);
     u.uLateX.value.set(late[0], late[2], late[4], late[6]); u.uLateZ.value.set(late[1], late[3], late[5], late[7]);
+    // The mass, which only throws the shadow and stands in the way of the rays, goes by the mean of them, and
+    // while head and chest stand still, only when that is some way from where it hangs.
+    const mean = (c: number) => (late[c] + late[c + 2] + late[c + 4] + late[c + 6]) / 4, sx = mean(0), sz = mean(1);
+    if (stands === this.stood && Math.hypot(sx - this.hangs[0], sz - this.hangs[1]) < SLACK) return false;
+    this.stood = stands;
+    this.hangs[0] = sx; this.hangs[1] = sz;
     const { rest, pos, wHead, free } = this;
     for (let v = 0; v < this.n; v++) {
       const o = v * 3, x = rest[o], y = rest[o + 1], z = rest[o + 2], w = wHead[v], q = 1 - w, f2 = free[v] * free[v], aside = sx * f2 * (1 - (1 - ON_CHEST) * THREE.MathUtils.smoothstep(z, -0.03, 0.05));
