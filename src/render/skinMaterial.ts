@@ -11,7 +11,7 @@ import { DISPLAY_COLOR } from './renderer';
 import { SKIN_DEFORM } from './skinDeform';
 import { DETAIL_TILE, FACE_RELIEF } from './skinDetail';
 import { LIGHT_SIN, SCATTER_PARS, flatScatterLUT } from './skinScatter';
-import { RAY_W } from './rays';
+import { RAY_VERTEX } from './rays';
 import { GLSL_NOISE, KNIT_PARS, SHARED, SURROUND_FRAG_PARS, SURROUND_VERT, SURROUND_VERT_PARS, TILT_PARS, CUT_PARS, cutLast, insideEdges, lightsBegin, swap } from './shade';
 
 const f = (v: number) => v.toFixed(4);
@@ -357,7 +357,8 @@ const skinShade = (head: boolean) => /* glsl */ `
 ${head ? `  float sky = mix(skinOcc, vRt0.r * skinFine, uRtW);
   const float floorOcc = 1.0, knitSky = 1.0, knitView = 1.0, giveBack = 1.0;` : `  float nearFloor = 1.0 - smoothstep(0.0, 0.04, vWorld.y);
   float floorOcc = mix(1.0 - 0.9 * nearFloor * clamp(0.45 - 0.9 * wn.y, 0.0, 1.0), 1.0, uRtW);
-  float sky = mix(floorOcc * skinOcc * legSky(vWorld, wn, vRest) * mix(0.1, 1.0, vSkirtVis), vRt0.r * skinFine, uRtW);
+  float sky = vRt0.r * skinFine;
+  if (uRtW < 1.0) sky = mix(floorOcc * skinOcc * legSky(vWorld, wn, vRest) * mix(0.1, 1.0, vSkirtVis), sky, uRtW);
   float knitSky = 1.0, knitView = 1.0;
   if (skKnit > 0.0) {
     knitSky = exp(-1.4 * skKnit);
@@ -404,6 +405,9 @@ export interface SkinUniforms {
   uRt1: { value: THREE.Texture | null };
   /** how far to go by the rays rather than the guesses */
   uRtW: { value: number };
+  /** how much of a mean over the points round about to take on the legs, and between which of their rings (RAY_VERTEX in render/rays.ts) */
+  uRtEven: { value: number };
+  uRtRings: { value: THREE.Vector2 };
   /** for looking at the rays' answers alone: 1 sky, 2 key, 3 rim, 4 left rim, 5 fill (0: the skin) */
   uRtShow: { value: number };
   /** how much of the light the skin gives back to itself is added (1: as reckoned) */
@@ -453,7 +457,7 @@ export function makeSkinMaterial(detail: THREE.Texture, pigment: THREE.Texture) 
   const uniforms: SkinUniforms = {
     uDetail: { value: detail }, uPigment: { value: pigment }, uRelief: { value: 1 }, uScatter: { value: flatScatterLUT() },
     uLightSize: { value: (LIGHT_SIN / 2) ** 2 }, uDiffDetail: { value: 0.2 }, uChroma: { value: 1 }, uCavity: { value: 0.7 },
-    uRt0: { value: null }, uRt1: { value: null }, uRtW: { value: 0 }, uRtShow: { value: 0 }, uBounce: { value: 1 }, uBlink: { value: 0 }, uTopOn: { value: 1 }, uHeadCut: { value: new THREE.Vector2(1e3, 0) },
+    uRt0: { value: null }, uRt1: { value: null }, uRtW: { value: 0 }, uRtEven: { value: 0 }, uRtRings: { value: new THREE.Vector2() }, uRtShow: { value: 0 }, uBounce: { value: 1 }, uBlink: { value: 0 }, uTopOn: { value: 1 }, uHeadCut: { value: new THREE.Vector2(1e3, 0) },
     uHeadTurn: { value: new THREE.Matrix3() }, uFaceLamp: { value: new THREE.Vector4(0.08, 0.25, 0.25, 0.25) }, uFaceFill: { value: new THREE.Vector4(0.70, 0.705, 0.695, 0.35) }, uFaceWay: { value: new THREE.Vector3().fromArray(FACE_LIGHT) },
     uFaceCard: { value: new THREE.Vector3(0.195, 0.160, 0.141) }, uFaceRound: { value: new THREE.Vector4(0.385, 0.377, 0.355, 0.70) }, uFaceRoom: { value: new THREE.Vector4(0.26, 0.248, 0.24, 0.35) }, uFaceGloss: { value: new THREE.Vector4(1.45, 0.52, 0.40, 0.48) }, uFaceTone: { value: new THREE.Vector3(1.03, 0.97, 1.0) }, uFaceVeil: { value: new THREE.Vector4(1, 0.4, 1.2, 1) }, uPores: FACE_RELIEF,
   };
@@ -490,8 +494,7 @@ varying vec3 vRest;
 varying vec3 vRestN;
 varying vec4 vRegion;
 varying vec4 ${head ? 'vEdge' : 'vTissue'};
-uniform sampler2D uRt0;
-uniform sampler2D uRt1;
+${RAY_VERTEX}
 varying vec4 vRt0;
 varying vec4 vRt1;
 // What is uneven over a hand's breadth is worked out at the vertices, which lie a few
@@ -506,9 +509,7 @@ ${head ? LID_PARS : SURROUND_VERT_PARS}`)
 vRest = aRest; vRestN = aRestN; vRegion = aRegion; ${head ? 'vEdge' : 'vTissue'} = aTissue; vFace = aFace;
 vLow = vec3(fbm3(aRest * 9.0 + 4.0), fbm3(aRest * 6.0 + 11.0), vnoise(aRest * 10.0 + 31.0));
 vWob = ${head ? 'vec3(vnoise(aRest * 90.0 + 3.1), vnoise(aRest * 130.0 + 7.7), vnoise(aRest * 210.0 + 21.3))' : 'vec3(vnoise(aRest * 23.0 + 3.1), vnoise(aRest * 23.0 + 7.7), vnoise(aRest * 23.0 + 12.3))'} - 0.5;
-ivec2 rtAt = ivec2(gl_VertexID % ${RAY_W}, gl_VertexID / ${RAY_W});
-vRt0 = texelFetch(uRt0, rtAt, 0);
-vRt1 = texelFetch(uRt1, rtAt, 0);
+rayVertex(vRt0, vRt1);
 ${head ? '' : SURROUND_VERT}`);
     // The light that comes out of the skin is looked up by the angle to the light and the
     // curvature (render/skinScatter.ts), on the normal without the fine relief. The highlights
@@ -593,8 +594,9 @@ ${KNIT_PARS}
 ${BELLY}
 ${SKIN_MOLES}
 ${CREASE_PARS}
-float skinLit(vec3 l) { return legLight(vWorld, inverseTransformDirection(l, viewMatrix), vRest); }
-float skinBend(vec3 l) { return bendPass(vWorld, inverseTransformDirection(l, viewMatrix), vRest); }
+// (these guesses take longer than all else that is worked out for the skin of a leg: once the rays are in, none is made)
+float skinLit(vec3 l) { if (uRtW >= 1.0) return 1.0; return legLight(vWorld, inverseTransformDirection(l, viewMatrix), vRest); }
+float skinBend(vec3 l) { if (uRtW >= 1.0) return 1.0; return bendPass(vWorld, inverseTransformDirection(l, viewMatrix), vRest); }
 float skinUnderKnit(vec3 l) { return skKnit > 0.0 ? knitPass(skKnit, dot(skN, l)) : 1.0; }`}
 // how much of light i reaches here: the rays' answer, or until they are in, the guess g
 // (the lights in the order three.js takes them: the key, the fill card, the rim, the left rim)
@@ -636,7 +638,8 @@ ${head ? HEAD_COLOR : BODY_COLOR}`);
     frag('#include <lights_physical_pars_fragment>', lights);
     frag('#include <lights_fragment_maps>', maps);
     frag('#include <lights_fragment_begin>', lightsBegin({
-      shadowed: (shadow) => `skinLamp( UNROLLED_LOOP_INDEX, directLight.direction, ${shadow} )`,
+      // (the guess at the key lamp is its shadow map, asked some fifty times for every pixel)
+      shadowed: (shadow) => `skinLamp( UNROLLED_LOOP_INDEX, directLight.direction, uRtW >= 1.0 ? 1.0 : ( ${shadow} ) )`,
       unshadowed: `skinLamp( UNROLLED_LOOP_INDEX, directLight.direction, ${head ? '1.0' : 'skinLit( directLight.direction )'} )`,
       every: head ? undefined : 'skinUnderKnit( directLight.direction )',
     }));
@@ -649,6 +652,6 @@ if (uRtShow > 0) {
 }`);
     insideEdges(sh);
   };
-  m.customProgramCacheKey = () => (head ? 'skin-v67-head' : 'skin-v67');
+  m.customProgramCacheKey = () => (head ? 'skin-v82-head' : 'skin-v82');
   return m;
 }

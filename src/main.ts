@@ -3,7 +3,7 @@ import { makeParts } from './body/makeParts';
 import { made } from './body/prebuilt';
 import { Stage } from './render/renderer';
 import { HOME, OrbitCam } from './interact/camera';
-import { BodyMesh, NU } from './body/bodyMesh';
+import { BodyMesh, J_TOES, NU } from './body/bodyMesh';
 import { Skeleton } from './body/skeleton';
 import { Balance } from './body/balance';
 import { Flesh } from './body/flesh';
@@ -33,7 +33,8 @@ import { makeSkirtMaterial, makeWaistband, updateBandNormals } from './render/sk
 import { SkirtFringe } from './render/skirtFringe';
 import { FABRIC_COLORS, makeHosieryMaterial, tauForDenier } from './render/hosieryMaterial';
 import { KnitBuffer } from './render/knitBuffer';
-import { Rays, rayFloor, type RayPart } from './render/rays';
+import { Rays, rayFloor } from './render/rays';
+import type { RayPart } from './render/rayTree';
 import { KnitMesh } from './render/knitMesh';
 import { BodyHair } from './render/bodyHair';
 import { Pointer } from './interact/pointer';
@@ -277,7 +278,7 @@ const legsPos = rPos.subarray(0, N_LEGS * 3), legsSkin = Int32Array.from({ lengt
 const rays = new Rays(stage.renderer, rPos, rNrm, () => {
   const o = occluder();
   const parts: RayPart[] = [{ pos: legsPos, index: body.indices, count: body.indices.length, skin: legsSkin }, { pos: o.shown, index: o.sk.indices, count: o.sk.indices.length, skin: o.skin }, { pos: headHair.pos, index: headHair.indices, count: headHair.indices.length }];
-  if (skirtMesh.visible) parts.push({ pos: skirt.rPos, index: skirt.index, count: skirt.indexCount });
+  if (skirtMesh.visible) parts.push({ pos: skirt.rPos, index: skirt.index, count: skirt.indexCount, cut: true });
   if (waistband.visible) {
     const idx = waistband.geometry.index!;
     parts.push({ pos: bandPos.array as Float32Array, index: idx.array, count: idx.count });
@@ -286,6 +287,7 @@ const rays = new Rays(stage.renderer, rPos, rNrm, () => {
 });
 rays.skinLive = N_BARE;
 rays.calmFrom = N_LEGS;
+rays.rings = [body.jCrotch, J_TOES - 1];
 rays.hands = [N_BARE - bare.hands.place.length / 3, N_BARE];
 Object.assign(skinMat.uniforms, rays.uniforms);
 rays.lamps = stage.scene.children.filter((o): o is THREE.DirectionalLight => (o as THREE.DirectionalLight).isDirectionalLight);
@@ -483,7 +485,7 @@ function present(at = 1) {
   if (skirt.indexDirty) {
     skirt.rebuildIndex();
     skirtGeo.index!.needsUpdate = true;
-    rays.reshape();
+    rays.cut();
     fringe.rebuild(skirt);
     torn = true;
   }
