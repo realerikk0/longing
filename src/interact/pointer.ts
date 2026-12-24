@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import type { BodyMesh } from '../body/bodyMesh';
 import type { PoseController } from '../body/ik';
+import type { RayPart } from '../render/rayTree';
 import type { Hosiery } from '../sim/hosiery';
 import type { Skirt } from '../sim/skirt';
-import type { OrbitCam } from './camera';
+import { inward, type OrbitCam } from './camera';
 
 export type Tool = 'pose' | 'tear';
 
@@ -27,9 +28,16 @@ export interface PointerHooks {
   letGo(tap: boolean): void;
   /** what of the body the pointer rests on: the vertex under it (-1: none of it) */
   over(v: number): void;
+  /** all of the figure and of what it wears, as it is shown now */
+  figure(): RayPart[];
 }
 
 type Mode = 'none' | 'orbit' | 'pan' | 'pose' | 'hos' | 'skirt';
+
+/** how exactly one points with a mouse, and with two fingers, whose middle is meant: pixels */
+const MOUSE = 10, FINGERS = 30;
+/** a wheel that has not been turned for so long begins anew, milliseconds (longer than it takes to set the finger back on it for the next turn) */
+const PAUSE = 1000;
 
 /** picking and gestures: pose legs, pinch and pull fabric, orbit the camera */
 export class Pointer {
@@ -46,6 +54,8 @@ export class Pointer {
   private lastY = 0;
   private touches = new Map<number, { x: number; y: number }>();
   private pinchDist = 0;
+  /** what is being zoomed in on: the place on the figure (none: the background), where on the screen it was found and from how far off, and when it was last asked for */
+  private aim: { on: THREE.Vector3 | undefined; x: number; y: number; dist: number; at: number } | null = null;
   private gestureStarted = false;
   private hoverX = -1;
   private hoverY = -1;
@@ -150,6 +160,47 @@ export class Pointer {
     return { t: best, point: [o.x + d.x * best, o.y + d.y * best, o.z + d.z * best], cell: bc, v: cc[bc * 4] };
   }
 
+  /** the place on the figure, or on what it wears, that is seen at a point of the screen; where there is none, one that is seen no further than `beside` pixels from there */
+  private pick(x: number, y: number, beside: number): THREE.Vector3 | undefined {
+    this.setRay(x, y);
+    const o = this.ray.ray.origin, d = this.ray.ray.direction, parts = this.hooks.figure();
+    let best = 1e9;
+    for (const { pos, index, count } of parts) {
+      for (let i = 0; i < count; i += 3) {
+        const t = Pointer.tri(pos, index[i] * 3, index[i + 1] * 3, index[i + 2] * 3, o.x, o.y, o.z, d.x, d.y, d.z);
+        if (t > 0 && t < best) best = t;
+      }
+    }
+    if (best === 1e9) {
+      // (how far aside of the ray a corner lies for each metre along it, squared)
+      let least = (beside * 2 * Math.tan((this.camera.fov * Math.PI) / 360) / this.canvas.getBoundingClientRect().height) ** 2;
+      for (const { pos, index, count } of parts) {
+        for (let i = 0; i < count; i++) {
+          const a = index[i] * 3, vx = pos[a] - o.x, vy = pos[a + 1] - o.y, vz = pos[a + 2] - o.z, t = vx * d.x + vy * d.y + vz * d.z;
+          const off = (vx * vx + vy * vy + vz * vz) / (t * t) - 1;
+          if (t > 0 && off < least) { least = off; best = t; }
+        }
+      }
+    }
+    return best < 1e9 ? new THREE.Vector3().copy(d).multiplyScalar(best).add(o) : undefined;
+  }
+
+  /**
+   * What one zooms in on who points there. It is looked for once and then kept, as long as the zooming goes on
+   * and the pointer stays: else it would change on the way, when the figure moves or grows until the pointer lies on it.
+   */
+  private aimed(x: number, y: number, beside: number): THREE.Vector3 | undefined {
+    const now = performance.now(), a = this.aim, stays = a !== null && Math.hypot(x - a.x, y - a.y) <= beside;
+    if (stays && now - a.at <= PAUSE) { a.at = now; return a.on; }
+    // (who goes on after a while and has not moved the pointer means the same place as before: that is looked for where it has gone in the picture since)
+    if (stays && a.on) {
+      const r = this.canvas.getBoundingClientRect(), mx = r.left + r.width / 2, my = r.top + r.height / 2, by = inward(a.dist, this.cam.dist);
+      a.at = now;
+      return a.on = this.pick(mx + (a.x - mx) * by, my + (a.y - my) * by, beside);
+    }
+    return (this.aim = { on: this.pick(x, y, beside), x, y, dist: this.cam.dist, at: now }).on;
+  }
+
   private beginPlane(point: number[]) {
     this.start.set(point[0], point[1], point[2]);
     this.camera.getWorldDirection(this.tmp);
@@ -166,6 +217,7 @@ export class Pointer {
       this.hooks.firstGesture();
     }
     try { this.canvas.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
+    this.aim = null;
     this.lastX = e.clientX;
     this.lastY = e.clientY;
     if (e.pointerType === 'touch') {
@@ -217,7 +269,8 @@ export class Pointer {
   };
 
   private onMove = (e: PointerEvent) => {
-    const dx = e.clientX - this.lastX, dy = e.clientY - this.lastY;
+    // (every finger goes on from where it was itself: from where the other one is, a pinch would turn the view, and lifting one finger throw it round)
+    const was = this.touches.get(e.pointerId), dx = e.clientX - (was?.x ?? this.lastX), dy = e.clientY - (was?.y ?? this.lastY);
     this.lastX = e.clientX;
     this.lastY = e.clientY;
     if (e.pointerType === 'touch' && this.touches.has(e.pointerId)) {
@@ -225,9 +278,10 @@ export class Pointer {
       if (this.touches.size === 2) {
         const [a, b] = [...this.touches.values()];
         const dist = Math.hypot(a.x - b.x, a.y - b.y);
-        if (this.pinchDist > 0) this.cam.zoom(this.pinchDist / dist);
+        if (this.pinchDist > 0) this.cam.zoom(this.pinchDist / dist, this.aimed((a.x + b.x) / 2, (a.y + b.y) / 2, FINGERS));
         this.pinchDist = dist;
-        this.cam.rotate(dx * 0.5, dy * 0.5);
+        // (half as fast as with one finger, by what lies between the two: that goes half as far as the one that has moved)
+        this.cam.rotate(dx * 0.25, dy * 0.25);
         return;
       }
     }
@@ -295,8 +349,8 @@ export class Pointer {
 
   private onWheel = (e: WheelEvent) => {
     e.preventDefault();
-    if (e.shiftKey) this.cam.pan(-e.deltaY * 0.6);
-    else this.cam.zoom(Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.0012)));
+    if (e.shiftKey) { this.aim = null; this.cam.pan(-e.deltaY * 0.6); }
+    else this.cam.zoom(Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.0012)), this.aimed(e.clientX, e.clientY, MOUSE));
   };
 
   /** called by a fabric sim when it lets go on its own (the scrap tore free) */

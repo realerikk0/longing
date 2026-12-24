@@ -10,9 +10,28 @@ export const HOME = {
   y: UP.vertex * 0.5,
 };
 
+/** no nearer than the first, no further off than the second does it stand from what it looks at, metres */
+const NEAR = 0.42, FAR = 4.6;
 /** from no nearer than this is the head looked at, metres */
 const PORTRAIT = 1.9;
-const ss = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+/** the middle of her: what the opening view looks at */
+const MIDDLE = new THREE.Vector3(0, HOME.y, 0);
+/** how far from there she reaches as she stands: to her hands, to crown and floor, to her toes and the hair down her back, metres */
+const REACH = new THREE.Vector3(0.26, 0.86, 0.18);
+/** what is pointed at is her skin or her clothes; what is looked at lies this far behind it, about in the middle of a limb or the head, so that one can go round that, metres */
+const INSIDE = 0.06;
+/**
+ * What one comes nearer to moves a little toward the middle of the picture on the way: from the opening view
+ * to the nearest by a quarter of how far it was from there, two hundredths at every notch of the wheel. The
+ * face stands close under the upper edge at first: left in its place, it would have its forehead cut off there.
+ */
+const INWARD = 0.15;
+/** what is left of its distance from the middle of the picture for who has come from so far off to so near */
+export const inward = (was: number, now: number) => (now / was) ** INWARD;
+const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
+/** how much of the way from her middle to what is pointed at has been gone by who has come so near: none in the opening view */
+const gone = (dist: number) => Math.max(0, 1 - (dist / HOME.dist) * inward(HOME.dist, dist));
+const ss = (a: number, b: number, x: number) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
 /** damped orbit camera with clamped pitch and zoom */
 export class OrbitCam {
@@ -28,7 +47,7 @@ export class OrbitCam {
   private tAz = this.az;
   private tPol = this.pol;
   private tDist = this.dist;
-  private tY = this.target.y;
+  private tTarget = this.target.clone();
 
   constructor(private cam: THREE.PerspectiveCamera) {
     this.apply();
@@ -36,22 +55,64 @@ export class OrbitCam {
 
   rotate(dx: number, dy: number) {
     this.tAz -= dx * 0.0052;
-    this.tPol = Math.min(1.9, Math.max(0.75, this.tPol - dy * 0.0042));
+    this.tPol = clamp(this.tPol - dy * 0.0042, 0.75, 1.9);
   }
 
-  zoom(f: number) {
-    this.tDist = Math.min(4.6, Math.max(0.42, this.tDist * f));
+  /**
+   * Nearer (`f` below 1) or further off (above). `at`: a place on the figure. It stays where it is in the
+   * picture, but for a little (`INWARD`), and the rest grows or shrinks about it; without one, that is the middle of the picture.
+   */
+  zoom(f: number, at?: THREE.Vector3) {
+    const was = this.tDist, now = this.tDist = clamp(was * f, NEAR, FAR), to = this.tTarget, from = to.clone();
+    if (at && now !== was) {
+      // What is looked at goes toward the place, by as much as it comes nearer: were the lens always the same,
+      // the camera would go along the line on which the place is seen. As it is not (see `stand`), the
+      // place is put by how large things are in the picture so far before what is looked at.
+      const back = new THREE.Vector3().setFromSphericalCoords(1, this.tPol, this.tAz), aside = at.clone().sub(from), deep = aside.dot(back);
+      aside.addScaledVector(back, -deep);
+      const size = (dist: number, deep: number) => { const a = this.stand(dist, to, this.tAz, this.tPol); return a / (dist * Math.max(0.05, a - deep)); };
+      const held = size(was, deep), next = INSIDE + (deep - INSIDE) * (now / was);
+      // (the lens goes by the height that is looked at, and that by the lens: each round is some ten times as near)
+      for (let i = 0; i < 4; i++) {
+        const by = (held / size(now, next)) * inward(was, now);
+        to.copy(at).addScaledVector(aside, -by).addScaledVector(back, -next);
+      }
+    }
+    if (f > 1) {
+      // Further off, more of her has to be in the picture: what is looked at may lie the less far from her
+      // middle, and at the distance of the opening view it is that, as it was at first. Who has come from there by
+      // pointing goes back the way he came, and from what lies further out than she reaches as she stands, as a foot
+      // that is lifted, straight back. (Where `pan` has led is not left at once, but by a third at every notch of the wheel.)
+      const left = gone(now), had = gone(was), part = had > 0 ? left / had : 0;
+      for (const c of ['x', 'y', 'z'] as const) {
+        const far = REACH[c] * left + Math.max(0, Math.abs(from[c] - MIDDLE[c]) - REACH[c] * had) * (c === 'y' ? Math.max(part, f ** -4) : part);
+        to[c] = MIDDLE[c] + clamp(to[c] - MIDDLE[c], -far, far);
+      }
+    }
+    this.level();
   }
 
   pan(dy: number) {
-    this.tY = Math.min(UP.vertex + 0.02, Math.max(0.06, this.tY + dy * this.tDist * 0.0011));
+    this.tTarget.y += dy * this.tDist * 0.0011;
+    this.level();
+  }
+
+  /** what is looked at is no higher than her crown and no lower than her ankles */
+  private level() {
+    this.tTarget.y = clamp(this.tTarget.y, 0.06, UP.vertex + 0.02);
   }
 
   reset() {
     this.tAz = Math.round(this.az / (Math.PI * 2)) * Math.PI * 2;
     this.tPol = HOME.pol;
     this.tDist = HOME.dist;
-    this.tY = HOME.y;
+    this.tTarget.copy(MIDDLE);
+  }
+
+  /** there at once and not on the way there (for scripts and checks); `y`, `x`, `z`: what it looks at */
+  jump(az: number, pol: number, dist: number, y: number, x = 0, z = 0) {
+    this.az = this.tAz = az; this.pol = this.tPol = pol; this.dist = this.tDist = dist;
+    this.target.copy(this.tTarget.set(x, y, z));
   }
 
   /** where the camera was put last: from where it looks, and at what */
@@ -62,17 +123,17 @@ export class OrbitCam {
    * it is there, and nobody has moved it or what it looks at by hand since.
    */
   update(dt: number): boolean {
-    const off = Math.max(Math.abs(this.tAz - this.az), Math.abs(this.tPol - this.pol), Math.abs(this.tDist - this.dist), Math.abs(this.tY - this.target.y));
+    const s = this.shown, t = this.target, to = this.tTarget;
+    const off = Math.max(Math.abs(this.tAz - this.az), Math.abs(this.tPol - this.pol), Math.abs(this.tDist - this.dist), Math.abs(to.x - t.x), Math.abs(to.y - t.y), Math.abs(to.z - t.z));
     if (off > 0 && off < 2e-5) {
-      this.az = this.tAz; this.pol = this.tPol; this.dist = this.tDist; this.target.y = this.tY;
+      this.az = this.tAz; this.pol = this.tPol; this.dist = this.tDist; t.copy(to);
     } else if (off > 0) {
       const k = 1 - Math.exp(-dt * 12);
       this.az += (this.tAz - this.az) * k;
       this.pol += (this.tPol - this.pol) * k;
       this.dist += (this.tDist - this.dist) * k;
-      this.target.y += (this.tY - this.target.y) * k;
+      t.lerp(to, k);
     }
-    const s = this.shown, t = this.target;
     // (on its way it counts as moving even where a frame has come too soon to take it any further)
     if (s[0] === this.az && s[1] === this.pol && s[2] === this.dist && s[3] === t.x && s[4] === t.y && s[5] === t.z) return off > 0;
     s[0] = this.az; s[1] = this.pol; s[2] = this.dist; s[3] = t.x; s[4] = t.y; s[5] = t.z;
@@ -80,11 +141,24 @@ export class OrbitCam {
     return true;
   }
 
-  private apply() {
+  /** how far off it stands to show as much of a place as the wide lens would from `dist` */
+  private stand(dist: number, at: THREE.Vector3, az: number, pol: number): number {
     // The head is looked at as a portrait is taken: from a good distance and through a long lens,
     // which shows as much of it as the wide one would from nearer by. From half a metre off the
     // nose would stand out and the ears fall back, as in a picture taken at arm's length.
-    const { dist, target } = this, away = this.away = dist + Math.max(0, PORTRAIT - dist) * ss(UP.bust, UP.chin, target.y);
+    const portrait = dist + Math.max(0, PORTRAIT - dist) * ss(UP.bust, UP.chin, at.y);
+    // And it comes no nearer to the line that goes up through the middle of her than when it looks at that: who goes
+    // round a hand he has come close to would have the camera go through her hips. It stands beyond them then; only
+    // from what is far enough out, a foot that is lifted, does it stay on this side of her.
+    const s = Math.sin(pol), near = Math.min(dist, NEAR), q = (at.x * Math.sin(az) + at.z * Math.cos(az)) / s;
+    const out = (at.x * at.x + at.z * at.z) / (s * s) - near * near, m = q * q - out;
+    if (m <= 0) return portrait;
+    if (portrait * portrait >= out) return Math.max(portrait, Math.sqrt(m) - q);
+    return q < 0 ? Math.min(portrait, -q - Math.sqrt(m)) : portrait;
+  }
+
+  private apply() {
+    const { dist, target } = this, away = this.away = this.stand(dist, target, this.az, this.pol);
     const s = Math.sin(this.pol), fov = (360 / Math.PI) * Math.atan((Math.tan((this.lens * Math.PI) / 360) * dist) / away);
     if (fov !== this.cam.fov) { this.cam.fov = fov; this.cam.updateProjectionMatrix(); }
     this.cam.position.set(
