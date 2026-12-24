@@ -3,7 +3,7 @@ import { MeshBVH } from 'three-mesh-bvh';
 import { describe, expect, it } from 'vitest';
 import { BodyMesh, J_FAN, NU } from '../src/body/bodyMesh';
 import { Skeleton } from '../src/body/skeleton';
-import { Hosiery } from '../src/sim/hosiery';
+import { Hosiery, KNIT_EDGE } from '../src/sim/hosiery';
 
 const body = new BodyMesh();
 const STEP = 1 / 60;
@@ -120,5 +120,90 @@ describe('pinching the tights', () => {
     expect(h.damaged).toBe(false);
     for (let i = 0; i < 60; i++) h.step(STEP, false);
     expect(clearance(h, v)).toBeLessThan(0.001);
+  });
+});
+
+describe('mending the tights', () => {
+  const ROWS = [100, 136], FINE = 8;
+  /** Where the knit is open, at eight places to a cell each way: what the shaders make of the damage between the middles of four cells (knitCell in render/shade.ts). */
+  function open(h: Hosiery) {
+    const out: boolean[] = [];
+    for (const side of [0, 1]) {
+      const d = h.tex[side].image.data as Uint8Array;
+      const whole = (i: number, j: number) => { const o = (j * NU + (i % NU)) * 4; return (d[o] / 255) * (1 + d[o + 3] / 255); };
+      for (let j = ROWS[0]; j < ROWS[1]; j++) for (let i = 0; i < NU; i++) {
+        const a = whole(i, j), b = whole(i + 1, j), c = whole(i, j + 1), e = whole(i + 1, j + 1);
+        for (let t = 0; t < 1; t += 1 / FINE) for (let s = 0; s < 1; s += 1 / FINE) out.push((a * (1 - s) + b * s) * (1 - t) + (c * (1 - s) + e * s) * t < KNIT_EDGE);
+      }
+    }
+    return out;
+  }
+  const count = (places: boolean[]) => places.filter(Boolean).length;
+  const seen = (h: Hosiery) => h.tex.map((t) => Array.from(t.image.data as Uint8Array));
+  const rest = (h: Hosiery) => { for (let i = 0; i < 600 && h.busy; i++) h.step(STEP, false); return h; };
+
+  // All of a hole used to rise from gone to whole at once: it stood open to the end, then its cells came up as a block, with a zigzag
+  // for an edge and too dark, and the last step put that right with a jump.
+  it('closes every hole from its edge inward, a little with every step', () => {
+    const h = new Hosiery(body);
+    h.punch(0, 20, 110, 4); // a big one, one of a single cell, and one that is long and narrow
+    h.punch(0, 44, 128, 0);
+    for (let j = 106; j < 124; j++) h.punch(1, 12, j, 0);
+    rest(h);
+    const all = count(open(h));
+    h.mend();
+    let was = open(h), last = 0, steps = 0, stretch = h.stretch.slice();
+    while (h['mendT'] > 0) {
+      stretch = h.stretch.slice();
+      h.step(STEP, false);
+      steps++;
+      const now = open(h), left = count(now);
+      expect(now.filter((o, k) => o && !was[k]).length, `opened again in step ${steps}`).toBe(0);
+      expect(count(was) - left, `closed in step ${steps}`).toBeLessThan(0.1 * all);
+      if (left > 0) last = steps;
+      was = now;
+    }
+    expect(steps * STEP).toBeCloseTo(0.9, 2);
+    // it is closed for some steps before the mend is over, and by then the knit is as dense there as it stays
+    expect(last / steps).toBeGreaterThan(0.75);
+    expect(last / steps).toBeLessThan(0.95);
+    expect(Math.max(...h.stretch.map((s, v) => Math.abs(s - stretch[v])))).toBeLessThan(0.02);
+  });
+
+  // (.a, the fourth number of a cell, is what makes the shaders draw a hole that is closing: at 0 they draw holes as they lie)
+  it('shows damage as it lies before, and none after', () => {
+    const h = new Hosiery(body);
+    h.step(STEP, false);
+    const whole = seen(h), stretch = h.stretch.slice();
+    h.punch(0, 20, 110, 3);
+    rest(h);
+    const torn = seen(h), was = h.snapshot();
+    for (const d of torn) for (let o = 0; o < d.length; o += 4) if ((d[o] !== 0 && d[o] !== 255) || d[o + 3] !== 0) expect.fail(`cell ${o / 4}: ${d.slice(o, o + 4)}`);
+    h.mend();
+    for (let i = 0; i < 20; i++) h.step(STEP, false);
+    expect(seen(h)).not.toEqual(torn);
+    // a mend that is cut short by undoing something leaves nothing behind
+    h.restore(was);
+    h.step(STEP, false);
+    expect(seen(h)).toEqual(torn);
+    h.mend();
+    rest(h);
+    expect(h.damaged).toBe(false);
+    expect(seen(h)).toEqual(whole);
+    expect(Math.max(...h.stretch.map((s, v) => Math.abs(s - stretch[v])))).toBeLessThan(0.02);
+  });
+
+  it('starts from where the knit lies that has slid off, round the bend of the leg too', () => {
+    const h = new Hosiery(body), v = body.vid(0, 10, 106), drag = take(h, v);
+    for (let i = 1; i <= 60; i++) drag(i * 0.002, i * 0.0003, 0);
+    h.release();
+    rest(h);
+    expect(h.holeCount).toBeGreaterThan(5);
+    const lay = h.pos.slice();
+    h.mend();
+    h['followSkin']();
+    let most = 0;
+    for (let u = 0; u < h.n; u++) most = Math.max(most, Math.hypot(h.pos[3 * u] - lay[3 * u], h.pos[3 * u + 1] - lay[3 * u + 1], h.pos[3 * u + 2] - lay[3 * u + 2]));
+    expect(most).toBeLessThan(0.001);
   });
 });
