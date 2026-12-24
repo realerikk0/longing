@@ -275,7 +275,8 @@ const bandRest = { pos: (bandPos.array as Float32Array).slice(), nrm: (bandNrm.a
 // skirt and its waistband while they are worn (render/rays.ts). The tights lie on the skin: they keep
 // light from it, but no ray from it runs into them.
 const legsPos = rPos.subarray(0, N_LEGS * 3), legsSkin = Int32Array.from({ length: N_LEGS }, (_, v) => v);
-const rays = new Rays(stage.renderer, rPos, rNrm, () => {
+/** all of the figure and what it wears, as it is shown now (what one points at is looked for here too: interact/pointer.ts) */
+const standing = (): RayPart[] => {
   const o = occluder();
   const parts: RayPart[] = [{ pos: legsPos, index: body.indices, count: body.indices.length, skin: legsSkin }, { pos: o.shown, index: o.sk.indices, count: o.sk.indices.length, skin: o.skin }, { pos: headHair.pos, index: headHair.indices, count: headHair.indices.length }];
   if (skirtMesh.visible) parts.push({ pos: skirt.rPos, index: skirt.index, count: skirt.indexCount, cut: true });
@@ -284,7 +285,8 @@ const rays = new Rays(stage.renderer, rPos, rNrm, () => {
     parts.push({ pos: bandPos.array as Float32Array, index: idx.array, count: idx.count });
   }
   return parts;
-});
+};
+const rays = new Rays(stage.renderer, rPos, rNrm, standing);
 rays.skinLive = N_BARE;
 rays.calmFrom = N_LEGS;
 rays.rings = [body.jCrotch, J_TOES - 1];
@@ -636,6 +638,7 @@ const pointer = new Pointer(canvas, stage.camera, cam, body, hos, skirt, pose, {
     if (foot >= 0 && foot !== onFoot && !pointer.holding) balance.wiggle(foot, 0.5);
     onFoot = foot;
   },
+  figure: standing,
 });
 
 // ------------------------------------------------------------- main loop
@@ -961,9 +964,7 @@ if (debugOn) ui.setDebug('');
   },
   /** jump the camera: azimuth, polar angle, distance, height of the point it looks at (and its x, z) */
   view(az: number, pol: number, dist: number, y: number, x = 0, z = 0) {
-    const c = cam as any;
-    c.az = c.tAz = az; c.pol = c.tPol = pol; c.dist = c.tDist = dist; c.target.y = c.tY = y;
-    c.target.x = x; c.target.z = z;
+    cam.jump(az, pol, dist, y, x, z);
     this.tick(1);
   },
   /** move the body alone, without the cloth: for the checks of the motion, which take many steps */
@@ -1075,7 +1076,7 @@ if (debugOn) ui.setDebug('');
       ['5-back', Math.PI, ...whole],
       ['6-feet', 0.6, 1.15, 0.8, 0.07, 0, DIM.ANKLE[2] + 0.065],
     ];
-    const was = { az: cam.az, pol: cam.pol, dist: cam.dist, y: cam.target.y, pr: stage.renderer.getPixelRatio(), bare: !skirtMesh.visible, on: life.on, alive: balance.alive };
+    const was = { az: cam.az, pol: cam.pol, dist: cam.dist, y: cam.target.y, x: cam.target.x, z: cam.target.z, pr: stage.renderer.getPixelRatio(), bare: !skirtMesh.visible, on: life.on, alive: balance.alive };
     // (the figure as it stands when nothing stirs it: square on both feet, between two breaths)
     life.on = false;
     balance.alive = 0;
@@ -1101,7 +1102,7 @@ if (debugOn) ui.setDebug('');
       stage.renderer.setPixelRatio(was.pr);
       stage.resize();
       this.bare(was.bare);
-      this.view(was.az, was.pol, was.dist, was.y);
+      this.view(was.az, was.pol, was.dist, was.y, was.x, was.z);
       life.on = was.on;
       balance.alive = was.alive;
     }
