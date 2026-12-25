@@ -47,9 +47,10 @@ describe('the graphics card taken away and given back', () => {
     const canvas = new EventTarget(), key = new DirectionalLight(), light = vi.spyOn(Studio.prototype, 'light').mockImplementation(() => {});
     key.shadow.camera.near = 0.5; key.shadow.camera.far = 7.5;
     new Studio({ canvas, key, scene: new Scene(), renderer: {} } as unknown as Stage);
-    expect(light).toHaveBeenCalledTimes(1);
+    // (the first time it is baked with the other programs of the start: early.ts)
+    expect(light).not.toHaveBeenCalled();
     canvas.dispatchEvent(new Event('webglcontextrestored'));
-    expect(light).toHaveBeenCalledTimes(2);
+    expect(light).toHaveBeenCalledTimes(1);
     light.mockRestore();
   });
   it('nor is a window that changed during the start forgotten', () => {

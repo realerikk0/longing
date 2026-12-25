@@ -34,80 +34,16 @@ export class KnitBuffer {
   private inv = { value: new THREE.Vector2(1, 1) };
 
   constructor(geometry: THREE.BufferGeometry) {
-    this.target = new THREE.WebGLRenderTarget(4, 4, {
-      type: THREE.HalfFloatType,
-      format: THREE.RGBAFormat,
-      minFilter: THREE.LinearFilter,
-      magFilter: THREE.LinearFilter,
-      depthBuffer: true,
-      generateMipmaps: false,
-    });
-    this.target.texture.colorSpace = THREE.NoColorSpace;
-    this.soft = new THREE.WebGLRenderTarget(1, 1, {
-      minFilter: THREE.LinearMipmapLinearFilter,
-      magFilter: THREE.LinearFilter,
-      depthBuffer: false,
-      generateMipmaps: true,
-    });
-    this.soft.texture.colorSpace = THREE.NoColorSpace;
-    const { uTex0, uTex1, uTrack, uTau, uGrid, uHosOn, uKnitMid, uKnitBuf, uKnitTex } = SHARED;
-    const mesh = new THREE.Mesh(geometry, new THREE.ShaderMaterial({
-      uniforms: { uTex0, uTex1, uTrack, uTau, uGrid, uHosOn, uKnitMid, uKnitTex },
-      vertexShader: /* glsl */ `
-attribute float aSide;
-attribute vec2 aLay;
-attribute vec3 aRest;
-varying float vHSide;
-varying float vStretch;
-varying float vLay;
-varying vec2 vHuv;
-varying vec3 vRest;
-varying float vDepth;
-${KNIT_VERT_PARS}
-void main() {
-  knitVertex();
-  vHSide = aSide; vStretch = kStr.x; vLay = aLay.x; vHuv = uv; vRest = aRest;
-  vec4 mv = modelViewMatrix * vec4(kPos, 1.0);
-  vDepth = -mv.z;
-  gl_Position = projectionMatrix * mv;
-}`,
-      fragmentShader: /* glsl */ `
-varying float vHSide;
-varying float vStretch;
-varying float vLay;
-varying vec2 vHuv;
-varying vec3 vRest;
-varying float vDepth;
-uniform float uKnitMid;
-${GLSL_NOISE}
-${KNIT_PARS}
-void main() {
-  vec4 k = knitAt(vHuv, vHSide, vStretch, vRest, vLay);
-  gl_FragColor = vec4(k.x, vDepth - uKnitMid, knitNear, knitInteg);
-}`,
-      side: THREE.FrontSide,
-    }));
+    this.target = knitTarget();
+    this.soft = softTarget();
+    const mesh = new THREE.Mesh(geometry, knitMaterial());
     mesh.frustumCulled = false;
     this.scene.add(mesh);
 
-    // the soft copy: each of its pixels is sixteen of the picture's
+    // the soft copy
     const tri = new THREE.BufferGeometry();
     tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
-    const blur = new THREE.Mesh(tri, new THREE.ShaderMaterial({
-      uniforms: { uKnitBuf, uInv: this.inv },
-      vertexShader: 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }',
-      fragmentShader: /* glsl */ `
-uniform sampler2D uKnitBuf;
-uniform vec2 uInv;
-void main() {
-  vec2 c = gl_FragCoord.xy * 4.0;
-  float a = texture2D(uKnitBuf, (c + vec2(-1.0, -1.0)) * uInv).a + texture2D(uKnitBuf, (c + vec2(1.0, -1.0)) * uInv).a
-    + texture2D(uKnitBuf, (c + vec2(-1.0, 1.0)) * uInv).a + texture2D(uKnitBuf, (c + vec2(1.0, 1.0)) * uInv).a;
-  gl_FragColor = vec4(0.25 * a);
-}`,
-      depthTest: false,
-      depthWrite: false,
-    }));
+    const blur = new THREE.Mesh(tri, softMaterial(this.inv));
     blur.frustumCulled = false;
     this.softScene.add(blur);
     SHARED.uKnitBuf.value = this.target.texture;
@@ -138,4 +74,89 @@ void main() {
     renderer.setRenderTarget(target);
     renderer.setClearColor(this.was, alpha);
   }
+}
+
+/** what the tights are drawn into on their own, and the small copy of it */
+export function knitTarget() {
+  const t = new THREE.WebGLRenderTarget(4, 4, {
+    type: THREE.HalfFloatType,
+    format: THREE.RGBAFormat,
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    depthBuffer: true,
+    generateMipmaps: false,
+  });
+  t.texture.colorSpace = THREE.NoColorSpace;
+  return t;
+}
+export function softTarget() {
+  const t = new THREE.WebGLRenderTarget(1, 1, {
+    minFilter: THREE.LinearMipmapLinearFilter,
+    magFilter: THREE.LinearFilter,
+    depthBuffer: false,
+    generateMipmaps: true,
+  });
+  t.texture.colorSpace = THREE.NoColorSpace;
+  return t;
+}
+
+/** what they are drawn with there: what a pixel holds of them */
+export function knitMaterial(): THREE.ShaderMaterial {
+  const { uTex0, uTex1, uTrack, uTau, uGrid, uHosOn, uKnitMid, uKnitTex } = SHARED;
+  return new THREE.ShaderMaterial({
+    uniforms: { uTex0, uTex1, uTrack, uTau, uGrid, uHosOn, uKnitMid, uKnitTex },
+    vertexShader: /* glsl */ `
+attribute float aSide;
+attribute vec2 aLay;
+attribute vec3 aRest;
+varying float vHSide;
+varying float vStretch;
+varying float vLay;
+varying vec2 vHuv;
+varying vec3 vRest;
+varying float vDepth;
+${KNIT_VERT_PARS}
+void main() {
+  knitVertex();
+  vHSide = aSide; vStretch = kStr.x; vLay = aLay.x; vHuv = uv; vRest = aRest;
+  vec4 mv = modelViewMatrix * vec4(kPos, 1.0);
+  vDepth = -mv.z;
+  gl_Position = projectionMatrix * mv;
+}`,
+    fragmentShader: /* glsl */ `
+varying float vHSide;
+varying float vStretch;
+varying float vLay;
+varying vec2 vHuv;
+varying vec3 vRest;
+varying float vDepth;
+uniform float uKnitMid;
+${GLSL_NOISE}
+${KNIT_PARS}
+void main() {
+  vec4 k = knitAt(vHuv, vHSide, vStretch, vRest, vLay);
+  gl_FragColor = vec4(k.x, vDepth - uKnitMid, knitNear, knitInteg);
+}`,
+    side: THREE.FrontSide,
+  });
+}
+
+/** and the copy: each of its pixels is sixteen of the picture's (`inv`: one over the size of that) */
+export function softMaterial(inv = { value: new THREE.Vector2(1, 1) }): THREE.ShaderMaterial {
+  const { uKnitBuf } = SHARED;
+  return new THREE.ShaderMaterial({
+    uniforms: { uKnitBuf, uInv: inv },
+    vertexShader: 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: /* glsl */ `
+uniform sampler2D uKnitBuf;
+uniform vec2 uInv;
+void main() {
+  vec2 c = gl_FragCoord.xy * 4.0;
+  float a = texture2D(uKnitBuf, (c + vec2(-1.0, -1.0)) * uInv).a + texture2D(uKnitBuf, (c + vec2(1.0, -1.0)) * uInv).a
+    + texture2D(uKnitBuf, (c + vec2(-1.0, 1.0)) * uInv).a + texture2D(uKnitBuf, (c + vec2(1.0, 1.0)) * uInv).a;
+  gl_FragColor = vec4(0.25 * a);
+}`,
+    depthTest: false,
+    depthWrite: false,
+  });
 }

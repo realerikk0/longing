@@ -1,6 +1,6 @@
-// Holds what the page shows while it opens to what it shows then. The backdrop that its style sheet paints has to
-// be the one the stage draws, so that nothing but the figure and the controls comes up; and it has to lie over the
-// canvas until something is drawn on that.
+// Holds what the page shows while it opens to what it shows then. The backdrop that its styles paint has to be the
+// one the stage draws, so that nothing but the figure and the controls comes up; and it has to lie over the canvas
+// until something is drawn on that, and to be there as soon as the page is.
 
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -9,11 +9,12 @@ import { BG_FRAG, Stage } from '../src/render/renderer';
 // (the page itself cannot be loaded without a browser: its words are looked at)
 const read = (file: string): string => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
 const plain = (text: string) => text.replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, '');
+const page = read('index.html').replace(/<!--[^]*?-->/g, '');
 
-/** the rules of the style sheet: the block that a rule stands in, its selector, and what it says */
+/** the rules that the page brings itself: the block that a rule stands in, its selector, and what it says */
 const rules: string[][] = [];
 let block = '';
-for (const [, opens, selector, says] of plain(read('src/ui/ui.css')).matchAll(/(@(?!property)[^{}]*)\{|([^{}]*)\{([^{}]*)\}|\}/g)) {
+for (const [, opens, selector, says] of plain(/<style>([^]*?)<\/style>/.exec(page)![1]).matchAll(/(@(?!property)[^{}]*)\{|([^{}]*)\{([^{}]*)\}|\}/g)) {
   if (selector === undefined) block = opens ?? '';
   else rules.push([block, selector.trim(), says.trim()]);
 }
@@ -27,7 +28,7 @@ function rule(selector: string, about = ''): string {
 function numbers(text: string, like: string): number[] {
   const bare = (t: string) => t.replace(/\s+/g, '');
   const found = new RegExp(`^${bare(like).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/#(?![0-9a-f]{6})/g, '(-?\\d*\\.?\\d+)')}$`).exec(bare(text));
-  if (!found) throw new Error(`The backdrop is not painted as this test knows it. The style sheet has to follow the stage, and this test both. It reads\n${text}\nand not\n${like}`);
+  if (!found) throw new Error(`The backdrop is not painted as this test knows it. The page has to follow the stage, and this test both. It reads\n${text}\nand not\n${like}`);
   return found.slice(1).map(Number);
 }
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -55,7 +56,7 @@ const drawn = (() => {
   };
 })();
 
-/** and the one the style sheet paints there */
+/** and the one the page paints there */
 const painted = (() => {
   // (the stops are taken out of the rule: whatever is left of it has to read as below)
   const shades: number[][] = [], lights: number[][] = [];
@@ -103,7 +104,6 @@ describe('the page while it opens', () => {
 
   it('keeps it over the canvas and the controls until there is a picture', () => {
     // (it lies on top because it comes last, and the rule below finds it beside the canvas)
-    const page = read('index.html').replace(/<!--[^]*?-->/g, '');
     expect(page).toMatch(/<canvas id="stage"[^>]*><\/canvas>\s*<div id="ui"[^>]*><\/div>\s*<div id="backdrop"[^>]*><\/div>/);
     // it goes when the stage says so, and fades: hidden any sooner, nothing would be seen of that
     const names: string[] = [];
@@ -119,5 +119,15 @@ describe('the page while it opens', () => {
     const main = plain(read('src/main.ts'));
     expect(main.search(/\nstage\.appear\(\);/)).toBeGreaterThan(main.lastIndexOf('\nawait '));
     expect(main).toMatch(/'webglcontextrestored', \(\) => \{[^}]*\bstage\.appear\(\);/);
+  });
+
+  it('has it from the first moment on, and all other styles before the stage is made', () => {
+    // (nothing is painted before every style sheet that the page names is there, nor before a script that is not a module has run)
+    expect(page).not.toMatch(/<link\b[^>]*\bstylesheet\b|@import|<script(?![^>]*\btype="module")/);
+    // (the stage goes by the size that its canvas has by then)
+    const main = plain(read('src/main.ts')), given = main.indexOf('styles.textContent = css;');
+    expect(given).toBeGreaterThan(0);
+    expect(given).toBeLessThan(main.indexOf('new Stage('));
+    expect(plain(read('src/ui/ui.css'))).not.toContain('#backdrop');
   });
 });

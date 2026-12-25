@@ -22,6 +22,50 @@ function dice(seed: number): () => number {
 /** corners of a cell at the two ends of each of its edges: left, right, top, bottom */
 const EDGE = [[0, 2], [1, 3], [0, 1], [2, 3]];
 
+/** a yarn end: as wide as a pixel, and as faint as it is thinner than one */
+export function fringeMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { uPixel: { value: new THREE.Vector2(1, 1) }, uColour: { value: new THREE.Color('#2b2e36') } },
+    vertexShader: /* glsl */ `
+uniform vec2 uPixel;
+attribute vec3 aTip;
+attribute float aFade;
+attribute vec2 aCorner;
+varying float vShow;
+varying float vAlong;
+void main() {
+  vec4 a = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  vec4 b = projectionMatrix * modelViewMatrix * vec4(aTip, 1.0);
+  vec4 p = mix(a, b, aCorner.x);
+  // across the end as it is seen, in pixels
+  vec2 way = (b.xy / b.w - a.xy / a.w) / uPixel;
+  float l = length(way);
+  vec2 across = l > 1e-5 ? vec2(-way.y, way.x) / l : vec2(1.0, 0.0);
+  // An end is finer than a pixel from most of where it is seen: it is drawn a pixel wide and as
+  // faint as the share of the pixel it covers. It tapers to its tip.
+  float wide = ${THICK.toFixed(6)} * projectionMatrix[1][1] / (p.w * uPixel.y) * (1.0 - 0.6 * aCorner.x);
+  float drawn = max(wide, 1.0);
+  p.xy += across * aCorner.y * 0.5 * drawn * uPixel * p.w;
+  vShow = aFade * min(1.0, wide / drawn);
+  vAlong = aCorner.x;
+  gl_Position = p;
+}`,
+    fragmentShader: /* glsl */ `
+uniform vec3 uColour;
+varying float vShow;
+varying float vAlong;
+void main() {
+  // (a loose end catches more light than the cloth it came out of, most at its tip)
+  gl_FragColor = vec4(uColour * (0.8 + 0.7 * vAlong), vShow);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+}
+
 /**
  * Where woven cloth is torn, the yarns that ran across the tear stand out of the edge as loose
  * ends: a fringe. Every cell of the skirt that has lost its neighbour across an edge (the cloth
@@ -58,46 +102,7 @@ export class SkirtFringe {
     g.setAttribute('aCorner', new THREE.BufferAttribute(corner, 2));
     g.setIndex(new THREE.BufferAttribute(index, 1));
     g.setDrawRange(0, 0);
-    const material = new THREE.ShaderMaterial({
-      uniforms: { uPixel: { value: new THREE.Vector2(1, 1) }, uColour: { value: new THREE.Color('#2b2e36') } },
-      vertexShader: /* glsl */ `
-uniform vec2 uPixel;
-attribute vec3 aTip;
-attribute float aFade;
-attribute vec2 aCorner;
-varying float vShow;
-varying float vAlong;
-void main() {
-  vec4 a = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  vec4 b = projectionMatrix * modelViewMatrix * vec4(aTip, 1.0);
-  vec4 p = mix(a, b, aCorner.x);
-  // across the end as it is seen, in pixels
-  vec2 way = (b.xy / b.w - a.xy / a.w) / uPixel;
-  float l = length(way);
-  vec2 across = l > 1e-5 ? vec2(-way.y, way.x) / l : vec2(1.0, 0.0);
-  // An end is finer than a pixel from most of where it is seen: it is drawn a pixel wide and as
-  // faint as the share of the pixel it covers. It tapers to its tip.
-  float wide = ${THICK.toFixed(6)} * projectionMatrix[1][1] / (p.w * uPixel.y) * (1.0 - 0.6 * aCorner.x);
-  float drawn = max(wide, 1.0);
-  p.xy += across * aCorner.y * 0.5 * drawn * uPixel * p.w;
-  vShow = aFade * min(1.0, wide / drawn);
-  vAlong = aCorner.x;
-  gl_Position = p;
-}`,
-      fragmentShader: /* glsl */ `
-uniform vec3 uColour;
-varying float vShow;
-varying float vAlong;
-void main() {
-  // (a loose end catches more light than the cloth it came out of, most at its tip)
-  gl_FragColor = vec4(uColour * (0.8 + 0.7 * vAlong), vShow);
-  #include <tonemapping_fragment>
-  #include <colorspace_fragment>
-}`,
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
+    const material = fringeMaterial();
     this.mesh = new THREE.Mesh(g, material);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 3;
