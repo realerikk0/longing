@@ -84,7 +84,8 @@ const SHADOW_SOFT = 0.17;
  * (cloth on a coarse grid does: render/skirtMaterial.ts).
  * A material that defines SHADOW_PLANE gives the plane itself, as the slope of the map's depth
  * across the map, in shadowPlaneSlope before the lights are added up (the cloth does, from its
- * smooth normal, where the triangles of its grid do not lie in one plane).
+ * smooth normal, where the triangles of its grid do not lie in one plane). While no lamp throws
+ * shadows (USE_SHADOWMAP is not defined) there is none of this, and no shadowPlaneSlope either.
  *
  * The radius of the light's shadow carries the width of the map in metres.
  */
