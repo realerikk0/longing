@@ -26,6 +26,8 @@ const INSIDE = 0.06;
  * face stands close under the upper edge at first: left in its place, it would have its forehead cut off there.
  */
 const INWARD = 0.15;
+/** of what lies on the floor: how much of its height a place on her keeps at the least, and from how far above it is seen, for each metre off */
+const LOW = 0.08, STOOP = 0.22;
 /** what is left of its distance from the middle of the picture for who has come from so far off to so near */
 export const inward = (was: number, now: number) => (now / was) ** INWARD;
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
@@ -44,6 +46,20 @@ export class OrbitCam {
   /** how far off it really stands, metres */
   away = HOME.dist;
   target = new THREE.Vector3(0, HOME.y, 0);
+  /**
+   * How far off the floor she is held up, metres. What is looked at is a place on her, counted as she stands; held
+   * up, she is looked at that much higher, from that much higher: she stays where she was in the picture.
+   *
+   * Under nought: she is let go wholly, and the middle of her trunk has sunk by so much; `aside`: and has gone so
+   * far to the side (x, z). She is looked at where she lies: what was looked at on her as she stood is as much
+   * nearer the floor as she is, and is seen from a little above, as one looks down at what lies at one's feet.
+   */
+  lift = 0;
+  aside = [0, 0];
+  /** how much of its height what is looked at keeps, as she has sunk */
+  private get low(): number {
+    return this.lift < 0 ? Math.max(LOW, 1 + this.lift / UP.underbust) : 1;
+  }
   private tAz = this.az;
   private tPol = this.pol;
   private tDist = this.dist;
@@ -64,6 +80,8 @@ export class OrbitCam {
    */
   zoom(f: number, at?: THREE.Vector3) {
     const was = this.tDist, now = this.tDist = clamp(was * f, NEAR, FAR), to = this.tTarget, from = to.clone();
+    // (the place is where it is in the room: on her as she stands, it is lower by as much as she is held up)
+    if (at && (this.lift !== 0 || this.aside[0] !== 0 || this.aside[1] !== 0)) at = new THREE.Vector3(at.x - this.aside[0], this.lift < 0 ? at.y / this.low : at.y - this.lift, at.z - this.aside[1]);
     if (at && now !== was) {
       // What is looked at goes toward the place, by as much as it comes nearer: were the lens always the same,
       // the camera would go along the line on which the place is seen. As it is not (see `stand`), the
@@ -116,7 +134,7 @@ export class OrbitCam {
   }
 
   /** where the camera was put last: from where it looks, and at what */
-  private shown = [NaN, NaN, NaN, NaN, NaN, NaN];
+  private shown = [NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN];
 
   /**
    * A step toward where it was asked to be. False when there is nothing more to come of that:
@@ -135,8 +153,8 @@ export class OrbitCam {
       t.lerp(to, k);
     }
     // (on its way it counts as moving even where a frame has come too soon to take it any further)
-    if (s[0] === this.az && s[1] === this.pol && s[2] === this.dist && s[3] === t.x && s[4] === t.y && s[5] === t.z) return off > 0;
-    s[0] = this.az; s[1] = this.pol; s[2] = this.dist; s[3] = t.x; s[4] = t.y; s[5] = t.z;
+    if (s[0] === this.az && s[1] === this.pol && s[2] === this.dist && s[3] === t.x && s[4] === t.y && s[5] === t.z && s[6] === this.lift && s[7] === this.aside[0] && s[8] === this.aside[1]) return off > 0;
+    s[0] = this.az; s[1] = this.pol; s[2] = this.dist; s[3] = t.x; s[4] = t.y; s[5] = t.z; s[6] = this.lift; s[7] = this.aside[0]; s[8] = this.aside[1];
     this.apply();
     return true;
   }
@@ -161,11 +179,8 @@ export class OrbitCam {
     const { dist, target } = this, away = this.away = this.stand(dist, target, this.az, this.pol);
     const s = Math.sin(this.pol), fov = (360 / Math.PI) * Math.atan((Math.tan((this.lens * Math.PI) / 360) * dist) / away);
     if (fov !== this.cam.fov) { this.cam.fov = fov; this.cam.updateProjectionMatrix(); }
-    this.cam.position.set(
-      target.x + away * s * Math.sin(this.az),
-      target.y + away * Math.cos(this.pol),
-      target.z + away * s * Math.cos(this.az),
-    );
-    this.cam.lookAt(target);
+    const low = this.low, x = target.x + this.aside[0], y = this.lift < 0 ? target.y * low : target.y + this.lift, z = target.z + this.aside[1];
+    this.cam.position.set(x + away * s * Math.sin(this.az), y + away * (Math.cos(this.pol) + STOOP * (1 - low)), z + away * s * Math.cos(this.az));
+    this.cam.lookAt(x, y, z);
   }
 }

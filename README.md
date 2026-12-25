@@ -106,6 +106,8 @@ together. To see what it does, switch it off in the settings.
 - Pull slowly at the knee and watch the knit go pale before it gives.
 - Choose the thinnest denier, then the thickest, and see how the legs change under them.
 - Let the figure march in place and watch the pleats breathe.
+- Switch on 半松骨架 (half-loose skeleton) in the ⋯ menu: she is held up by her trunk, clear of the floor, and her limbs hang. Lift a hand or a leg, let it go, and watch it swing back to where it hung.
+- Switch on 全松骨架 (loose skeleton): nothing holds her, her knees give, and she comes down to the floor and lies there. Take her by any part, lift her and let go, and she falls again into another lie; switched off, she is taken up by the trunk first and then stands where she stood.
 - Tear the tights, then circle the camera around to follow where the ladders went.
 - Circle around her slowly, and see how far her eyes stay with you.
 - Try every colour, from ink black to moon white to wine red.

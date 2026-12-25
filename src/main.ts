@@ -5,11 +5,12 @@ import { Stage } from './render/renderer';
 import { HOME, OrbitCam } from './interact/camera';
 import { BodyMesh, J_TOES, NU } from './body/bodyMesh';
 import { Skeleton } from './body/skeleton';
-import { Balance } from './body/balance';
+import { Balance, type Pull } from './body/balance';
 import { Flesh } from './body/flesh';
 import { BodyCollider, DIM } from './body/sdf';
 import { PoseController } from './body/ik';
-import { Skinned, UpperRig } from './body/upperBody';
+import { LP, Loose, partOfLeg, partOfUpper, type Slack } from './body/loose';
+import { ARM_BONES, Skinned, UB, UpperRig } from './body/upperBody';
 import { Carriage } from './body/carriage';
 import { Occluder } from './body/occluder';
 import { skinNet, underNet } from './body/upperMesh';
@@ -38,7 +39,7 @@ import { Rays, rayFloor } from './render/rays';
 import type { RayPart } from './render/rayTree';
 import { KnitMesh } from './render/knitMesh';
 import { BodyHair } from './render/bodyHair';
-import { Pointer } from './interact/pointer';
+import { Pointer, type Poser } from './interact/pointer';
 import { AudioEngine } from './audio/audio';
 import { UI } from './ui/ui';
 import css from './ui/ui.css?inline';
@@ -86,6 +87,14 @@ let pressed = -1;
 // after those of the legs in everything the renderer is given.
 const rig = new UpperRig(skel);
 const carriage = new Carriage(rig);
+// let go, her limbs hang on her as their weight has them (loose.ts)
+const loose = new Loose(skel, rig, body, balance, pose);
+/** she is let go, or stands by herself; whoever asks for the one has asked the other to end */
+function setLoose(mode: Slack) {
+  if (mode !== 'off') pose.marching = false;
+  loose.set(mode);
+  wake();
+}
 // (what needs none of the parts from the workers is set up while the page would only wait for them)
 const skirt = new Skirt();
 skirt.skin = body;
@@ -594,8 +603,9 @@ const ui = new UI({
     hos.denier = d;
     SHARED.uTau.value = tauForDenier(d);
   },
-  resetPose: () => pose.reset(),
-  setMarch: (on) => { pose.marching = on; if (!on) pose.reset(); },
+  resetPose: () => { setLoose('off'); pose.reset(); },
+  setMarch: (on) => { if (on) setLoose('off'); pose.marching = on; if (!on) pose.reset(); },
+  setLoose,
   resetView: () => cam.reset(),
   screenshot: () => {
     draw();
@@ -618,7 +628,16 @@ const ui = new UI({
   click: () => { audio.unlock(); audio.click(); },
 });
 
-const pointer = new Pointer(canvas, stage.camera, cam, body, hos, skirt, pose, {
+/**
+ * What a finger on her takes. As she stands, a leg, which goes where it is led and stays there (ik.ts); let go,
+ * any limb, which goes after the finger as far as it can be drawn, and falls back when it is let go.
+ */
+const hand: Poser = {
+  beginDrag: (bone, at, above) => (loose.phase === 'in' ? loose.grab(above ? partOfUpper(bone) : partOfLeg(bone), at) : !above && loose.phase === 'off' && pose.beginDrag(bone, at)),
+  dragTo: (to, toward) => { if (loose.taken >= 0) loose.dragTo(to); else pose.dragTo(to, toward); },
+  endDrag: () => { if (loose.taken >= 0) loose.release(); else pose.endDrag(); },
+};
+const pointer = new Pointer(canvas, stage.camera, cam, body, hos, skirt, hand, {
   firstGesture: () => audio.unlock(),
   beforeGrab: () => {
     pending = { hos: hos.snapshot(), skirt: skirt.snapshot() };
@@ -641,7 +660,9 @@ const pointer = new Pointer(canvas, stage.camera, cam, body, hos, skirt, pose, {
     // down without having rested anywhere)
     if (tap && pressed >= 0) {
       const o = pressed * 3, n = body.nrm;
-      balance.startle(legOf(body.boneOf(pressed)), 0.4, [-n[o], 0, -n[o + 2]]);
+      // (let go, nothing in her starts: the limb is knocked, and swings)
+      if (loose.phase === 'off') balance.startle(legOf(body.boneOf(pressed)), 0.4, [-n[o], 0, -n[o + 2]]);
+      else loose.knock(partOfLeg(body.boneOf(pressed)), [body.pos[o], body.pos[o + 1], body.pos[o + 2]], [-n[o] * 0.5, -n[o + 1] * 0.5, -n[o + 2] * 0.5], STEP);
       flesh.kick([body.pos[o], body.pos[o + 1], body.pos[o + 2]], [-n[o] * 0.03, -n[o + 1] * 0.03, -n[o + 2] * 0.03]);
     }
     pressed = -1;
@@ -649,11 +670,24 @@ const pointer = new Pointer(canvas, stage.camera, cam, body, hos, skirt, pose, {
   over: (v) => {
     under = v;
     const bone = v < 0 ? 0 : body.boneOf(v), foot = bone > 0 && bone % 3 === 0 ? legOf(bone) : -1;
-    if (foot >= 0 && foot !== onFoot && !pointer.holding) balance.wiggle(foot, 0.5);
+    if (foot >= 0 && foot !== onFoot && !pointer.holding && loose.phase === 'off') balance.wiggle(foot, 0.5);
     onFoot = foot;
   },
   figure: standing,
+  above: () => (loose.phase === 'in' ? limbs : null),
+  takes: (bone) => loose.slack === 'full' || (bone > 0 && partOfUpper(bone) >= LP.ARM),
 });
+/** what of her above the waist a finger can take, when she is let go: all of it as one coarse skin, and the bone each corner of it goes with most */
+const limbs = {
+  get pos() { return occluder().sk.pos; },
+  get indices() { return occluder().sk.indices; },
+  bone(v: number) {
+    const { wIdx, wVal } = occluder().sk;
+    let k = 0;
+    for (let i = 1; i < 4; i++) if (wVal[v * 4 + i] > wVal[v * 4 + k]) k = i;
+    return wIdx[v * 4 + k];
+  },
+};
 
 // ------------------------------------------------------------- main loop
 const timing = { skin: 0, skirt: 0, hos: 0, frame: 0, fps: 60 };
@@ -754,7 +788,7 @@ function glance() {
 }
 /** something of the figure or of what it wears is moving, or held, or still to be heard */
 function moving(): boolean {
-  return !pose.settled || !balance.still || !carriage.still || !(body.flesh?.still ?? true) || !skirt.asleep || hos.busy || pointer.holding || audio.sounding;
+  return (loose.phase === 'off' ? !pose.settled || !balance.still : !loose.still) || !carriage.still || !(body.flesh?.still ?? true) || !skirt.asleep || hos.busy || pointer.holding || audio.sounding;
 }
 
 /** the tights tear, or are let go and snap back; the skirt rips: the figure starts at it, and its flesh is thrown */
@@ -773,31 +807,52 @@ function startle(held: number, by: number[]) {
     flesh.tap(held, snap);
   }
   if (k <= 0) return;
-  balance.startle(side, k, away);
+  if (loose.phase === 'off') balance.startle(side, k, away);
   if (held >= 0) {
     const o = held * 3, v = 0.07 * k;
     flesh.kick([body.pos[o], body.pos[o + 1], body.pos[o + 2]], [away[0] * v, 0, away[2] * v]);
   }
 }
 
-function simulate() {
-  unstepped = false;
-  pose.update(STEP);
-  // (what the hand on the tights pulls at, as the last step left it)
-  const held = hos.pinch.vertex, by = [hos.pinch.pull[0], hos.pinch.pull[1], hos.pinch.pull[2]];
-  balance.pull = held < 0 || !hos.grabbing ? null : {
-    bone: body.boneOf(held),
-    at: [body.pos[held * 3], body.pos[held * 3 + 1], body.pos[held * 3 + 2]],
-    by: hos.pinch.pull,
-  };
-  balance.tension = hos.grabbing ? Math.min(1, hos.evStrain) : 0;
-  balance.gripped = pose.held?.side ?? -1;
-  // a leg the pointer rests on is one the hand may be about to take
-  balance.attend = pointer.tool === 'pose' && !pointer.busy && under >= 0 ? legOf(body.boneOf(under)) : -1;
-  balance.update(STEP);
+/**
+ * The figure a step on: as she holds herself, or as she hangs (loose.ts). `pull`: what a hand on the tights pulls
+ * at; `tension`: how near tearing they are; `attend`: the leg a hand may be about to take.
+ */
+function carry(pull: Pull | null, tension: number, attend: number) {
+  const hangs = loose.phase === 'in';
+  carriage.limp = hangs;
+  if (hangs) {
+    // (nothing in her holds her legs or keeps her on her feet: her trunk is held, and breathes, and her head looks)
+    balance.breathe(STEP);
+    carriage.update(STEP, skel, stage.camera.position, balance.alive, balance.breath);
+    if (pull) loose.pull(pull.bone, pull.at, pull.by);
+  } else {
+    pose.update(STEP);
+    balance.pull = pull;
+    balance.tension = tension;
+    balance.gripped = pose.held?.side ?? -1;
+    balance.attend = attend;
+    balance.update(STEP);
+  }
+  // (and on her way back to standing she goes over from how she hung to what those have just said)
+  loose.update(STEP);
+  cam.lift = loose.lift;
+  cam.aside[0] = loose.aside[0]; cam.aside[1] = loose.aside[1];
   flesh.breath = balance.breath;
   skel.update();
-  carriage.update(STEP, skel, stage.camera.position, balance.alive, balance.breath);
+  if (!hangs) carriage.update(STEP, skel, stage.camera.position, balance.alive, balance.breath);
+}
+
+function simulate() {
+  unstepped = false;
+  // (what the hand on the tights pulls at, as the last step left it)
+  const held = hos.pinch.vertex, by = [hos.pinch.pull[0], hos.pinch.pull[1], hos.pinch.pull[2]];
+  carry(
+    held < 0 || !hos.grabbing ? null : { bone: body.boneOf(held), at: [body.pos[held * 3], body.pos[held * 3 + 1], body.pos[held * 3 + 2]], by },
+    hos.grabbing ? Math.min(1, hos.evStrain) : 0,
+    // a leg the pointer rests on is one the hand may be about to take
+    pointer.tool === 'pose' && !pointer.busy && under >= 0 ? legOf(body.boneOf(under)) : -1,
+  );
   let t = performance.now();
   body.skin(skel);
   skinUpper();
@@ -841,7 +896,20 @@ function simulate() {
 /** the lights and shades that follow the figure */
 function light() {
   syncShared(skel);
-  studio.fitShadow(skel);
+  // (let go, her arms may be anywhere a hand has taken them: their shadow is kept whole there; and wholly, or lifted
+  // from where she lay, her trunk may lie any way round: its shadow is kept where its bones are, the skirt's with the hips)
+  let arms: number[] | undefined;
+  const lies = loose.phase !== 'off' && loose.lies;
+  if (loose.phase !== 'off') {
+    arms = [];
+    const at = (b: number, r: number, up = 0) => { const k = b * 3, u = b * 9; arms!.push(rig.o[k] + rig.R[u + 1] * up, rig.o[k + 1] + rig.R[u + 4] * up, rig.o[k + 2] + rig.R[u + 7] * up, r); };
+    for (let s = 0; s < 2; s++) for (const [b, r] of [[UB.FORE, 0.1], [UB.HAND, 0.2]]) at(b + s * ARM_BONES, r);
+    if (lies) {
+      at(UB.PELVIS, 0.5); at(UB.SPINE, 0.32); at(UB.CHEST, 0.4, 0.1); at(UB.HEAD, 0.22, 0.09);
+      for (let s = 0; s < 2; s++) at(UB.UPPER + s * ARM_BONES, 0.14);
+    }
+  }
+  studio.fitShadow(skel, arms, lies);
 }
 
 function frame(now: number) {
@@ -944,6 +1012,8 @@ if (debugOn) ui.setDebug('');
 
 // deterministic hooks for verification and scripting
 (window as any).__lab = {
+  loose,
+  setLoose,
   stage, studio, cam, body, skel, pose, balance, flesh, collider, skirt, hos, knit, knitBuf, rays, audio, pointer, timing, ui, skinMat, hosMat, shared: SHARED,
   rig, carriage, upper, covered, top, eyes, headHair, setTop,
   get headSplat() { return headSplat; },
@@ -988,14 +1058,7 @@ if (debugOn) ui.setDebug('');
   /** move the body alone, without the cloth: for the checks of the motion, which take many steps */
   bodyStep(n = 1) {
     for (let i = 0; i < n; i++) {
-      pose.update(STEP);
-      balance.pull = null;
-      balance.tension = 0;
-      balance.attend = -1;
-      balance.update(STEP);
-      flesh.breath = balance.breath;
-      skel.update();
-      carriage.update(STEP, skel, stage.camera.position, balance.alive, balance.breath);
+      carry(null, 0, -1);
       body.skin(skel);
       skinUpper();
     }
