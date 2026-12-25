@@ -8,7 +8,8 @@
 //    dragged about by its rags, the skirt then stays where it is (it used to fly apart).
 // 3. The hand that holds the cloth does not go into the body, and the cloth with it: let go, the
 //    skirt hangs as one that was never touched.
-// 4. Mended, cloth that is strung through the body all the same is put home.
+// 4. Mended, cloth that is strung through the body all the same is put home, also where a leg came
+//    through it only while it was being drawn together.
 // 5. Pulled away faster than its threads can give, the cloth does not burst: nothing of it goes on
 //    faster than SPEED_MOST (it used to end at a thousand metres a second).
 // 6. What is torn off goes on no faster than a rag may (RAG_MOST), however it was thrown.
@@ -536,12 +537,13 @@ describe('the hand that holds the skirt', () => {
 describe('a skirt mended', () => {
   const F = figure();
 
-  it('comes home where it was strung through the body', () => {
-    // (As the hand of old left it, which went through the body: much the same pull. Whether the
-    // cloth is then left strung through the body or comes out of it again hangs on the last bit
-    // of a number; the first of a few such pulls that leaves it strung is taken.)
-    const never = F.skirt();
-    let strung: Skirt | null = null;
+  /**
+   * A skirt that is strung through the body, as the hand of old left it, which went through the
+   * body: much the same pull. (Whether the cloth is then left strung through the body or comes
+   * out of it again hangs on the last bit of a number; the first of a few such pulls that leaves
+   * it strung is taken.)
+   */
+  const strung = (): Skirt => {
     for (const across of [0.186, 0.185, 0.187, 0.188]) {
       const t = F.skirt({ reach: reachOfOld });
       t.strength = 50;
@@ -554,10 +556,23 @@ describe('a skirt mended', () => {
       t.release();
       F.go([t], 200);
       expect(t.evSplits).toBe(0);
-      if (!t.asleep && strained(t) > 5) { strung = t; break; }
+      if (!t.asleep && strained(t) > 5) return t;
     }
-    expect(strung).not.toBeNull();
-    const s = strung!;
+    throw new Error('none of these pulls leaves the skirt strung through the body');
+  };
+  /** a skirt with a piece torn out of its front, that has hung so for a while */
+  const torn = (): Skirt => {
+    const s = F.skirt(), from = where(s, 28, 0);
+    expect(s.grab(from)).toBe(true);
+    F.go([s], 32, (i) => { const t = Math.min(1, (i + 1) / 24), k = t * t * (3 - 2 * t); s.moveGrab([from[0] + 0.45 * k, from[1] - 0.1 * k, from[2] + 0.15 * k]); });
+    s.release();
+    F.go([s], 150);
+    expect(s.damaged).toBe(true);
+    return s;
+  };
+
+  it('comes home where it was strung through the body', () => {
+    const s = strung(), never = F.skirt();
     expect(rowsApart(s, never)).toBeGreaterThan(0.01);
     s.mend();
     let slept = -1;
@@ -567,14 +582,24 @@ describe('a skirt mended', () => {
     expect(strained(s)).toBeLessThan(1.3);
   }, LONG);
 
+  it('comes home as well where a leg came through a gap while it was closing', () => {
+    // (Mended as she walked on the spot, about one in ninety stayed strung round the thighs for good: it was
+    // looked at once, in the step after, when nothing was in its way yet. Here the cloth is put as it hung above.)
+    const s = torn(), never = F.skirt(), x = s as any;
+    s.mend();
+    F.go([s, never], 10);
+    const by = strung().pos.subarray(0, SU * SV * 3);
+    s.pos.set(by); x.prev.set(by);
+    x.vel.fill(0); x.slack.fill(0);
+    expect(strained(s)).toBeGreaterThan(5);
+    F.go([s, never], 400);
+    expect(strained(s)).toBeLessThan(1.3);
+    expect(rowsApart(s, never)).toBeLessThan(0.005);
+  }, LONG);
+
   it('closes where it hangs, and is not thrown up', () => {
     // (It used to be sewn together within a step, and what the threads had fetched flew on: the hem came up to over the waist.)
-    const s = F.skirt(), never = F.skirt(), from = where(s, 28, 0);
-    expect(s.grab(from)).toBe(true);
-    F.go([s], 32, (i) => { const t = Math.min(1, (i + 1) / 24), k = t * t * (3 - 2 * t); s.moveGrab([from[0] + 0.45 * k, from[1] - 0.1 * k, from[2] + 0.15 * k]); });
-    s.release();
-    F.go([s], 150);
-    expect(s.damaged).toBe(true);
+    const s = torn(), never = F.skirt();
     s.mend();
     let up = 0, went = 0, closed = 0;
     for (let i = 0; i < 180; i++) {

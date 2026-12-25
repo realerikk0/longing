@@ -43,7 +43,7 @@ const HOME_BAR = 0.005, HOME_PACE = 0.015, HOME_MOST = 32, HOME_NEAR = 0.01, HOM
 // And a torn skirt is sewn together where it hangs, across gaps of up to half a metre. Its
 // threads would close them within a step, and what they fetch flies on: all of the skirt was
 // thrown up over the waist. So for SEW_TIME (seconds) no particle goes faster than SEW_MOST
-// (m/s; see slowly()): the widest gaps close in half a second then, and the hem stays down.
+// (m/s; see slowly()): a gap closes in 0.4 s then, the widest in 0.7, and the hem stays down.
 const SEW_TIME = 0.9, SEW_MOST = 1;
 // The hand that holds the cloth does not go into the body (see reach()). It goes toward where it
 // is wanted HAND_PACE at a time (metres; HAND_MOST paces in a step at the most), and where a pace
@@ -354,8 +354,8 @@ export class Skirt {
   /** where the pelvis was and how it was turned when that was taken (3 + 9 numbers), and how the thighs stood to it (12 each) */
   private hungAt = new Float64Array(12);
   private hungLegs = new Float64Array(24);
-  /** mended, and not yet looked at for cloth the body bars from its place (see home()) */
-  private homing = false;
+  /** mended, and so many times still to be looked at for cloth the body bars from its place (see home()) */
+  private homing = 0;
   /** mended, and for so long still being drawn together (seconds; see slowly()) */
   private sewing = 0;
 
@@ -581,7 +581,7 @@ export class Skirt {
     }
     col.frame();
     if (this.grabIds.length > 0) this.reach(col);
-    else if (this.homing) this.home(col, skel);
+    else if (this.homing > 1 || (this.homing > 0 && this.sewing === 0)) this.home(col, skel);
     this.skinOn = false;
     if (this.skin) {
       const q = skel.q, p = B.PELVIS * 4;
@@ -897,7 +897,8 @@ export class Skirt {
    *
    * Home is where it hung when the skirt was new, which is where it belongs only while the
    * figure stands as it stood then (over a lifted thigh it would be cut in two by it): until
-   * it does, this waits.
+   * it does, this waits. And a leg that is lifted while the gaps are still closing (sewing)
+   * can come through one of them: so when they are closed all of it is looked at once more.
    */
   private home(col: BodyCollider, skel: Skeleton) {
     const now = this.now, legs = this.hungLegs;
@@ -908,7 +909,7 @@ export class Skirt {
       for (let k = 3; k < 12; k++) turn = Math.max(turn, Math.abs(now[k] - legs[at + k]));
       if (Math.hypot(now[0] - legs[at], now[1] - legs[at + 1], now[2] - legs[at + 2]) + WAKE_ARM * turn > HOME_STAND) return;
     }
-    this.homing = false;
+    this.homing = this.sewing > 0 ? 1 : 0;
     // where the pelvis has gone since the skirt was hung, home has gone with it (R * R0^T)
     const O = skel.o, R = skel.R, was = this.hungAt, m = new Float64Array(9);
     for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) m[i * 3 + j] = R[i * 3] * was[3 + j * 3] + R[i * 3 + 1] * was[4 + j * 3] + R[i * 3 + 2] * was[5 + j * 3];
@@ -1552,7 +1553,7 @@ export class Skirt {
     this.joinDirty = this.linkDirty = true;
     this.indexDirty = true;
     this.topoDirty = true;
-    this.homing = false;
+    this.homing = 0;
     this.evSplits++;
     this.evPanX = this.pos[a * 3];
     return true;
@@ -2076,7 +2077,7 @@ export class Skirt {
     this.detached.fill(0);
     this.loose.fill(0);
     this.slack.fill(0);
-    this.homing = false;
+    this.homing = 0;
     this.sewing = 0;
     this.grabIds = [];
     this.contact.reset();
@@ -2093,7 +2094,7 @@ export class Skirt {
     // (asked for once more while it is still being drawn together, it goes on as it was)
     const sewing = this.damaged ? SEW_TIME : this.sewing;
     this.restore(this.snap0, true);
-    this.homing = true;
+    this.homing = 2;
     this.sewing = sewing;
   }
 
