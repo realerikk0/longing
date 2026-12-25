@@ -184,6 +184,8 @@ export class Hosiery {
   private awakeAge = 0;
   /** how much of the mend is done, 0..1 (0: nothing is being mended) */
   private mendT = 0;
+  /** the tights as they are with nothing torn and nothing pulled out of its place */
+  private readonly snap0: HosSnapshot;
   /** what it closes: the cells of every hole, how deep in the hole each of them lies, and how deep the hole is (planMend) */
   private holes: { cells: number[]; deep: number[]; most: number }[] = [];
   /** the cells that are whole, but had been pulled away from where they belong when it began */
@@ -231,6 +233,8 @@ export class Hosiery {
   evPanX = 0;
   /** set when the fabric was damaged during the current step */
   evDamaged = false;
+  /** set when the current step was the last of a mend */
+  evMended = false;
 
   constructor(private body: BodyMesh) {
     const n = (this.n = body.n);
@@ -389,6 +393,7 @@ export class Hosiery {
     this.followSkin();
     this.updateStretch(3);
     this.updateTextures();
+    this.snap0 = this.snapshot();
   }
 
   // ------------------------------------------------------------- helpers
@@ -532,7 +537,7 @@ export class Hosiery {
   step(dt: number, moved = true) {
     this.evStrain = 0;
     this.evSlide = 0;
-    this.evDamaged = false;
+    this.evDamaged = this.evMended = false;
     this.bPrev.set(this.pos);
     this.followSkin();
     const busy = moved || this.nAwake > 0 || this.mendT > 0 || this.texDirty;
@@ -1320,6 +1325,8 @@ export class Hosiery {
 
   // ---------------------------------------------------------- undo / mend
   snapshot(): HosSnapshot {
+    // (while they are mended, they are kept as they will be then)
+    if (this.mendT > 0) return this.snap0;
     // The other leg may still be springing back. Only the copy needs skin-relative offsets.
     const off = this.off.slice(), hasOff = this.hasOff.slice(), awake = this.awakeList.slice(0, this.nAwake);
     for (const v of awake) if (this.awake[v]) this.storeOffsets(v, off, hasOff);
@@ -1330,6 +1337,8 @@ export class Hosiery {
   }
 
   restore(s: HosSnapshot) {
+    // (while they are mended, they are on their way there, and go on closing)
+    if (s === this.snap0 && this.mendT > 0) return;
     this.release();
     this.evSnap = 0;
     this.awake.fill(0); this.w.fill(0);
@@ -1443,6 +1452,7 @@ export class Hosiery {
     this.texDirty = this.laddersDirty = true;
     if (this.mendT >= 1) {
       this.mendT = 0;
+      this.evMended = true;
       this.integ.fill(1);
       this.ladder.fill(0);
       this.ladders.fill(0);

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { BufferAttribute, BufferGeometry, Vector3 } from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 import { describe, expect, it } from 'vitest';
@@ -206,6 +207,57 @@ describe('mending the tights', () => {
     let most = 0;
     for (let u = 0; u < h.n; u++) most = Math.max(most, Math.hypot(h.pos[3 * u] - lay[3 * u], h.pos[3 * u + 1] - lay[3 * u + 1], h.pos[3 * u + 2] - lay[3 * u + 2]));
     expect(most).toBeLessThan(0.001);
+  });
+
+  // The page looked at its buttons again 1.1 s after the mend began, by the clock: on a slow machine, or while nobody was looking at
+  // the page, the holes were not closed by then, and there was something to mend for good.
+  it('says when it is over, for the page to look at its buttons', () => {
+    const h = new Hosiery(body), told: boolean[] = [];
+    h.punch(0, 20, 110, 3);
+    rest(h);
+    expect(h.evMended).toBe(false);
+    h.mend();
+    while (h['mendT'] > 0) {
+      expect(h.damaged).toBe(true);
+      h.step(STEP, false);
+      told.push(h.evMended);
+    }
+    expect(h.damaged).toBe(false);
+    expect(told.indexOf(true)).toBe(told.length - 1);
+    h.step(STEP, false);
+    expect(h.evMended).toBe(false);
+    // (the page itself cannot be loaded without a browser: its words are looked at)
+    const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
+    expect(main).toMatch(/\n  if \(hos\.evMended\) refreshButtons\(\);/);
+    expect(main).not.toMatch(/setTimeout\(refreshButtons/);
+  });
+
+  // The skirt can be taken hold of while the tights are still closing, and what is kept then is what an undo brings back.
+  it('is not taken back by an undo of what is done while the holes close', () => {
+    const h = new Hosiery(body);
+    h.step(STEP, false);
+    const whole = seen(h);
+    h.punch(0, 20, 110, 3);
+    rest(h);
+    h.mend();
+    for (let i = 0; i < 20; i++) h.step(STEP, false);
+    // undone when they are closed, they stay closed
+    const kept = h.snapshot();
+    rest(h);
+    h.restore(kept);
+    rest(h);
+    expect(h.damaged).toBe(false);
+    expect(seen(h)).toEqual(whole);
+    // and undone at once, they go on closing: they are not closed all at once
+    h.punch(1, 12, 120, 2);
+    rest(h);
+    h.mend();
+    for (let i = 0; i < 20; i++) h.step(STEP, false);
+    h.restore(h.snapshot());
+    for (let i = 0; i < 20; i++) h.step(STEP, false);
+    expect(h.damaged).toBe(true);
+    rest(h);
+    expect(seen(h)).toEqual(whole);
   });
 });
 

@@ -569,7 +569,6 @@ const ui = new UI({
     hos.mend();
     skirt.mend();
     undoStack.length = 0;
-    setTimeout(refreshButtons, 1100);
     ui.setUndoEnabled(false);
   },
   setColor: (id) => {
@@ -820,6 +819,7 @@ function simulate() {
     pan: Math.max(-1, Math.min(1, proj.x)) * 0.7,
   });
   if (hos.evTears + hos.evLadder + skirt.evSplits > 0) ui.setMendEnabled(true);
+  if (hos.evMended) refreshButtons();
   hos.evTears = hos.evLadder = hos.evSnap = 0;
   skirt.evSplits = 0;
 }
