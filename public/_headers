@@ -1,0 +1,9 @@
+# What Cloudflare Pages is to say of the files it hands out.
+#
+# The name of everything vite puts under /assets carries a hash of what is in it: a file there never changes, what has
+# changed has another name. So a browser may keep it for good, and need not ask about it every few hours. (index.html,
+# which names them, and head-splat.json have no hash. They are not mentioned here, and are asked about every time.)
+#
+# What is not there must not be kept that long: assets/404.html sees to that.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable

@@ -55,6 +55,9 @@ const canvas = document.getElementById('stage') as HTMLCanvasElement;
 const stage = new Stage(canvas);
 const studio = new Studio(stage);
 const early = new Early(stage, studio);
+// (on a first visit the driver has all the shaders to compile, and the picture waits longer for those than for the
+// parts. Both at once would share the processors: so the workers let it go ahead)
+void early.half().finally(parts.work);
 // (the workers start only while the page stands still: from here on it is busy, and they would wait for a second)
 await parts.begun;
 await early.turn();

@@ -37,12 +37,44 @@ function saveShots(): Plugin {
   };
 }
 
+/**
+ * The built page starts the first of its workers (src/body/partWorker.ts) before its own script has come, and
+ * src/body/makeParts.ts goes on with that one and starts the others. So what they run is on its way along with the
+ * page's own script, and not only once that has come and runs: on a slow line that is a trip to the server and back.
+ * The others ask for the same file, and share what is on its way or in the browser's cache. The page's own scripts
+ * stand before it and are the more urgent ones to a browser: they come first.
+ *
+ * (A <link> that has the file loaded ahead would not do. To Safari what a worker asks for is another thing than what
+ * the page has asked for: it would load the file a second time, and the workers would have it no sooner.)
+ */
+function firstWorker(): { worker: Plugin; page: Plugin } {
+  let files: string[] = [];
+  return {
+    worker: {
+      name: 'longing-worker-files',
+      generateBundle(_, bundle) { files = Object.keys(bundle); },
+    },
+    page: {
+      name: 'longing-first-worker',
+      apply: 'build',
+      transformIndexHtml: {
+        order: 'post',
+        handler() {
+          if (files.length !== 1) this.error(`What the workers run has to be one file, for the page to have it on its way. It has been built into: ${files.join(', ') || 'none'}.`);
+          // (one that has failed by the time makeParts.ts looks for it is not to be waited for)
+          return [{ tag: 'script', children: `try{(__LONGING_WORKER__=new Worker("/${files[0]}",{type:"module",name:location.search})).onerror=()=>{__LONGING_WORKER__=null}}catch{}`, injectTo: 'head' }];
+        },
+      },
+    },
+  };
+}
+const first = firstWorker();
+
 export default defineConfig({
-  plugins: [saveShots()],
+  plugins: [saveShots(), first.page],
   server: { port: 5183, strictPort: true },
   build: { target: 'es2022', chunkSizeWarningLimit: 1500 },
-  // (the workers load what they build on only once they know which figure it is: src/body/partWorker.ts)
-  worker: { format: 'es' },
+  worker: { format: 'es', plugins: () => [first.worker] },
   test: {
     // Only the tests of this tree. Other checkouts of the project may lie below it (git worktrees
     // under .claude/worktrees and .worktrees), each with tests of its own, and those are not ours

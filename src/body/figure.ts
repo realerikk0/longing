@@ -36,14 +36,15 @@ export const PRESETS: Record<string, Knobs> = {
 };
 
 function pickKnobs(): Knobs {
-  const g = globalThis as { __LONGING_FIGURE__?: string | Partial<Knobs>; location?: { search?: string } };
+  const g = globalThis as { __LONGING_FIGURE__?: string | Partial<Knobs>; document?: unknown; location?: { search?: string }; name?: string };
   let k: Knobs = { ...PRESETS.default };
   const apply = (v: string | Partial<Knobs> | undefined | null) => {
     if (!v) return;
     if (typeof v === 'string') { if (PRESETS[v]) k = { ...PRESETS[v] }; } else k = { ...k, ...v };
   };
   apply(g.__LONGING_FIGURE__);
-  const q = g.location?.search;
+  // (a worker has an address of its own: what the page's asks for is its name, makeParts.ts)
+  const q = g.document ? g.location?.search : g.name;
   if (q) {
     const p = new URLSearchParams(q);
     apply(p.get('figure'));

@@ -1,7 +1,10 @@
 // Makes parts of the figure away from the page (prebuilt.ts). The figure is chosen by the address
-// of the page, which a worker does not have: it is told, before anything that is built on it loads.
+// of the page, which a worker does not have: it is given that as its name (makeParts.ts, figure.ts).
+//
+// All a worker needs is loaded with this file, and built into one. The page has it on its way before
+// its own script has come (vite.config.ts): another file would only be asked for once this one runs.
 
-import type { Knobs } from './figure';
+import { MAKE } from './parts';
 import type { PartName } from './prebuilt';
 
 /** the buffers of all arrays in what is handed over: they are moved, not copied */
@@ -12,12 +15,9 @@ function buffers(v: unknown, out: Set<ArrayBuffer> = new Set()): Set<ArrayBuffer
 }
 
 const page = self as unknown as { postMessage(m: unknown, t?: Transferable[]): void };
-self.onmessage = (e: MessageEvent<{ name: PartName; knobs: Knobs; apart: boolean }>) => {
-  (globalThis as { __LONGING_FIGURE__?: Knobs }).__LONGING_FIGURE__ = e.data.knobs;
-  import('./parts').then(({ MAKE }) => {
-    page.postMessage(null);
-    const part = MAKE[e.data.name](e.data.apart);
-    page.postMessage({ name: e.data.name, part }, [...buffers(part)]);
-    // (the page hears of an error in a worker, but not of a promise there that comes to nothing: it would wait for ever)
-  }).catch((why) => { setTimeout(() => { throw why; }); });
+self.onmessage = (e: MessageEvent<{ name: PartName; apart: boolean } | null>) => {
+  // (asked for no part it says that it is there, and so has all it needs)
+  if (!e.data) { page.postMessage(null); return; }
+  const { name, apart } = e.data, part = MAKE[name](apart);
+  page.postMessage({ name, part }, [...buffers(part)]);
 };
