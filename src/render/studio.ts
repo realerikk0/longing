@@ -167,14 +167,17 @@ const _v = new THREE.Vector3();
 
 export class Studio {
   private oven: { pmrem: THREE.PMREMGenerator; env: THREE.Scene } | null = null;
+  /** what the light of the room lies in, on the card */
+  private baked: THREE.WebGLRenderTarget | null = null;
 
   constructor(private stage: Stage) {
     patchShadowFilter();
     const { renderer, scene } = stage;
     // The browser may take the graphics card away from a page and give it back. three.js sends again what it was
     // handed, but this light was worked out on the card. (It is asked for from the first moment on: the page is
-    // still waiting for its parts when somebody opens it and looks at something else.)
-    stage.canvas.addEventListener('webglcontextrestored', () => this.light());
+    // still waiting for its parts when somebody opens it and looks at something else. What it was being made with
+    // then went with the card, too, and there is nothing left of it to free.)
+    stage.canvas.addEventListener('webglcontextrestored', () => { this.oven = this.baked = null; this.light(); });
     // Exposed for skin of its measured tone, which is darker than a painted mannequin's.
     renderer.toneMappingExposure = 1.5;
     const white = new THREE.Color(1, 1, 1);
@@ -198,8 +201,9 @@ export class Studio {
   light(asking = false) {
     const { renderer, scene } = this.stage;
     const { pmrem, env } = (this.oven ??= { pmrem: new THREE.PMREMGenerator(renderer), env: studioScene() });
-    scene.environment?.dispose();
-    scene.environment = pmrem.fromScene(env, 0.015, 0.1, 30, { position: CENTRE }).texture;
+    this.baked?.dispose();
+    this.baked = pmrem.fromScene(env, 0.015, 0.1, 30, { position: CENTRE });
+    scene.environment = this.baked.texture;
     scene.environmentIntensity = 1;
     if (asking) return;
     this.oven = null;
