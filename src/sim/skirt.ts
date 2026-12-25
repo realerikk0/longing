@@ -40,6 +40,11 @@ const HOOP_ROUND = 0.75, HOOP_FLAT = 0.5;
 // home is home only while the thighs stand to the pelvis as they stood when the skirt was
 // hung, to within HOME_STAND (metres, their turning counted at the arm WAKE_ARM).
 const HOME_BAR = 0.005, HOME_PACE = 0.015, HOME_MOST = 32, HOME_NEAR = 0.01, HOME_STAND = 0.02;
+// And a torn skirt is sewn together where it hangs, across gaps of up to half a metre. Its
+// threads would close them within a step, and what they fetch flies on: all of the skirt was
+// thrown up over the waist. So for SEW_TIME (seconds) no particle goes faster than SEW_MOST
+// (m/s; see slowly()): the widest gaps close in half a second then, and the hem stays down.
+const SEW_TIME = 0.9, SEW_MOST = 1;
 // The hand that holds the cloth does not go into the body (see reach()). It goes toward where it
 // is wanted HAND_PACE at a time (metres; HAND_MOST paces in a step at the most), and where a pace
 // takes it into the body it is put out again, HAND_OFF over it, which takes it along the body:
@@ -351,6 +356,8 @@ export class Skirt {
   private hungLegs = new Float64Array(24);
   /** mended, and not yet looked at for cloth the body bars from its place (see home()) */
   private homing = false;
+  /** mended, and for so long still being drawn together (seconds; see slowly()) */
+  private sewing = 0;
 
   constructor() {
     // the waist seam: evenly spaced along the outline of the body, so every pleat is as wide as the next
@@ -638,9 +645,11 @@ export class Skirt {
       this.hoop();
       if (lifted) this.clearBand(skel);
       if (folds) this.contact.solve(this.pos, this.prev, this.invM, s);
+      if (this.sewing > 0) this.slowly(h);
       this.collide(col, skel, s);
       if (this.nCand > 0 && s % 3 === 0) this.applyTears();
     }
+    this.sewing = Math.max(0, this.sewing - dt);
     this.finish(h, skel);
     this.updateDetached(dt);
     // hem speed for the rustle sound
@@ -762,6 +771,18 @@ export class Skirt {
       if (y1 < low) low = y1;
     }
     this.lowY = low;
+  }
+
+  /** while the mended skirt is drawn together (sewing): no particle goes further in a substep than SEW_MOST takes it, whatever fetches it. Only the body may push it further, for it has its say after. */
+  private slowly(h: number) {
+    const { pos, prev, n } = this, most = SEW_MOST * h;
+    for (let p = SU, o = SU * 3; p < n; p++, o += 3) {
+      const x = prev[o], y = prev[o + 1], z = prev[o + 2];
+      const dx = pos[o] - x, dy = pos[o + 1] - y, dz = pos[o + 2] - z, d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 <= most * most) continue;
+      const k = most / Math.sqrt(d2);
+      pos[o] = x + dx * k; pos[o + 1] = y + dy * k; pos[o + 2] = z + dz * k;
+    }
   }
 
   /**
@@ -1996,7 +2017,11 @@ export class Skirt {
     this.grabAt = [point[0], point[1], point[2]];
     this.kernHolds = this.kern !== null && this.kern.hold(this.grabIds, this.grabOff, this.grabBy);
     this.topoDirty = true;
-    if (this.grabIds.length > 0) this.wake();
+    if (this.grabIds.length > 0) {
+      this.wake();
+      // (a hand is not held back)
+      this.sewing = 0;
+    }
     return this.grabIds.length > 0;
   }
 
@@ -2052,6 +2077,7 @@ export class Skirt {
     this.loose.fill(0);
     this.slack.fill(0);
     this.homing = false;
+    this.sewing = 0;
     this.grabIds = [];
     this.contact.reset();
     this.topoDirty = true;
@@ -2064,8 +2090,11 @@ export class Skirt {
 
   /** sew everything back together */
   mend() {
+    // (asked for once more while it is still being drawn together, it goes on as it was)
+    const sewing = this.damaged ? SEW_TIME : this.sewing;
     this.restore(this.snap0, true);
     this.homing = true;
+    this.sewing = sewing;
   }
 
   get damaged(): boolean {

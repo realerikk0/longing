@@ -12,6 +12,7 @@
 // 5. Pulled away faster than its threads can give, the cloth does not burst: nothing of it goes on
 //    faster than SPEED_MOST (it used to end at a thousand metres a second).
 // 6. What is torn off goes on no faster than a rag may (RAG_MOST), however it was thrown.
+// 7. Mended, a torn skirt closes where it hangs: it is not thrown up by the threads that close it.
 
 import { describe, expect, it } from 'vitest';
 import { BufferAttribute, BufferGeometry, Matrix4 } from 'three';
@@ -564,5 +565,32 @@ describe('a skirt mended', () => {
     expect(slept).toBeGreaterThan(0);
     expect(rowsApart(s, never)).toBeLessThan(0.001);
     expect(strained(s)).toBeLessThan(1.3);
+  }, LONG);
+
+  it('closes where it hangs, and is not thrown up', () => {
+    // (It used to be sewn together within a step, and what the threads had fetched flew on: the hem came up to over the waist.)
+    const s = F.skirt(), never = F.skirt(), from = where(s, 28, 0);
+    expect(s.grab(from)).toBe(true);
+    F.go([s], 32, (i) => { const t = Math.min(1, (i + 1) / 24), k = t * t * (3 - 2 * t); s.moveGrab([from[0] + 0.45 * k, from[1] - 0.1 * k, from[2] + 0.15 * k]); });
+    s.release();
+    F.go([s], 150);
+    expect(s.damaged).toBe(true);
+    s.mend();
+    let up = 0, went = 0, closed = 0;
+    for (let i = 0; i < 180; i++) {
+      // (and the button pressed twice)
+      if (i === 3) s.mend();
+      const was = s.pos.slice(0, SU * SV * 3);
+      F.go([s, never], 1);
+      for (let o = SU * 3; o < SU * SV * 3; o += 3) {
+        up = Math.max(up, s.pos[o + 1] - never.pos[o + 1]);
+        went = Math.max(went, Math.hypot(s.pos[o] - was[o], s.pos[o + 1] - was[o + 1], s.pos[o + 2] - was[o + 2]));
+      }
+      if (strained(s) > 1.3) closed = i + 1;
+    }
+    expect(up).toBeLessThan(0.08);
+    expect(went).toBeLessThan(0.02);
+    expect(closed).toBeLessThan(20);
+    expect(rowsApart(s, never)).toBeLessThan(0.005);
   }, LONG);
 });
