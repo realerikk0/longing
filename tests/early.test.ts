@@ -74,6 +74,42 @@ it('all programs are asked for at once, drawn with when they are there, and foun
   expect(programs.filter((p) => !had.includes(p)).map((p) => p.name)).toEqual([]);
 });
 
+it('the workers are let go ahead when half of them are compiled, and need not wait long for that', async () => {
+  const turn = () => new Promise((ok) => { setTimeout(ok, 30); });
+  const { is, programs, early } = open(), start = early(), half = Math.ceil(programs.length / 2);
+  /** the first so many of them are there */
+  const there = (n: number) => { is.there = (p) => programs.findIndex((q) => q.program === p) < n; };
+  let free = false;
+  void start.half().then(() => { free = true; });
+  there(half - 1);
+  await turn();
+  expect(free).toBe(false);
+  there(half);
+  await turn();
+  expect(free).toBe(true);
+  // (a driver that has kept them since another visit holds nobody up, not even for a moment)
+  free = false;
+  void start.half().then(() => { free = true; });
+  await Promise.resolve();
+  expect(free).toBe(true);
+  // nor does one that takes for ever, or a card that is taken away
+  const slow = open(), start2 = slow.early(), since2 = performance.now(), now = vi.spyOn(performance, 'now');
+  free = false;
+  void start2.half().then(() => { free = true; });
+  now.mockReturnValue(since2 + 800);
+  await turn();
+  expect(free).toBe(false);
+  now.mockReturnValue(since2 + 1300);
+  await turn();
+  expect(free).toBe(true);
+  now.mockRestore();
+  const gone = open(), lost = gone.early();
+  gone.is.lost = true;
+  const since = performance.now();
+  await lost.half();
+  expect(performance.now() - since).toBeLessThan(500);
+});
+
 it('a card that is taken away is not waited for', async () => {
   const { is, stage, programs, early } = open();
   // (gone from the start: nothing is asked of it)

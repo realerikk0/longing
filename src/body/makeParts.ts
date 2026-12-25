@@ -1,13 +1,21 @@
 // Hands the parts that take long to workers (prebuilt.ts says why).
 
-import { KNOBS } from './figure';
 import { PARTS, type PartName, done } from './prebuilt';
 
 /** What to wait for some of the parts with: settled when all of those are there, or are known not to come. */
 export interface Parts {
   (...names: PartName[]): Promise<void>;
-  /** settled when the workers are at work (or after so long that the page had better go on): not one of them starts, nor loads what it needs, while the page is busy */
+  /** settled when the workers have all they need (or after so long that the page had better go on): not one of them starts, nor loads anything, while the page is busy */
   begun: Promise<unknown>;
+  /** has them set to work: until then they only get themselves ready */
+  work(): void;
+}
+
+/** the worker that the built page has started before this script had come (vite.config.ts): there is one at most, none in the dev server, and none any longer if it has failed */
+function started(): Worker | null {
+  const g = globalThis as { __LONGING_WORKER__?: Worker | null }, w = g.__LONGING_WORKER__ ?? null;
+  g.__LONGING_WORKER__ = null;
+  return w;
 }
 
 /**
@@ -15,7 +23,7 @@ export interface Parts {
  * last is still being made.)
  */
 export function makeParts(): Parts {
-  if (typeof Worker === 'undefined') return Object.assign(() => Promise.resolve(), { begun: Promise.resolve() });
+  if (typeof Worker === 'undefined') return Object.assign(() => Promise.resolve(), { begun: Promise.resolve(), work: () => {} });
   const left: PartName[] = [...PARTS];
   // (the longest part takes as long as five need for all of them: more would only take time from the page and from the driver, which has the shaders to compile)
   let crew = Math.min(5, Math.max(2, (navigator.hardwareConcurrency || 4) - 1));
@@ -23,20 +31,25 @@ export function makeParts(): Parts {
   const apart = crew > 4;
   const say = new Map<string, () => void>(), known = new Map(PARTS.map((name) => [name, new Promise<void>((ok) => { say.set(name, ok); })] as const));
   if (!apart) { left.splice(left.indexOf('hair.net'), 1); say.get('hair.net')!(); }
+  let work = () => {};
+  const told = new Promise<void>((ok) => { work = ok; });
   const hand = (begins: () => void) => {
-    let w: Worker | null = null, at: PartName | undefined;
+    let w: Worker | null = null, at: PartName | undefined, gone = false;
     // (what it was at does not come, and once nobody is left at work nothing else does)
-    const end = () => { w?.terminate(); begins(); if (at) say.get(at)!(); if (--crew === 0) for (const ok of say.values()) ok(); };
-    const next = () => { at = left.shift(); if (at) w!.postMessage({ name: at, knobs: KNOBS, apart }); else end(); };
-    try { w = new Worker(new URL('./partWorker.ts', import.meta.url), { type: 'module' }); } catch { end(); return; }
+    const end = () => { if (gone) return; gone = true; w?.terminate(); begins(); if (at) say.get(at)!(); if (--crew === 0) for (const ok of say.values()) ok(); };
+    // (one that has failed before there was anything to do takes nothing from the others)
+    const next = () => { if (gone) return; at = left.shift(); if (at) w!.postMessage({ name: at, apart }); else end(); };
+    // (its name is what the address of the page asks for: figure.ts)
+    try { w = started() ?? new Worker(new URL('./partWorker.ts', import.meta.url), { type: 'module', name: location.search }); } catch { end(); return; }
     w.onmessage = (e: MessageEvent<{ name: PartName; part: unknown } | null>) => {
-      // (before a part it lets the page know that it has all it needs)
       if (!e.data) { begins(); return; }
       done.set(e.data.name, e.data.part); say.get(e.data.name)!(); next();
     };
     w.onerror = w.onmessageerror = end;
-    next();
+    // (asked for no part it answers as soon as it has all it needs)
+    w.postMessage(null);
+    void told.then(next);
   };
   const all = Promise.all(Array.from({ length: crew }, () => new Promise<void>(hand)));
-  return Object.assign((...names: PartName[]) => Promise.all(names.map((name) => known.get(name))).then(() => undefined), { begun: Promise.race([all, new Promise((ok) => { setTimeout(ok, 200); })]) });
+  return Object.assign((...names: PartName[]) => Promise.all(names.map((name) => known.get(name))).then(() => undefined), { begun: Promise.race([all, new Promise((ok) => { setTimeout(ok, 200); })]), work });
 }
