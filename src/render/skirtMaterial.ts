@@ -41,7 +41,8 @@ const COLOR = /* glsl */ `
   // 15 mm cell), and across the centimetre the filter looks over (SHADOW_CRISP) one triangle's
   // plane runs under its neighbours: every other triangle stood in their shadow, a row of dark
   // teeth down the pleat. The cloth's own normal turns smoothly from corner to corner.
-  #ifdef SHADOW_PLANE
+  // (With the shadows switched off no lamp throws any: there is no filter then, and nothing to tell it.)
+  #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
   shadowPlaneSlope = -vShadowN.xy / (vShadowN.z < 0.0 ? min(vShadowN.z, -1e-5) : max(vShadowN.z, 1e-5));
   #endif
   // The right side of a panel faces out of the skirt (vFold.z 1) or, folded back under the pleat
@@ -232,7 +233,7 @@ if (aFold.x < 0.0 && aFold.z > 0.0 && vOut > 0.0) {
     frag('#include <opaque_fragment>', SHADE);
     sh.fragmentShader = cutLast(sh.fragmentShader);
   };
-  m.customProgramCacheKey = () => (band ? 'skirt-band-v16' : 'skirt-v16');
+  m.customProgramCacheKey = () => (band ? 'skirt-band-v17' : 'skirt-v17');
   return m;
 }
 
