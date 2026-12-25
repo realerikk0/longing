@@ -584,6 +584,12 @@ void main() {
 
 type Strands = THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
 
+/** what the hairs are drawn with: those of the mass, or (`soft`) the thin and the single ones, which lie softly over the picture */
+export const strandMaterial = (soft: boolean, uniforms: Record<string, THREE.IUniform> = {}) =>
+  new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide, uniforms, transparent: soft, depthWrite: !soft, defines: soft ? { SOFT: 1 } : {} });
+/** and what is there for its shadow alone */
+export const casterMaterial = () => new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide });
+
 export class HeadHair {
   /** the hairs, and the mass that casts their shadow */
   readonly mesh = new THREE.Group();
@@ -632,7 +638,7 @@ export class HeadHair {
     cast.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
     cast.setIndex(new THREE.BufferAttribute(this.indices, 1));
     // (it is there for its shadow alone)
-    this.caster = new THREE.Mesh(cast, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }));
+    this.caster = new THREE.Mesh(cast, casterMaterial());
     this.caster.castShadow = true;
     this.caster.frustumCulled = false;
 
@@ -708,7 +714,7 @@ export class HeadHair {
       g.setAttribute('aMore', new THREE.InstancedBufferAttribute(new Float32Array(list.flatMap((h) => [h[6], h[4], h[5]])), 3));
       litOf(list).forEach((a, i) => g.setAttribute(`aLit${i}`, a));
       g.setIndex(idx);
-      const m = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide, uniforms, transparent: soft, depthWrite: !soft, defines: soft ? { SOFT: 1 } : {} });
+      const m = strandMaterial(soft, uniforms);
       const mesh = new THREE.Mesh(g, m), single = list === lists.dark || list === lists.loose || list === lists.down;
       // (how wide the thinnest hair that is drawn can get before this one is left out all along itself)
       const goes = Float32Array.from(list, (h) => (WIDTH * h[4]) / h[6]);

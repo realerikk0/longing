@@ -315,14 +315,7 @@ class Probe {
 
   constructor(readonly kind: number, readonly width: number, readonly count: number, type: THREE.TextureDataType, readonly skyFar: number) {
     const h = Math.ceil(count / width);
-    this.targets = [0, 1].map(() => {
-      const t = new THREE.WebGLRenderTarget(width, h, {
-        count: 2, type, format: THREE.RGBAFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
-        depthBuffer: false, generateMipmaps: false,
-      });
-      for (const x of t.textures) x.colorSpace = THREE.NoColorSpace;
-      return t;
-    });
+    this.targets = [0, 1].map(() => rayTarget(width, h, type));
     const data = () => {
       const tex = new THREE.DataTexture(new Float32Array(width * h * 4), width, h, THREE.RGBAFormat, THREE.FloatType);
       tex.minFilter = tex.magFilter = THREE.NearestFilter;
@@ -380,6 +373,79 @@ class Probe {
   }
 }
 
+/** what an average over many rays is kept in (a half float cannot hold one over a hundred: the last ones would not move it) */
+export const rayType = (renderer: THREE.WebGLRenderer) => (renderer.extensions.has('EXT_color_buffer_float') ? THREE.FloatType : THREE.HalfFloatType);
+
+/** what the rays found, a pixel for every point that sends some, in two pictures at once */
+export function rayTarget(width: number, height: number, type: THREE.TextureDataType) {
+  const t = new THREE.WebGLRenderTarget(width, height, {
+    count: 2, type, format: THREE.RGBAFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
+    depthBuffer: false, generateMipmaps: false,
+  });
+  for (const x of t.textures) x.colorSpace = THREE.NoColorSpace;
+  return t;
+}
+
+/** what the skin and the floor read of the rays */
+export const rayUniforms = () => ({
+  uRt0: { value: null as THREE.Texture | null },
+  uRt1: { value: null as THREE.Texture | null },
+  uFloorRt: { value: null as THREE.Texture | null },
+  uRtW: { value: 0 },
+  uRtEven: { value: 0 },
+  uRtRings: { value: new THREE.Vector2() },
+  /** how dark the floor goes where the key's light does not reach it, and where the room's does not */
+  uFloorKey: { value: 0.28 },
+  uFloorSky: { value: 0.42 },
+});
+
+/** what sends the rays, and keeps what they find (`tree`: what they may run into) */
+export function rayMaterial(tree: Record<string, THREE.IUniform> = {}): THREE.ShaderMaterial {
+  const panel = (f: (o: THREE.Object3D, p: (typeof LIT)[number]) => THREE.Vector3) => LIT.map((p) => f(panelFrame(p), p));
+  return new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    uniforms: {
+      ...tree,
+      uPos: { value: null },
+      uNrm: { value: null },
+      uPrev0: { value: null },
+      uPrev1: { value: null },
+      uWidth: { value: RAY_W },
+      uCount: { value: 0 },
+      uKind: { value: 0 },
+      uSkyFar: { value: 2 },
+      uRounds: { value: 1 },
+      uSlice: { value: 0 },
+      uSlices: { value: 1 },
+      uCalm: { value: 1 << 30 },
+      uTick: { value: 0 },
+      uSlower: { value: 1 },
+      uFirst: { value: 0 },
+      uKeep: { value: 0 },
+      uFirstCalm: { value: 0 },
+      uKeepCalm: { value: 0 },
+      uHands: { value: new THREE.Vector2() },
+      uKeepHands: { value: 0 },
+      uEven: { value: 0 },
+      uPanC: { value: panel((o) => o.position.clone()) },
+      uPanX: { value: panel((o, p) => new THREE.Vector3().setFromMatrixColumn(o.matrixWorld, 0).normalize().multiplyScalar(p.w / 2)) },
+      uPanY: { value: panel((o, p) => new THREE.Vector3().setFromMatrixColumn(o.matrixWorld, 1).normalize().multiplyScalar(p.h / 2)) },
+      uLightScale: { value: SHADOW_SHARE },
+      uLampDir: { value: [0, 1, 2, 3].map(() => new THREE.Vector3(0, 1, 0)) },
+      uLampE: { value: [0, 1, 2, 3].map(() => new THREE.Vector3()) },
+      // (a softbox of radiance L and size w by h at a distance d gives L w h / d² to a surface
+      // turned to it; the walls give their radiance times pi, all round)
+      uPanD: { value: BOXES.map((p) => new THREE.Vector3(...p.dir).normalize()) },
+      uPanE: { value: BOXES.map((p) => new THREE.Vector3(...p.tint).multiplyScalar((p.power * p.w * p.h) / (p.dist * p.dist))) },
+      uRoomE: { value: new THREE.Vector3(0.5, 0.56, 0.62).multiplyScalar(Math.PI * ROOM.walls) },
+    },
+    vertexShader: 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: TRACE,
+    depthTest: false,
+    depthWrite: false,
+  });
+}
+
 /**
  * The rays. update() each picture, before anything is drawn: it finds out whether anything has
  * moved, and sends the next rays if the points want more.
@@ -391,17 +457,7 @@ class Probe {
  * to take (RAY_VERTEX). What the floor reads: uFloorRt, the sky (r) and the key (g) over the patch FLOOR.
  */
 export class Rays {
-  readonly uniforms = {
-    uRt0: { value: null as THREE.Texture | null },
-    uRt1: { value: null as THREE.Texture | null },
-    uFloorRt: { value: null as THREE.Texture | null },
-    uRtW: { value: 0 },
-    uRtEven: { value: 0 },
-    uRtRings: { value: new THREE.Vector2() },
-    /** how dark the floor goes where the key's light does not reach it, and where the room's does not */
-    uFloorKey: { value: 0.28 },
-    uFloorSky: { value: 0.42 },
-  };
+  readonly uniforms = rayUniforms();
   /** off: the skin and the floor go back to the guesses, and no rays are sent */
   private enabled = true;
   get on() { return this.enabled; }
@@ -449,8 +505,7 @@ export class Rays {
     private readonly skinNrm: Float32Array,
     private readonly parts: () => RayPart[],
   ) {
-    // (a half float cannot hold an average over a hundred rays: the last ones would not move it)
-    const type = renderer.extensions.has('EXT_color_buffer_float') ? THREE.FloatType : THREE.HalfFloatType;
+    const type = rayType(renderer);
     this.skin = new Probe(0, RAY_W, skinPos.length / 3, type, 0.8);
     // (on the floor, the figure as a whole hides little of the room: only what is near counts)
     this.floor = new Probe(1, FLOOR.n, FLOOR.n * FLOOR.n, type, 0.6);
@@ -466,49 +521,7 @@ export class Rays {
     }
     this.floor.pos.needsUpdate = this.floor.nrm.needsUpdate = true;
 
-    const panel = (f: (o: THREE.Object3D, p: (typeof LIT)[number]) => THREE.Vector3) => LIT.map((p) => f(panelFrame(p), p));
-    this.mat = new THREE.ShaderMaterial({
-      glslVersion: THREE.GLSL3,
-      uniforms: {
-        ...this.tree.uniforms,
-        uPos: { value: null },
-        uNrm: { value: null },
-        uPrev0: { value: null },
-        uPrev1: { value: null },
-        uWidth: { value: RAY_W },
-        uCount: { value: 0 },
-        uKind: { value: 0 },
-        uSkyFar: { value: 2 },
-        uRounds: { value: 1 },
-        uSlice: { value: 0 },
-        uSlices: { value: 1 },
-        uCalm: { value: 1 << 30 },
-        uTick: { value: 0 },
-        uSlower: { value: 1 },
-        uFirst: { value: 0 },
-        uKeep: { value: 0 },
-        uFirstCalm: { value: 0 },
-        uKeepCalm: { value: 0 },
-        uHands: { value: new THREE.Vector2() },
-        uKeepHands: { value: 0 },
-        uEven: { value: 0 },
-        uPanC: { value: panel((o) => o.position.clone()) },
-        uPanX: { value: panel((o, p) => new THREE.Vector3().setFromMatrixColumn(o.matrixWorld, 0).normalize().multiplyScalar(p.w / 2)) },
-        uPanY: { value: panel((o, p) => new THREE.Vector3().setFromMatrixColumn(o.matrixWorld, 1).normalize().multiplyScalar(p.h / 2)) },
-        uLightScale: { value: SHADOW_SHARE },
-        uLampDir: { value: [0, 1, 2, 3].map(() => new THREE.Vector3(0, 1, 0)) },
-        uLampE: { value: [0, 1, 2, 3].map(() => new THREE.Vector3()) },
-        // (a softbox of radiance L and size w by h at a distance d gives L w h / d² to a surface
-        // turned to it; the walls give their radiance times pi, all round)
-        uPanD: { value: BOXES.map((p) => new THREE.Vector3(...p.dir).normalize()) },
-        uPanE: { value: BOXES.map((p) => new THREE.Vector3(...p.tint).multiplyScalar((p.power * p.w * p.h) / (p.dist * p.dist))) },
-        uRoomE: { value: new THREE.Vector3(0.5, 0.56, 0.62).multiplyScalar(Math.PI * ROOM.walls) },
-      },
-      vertexShader: 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }',
-      fragmentShader: TRACE,
-      depthTest: false,
-      depthWrite: false,
-    });
+    this.mat = rayMaterial(this.tree.uniforms);
     const tri = new THREE.BufferGeometry();
     tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
     const quad = new THREE.Mesh(tri, this.mat);
@@ -746,7 +759,7 @@ export class Rays {
  * touch and soft far from them, and the dark the feet keep from the room around them. (A patch
  * of the ShadowMaterial of the floor; the shadow map is for until the rays are in.)
  */
-export function rayFloor(material: THREE.ShadowMaterial, rays: Rays) {
+export function rayFloor(material: THREE.ShadowMaterial, rays: Pick<Rays, 'uniforms'>) {
   material.onBeforeCompile = (sh) => {
     const { uFloorRt, uRtW, uFloorKey, uFloorSky } = rays.uniforms;
     Object.assign(sh.uniforms, { uFloorRt, uRtW, uFloorKey, uFloorSky });

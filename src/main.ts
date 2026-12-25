@@ -23,6 +23,7 @@ import { Top } from './render/topMaterial';
 import { SU, Skirt, type SkirtSnapshot } from './sim/skirt';
 import { Hosiery, type HosSnapshot } from './sim/hosiery';
 import { Studio } from './render/studio';
+import { Early } from './render/early';
 import { SHARED, syncShared } from './render/shade';
 import { flatSkinDetail, flatSkinPigment, makeSkinDetail, makeSkinPigment } from './render/skinDetail';
 import { skinOpenness, skinRegions, skinTissue, toRender } from './render/skinRegions';
@@ -53,11 +54,16 @@ const parts = makeParts();
 const canvas = document.getElementById('stage') as HTMLCanvasElement;
 const stage = new Stage(canvas);
 const studio = new Studio(stage);
+const early = new Early(stage, studio);
+// (the workers start only while the page stands still: from here on it is busy, and they would wait for a second)
+await parts.begun;
+await early.turn();
 const cam = new OrbitCam(stage.camera);
 const audio = new AudioEngine();
 
 // ------------------------------------------------------------------ body
 const body = new BodyMesh();
+await early.turn();
 const skel = new Skeleton();
 const collider = new BodyCollider();
 collider.bind(skel.o, skel.R, skel.restO);
@@ -84,6 +90,7 @@ const carriage = new Carriage(rig);
 const skirt = new Skirt();
 skirt.skin = body;
 skirt.settle(collider, skel);
+await early.turn();
 // where the skirt hangs, for the shading of what is under it
 skirt.updateSpan();
 const waistband = makeWaistband();
@@ -93,6 +100,7 @@ const regions = skinRegions(body), tissue = skinTissue(body);
 // the eyes: set in the head, they look at whoever looks, and blink while the figure stirs
 const eyes = new Eyes();
 stage.scene.add(eyes.group);
+const drawn = early.done();
 await parts('skin.head', 'skin.chest', 'skin.hands', 'under');
 const bare = skinNet();
 const upper = new Skinned(bare);
@@ -905,6 +913,7 @@ function frame(now: number) {
   if (more) ask();
   else audio.rest(true);
 }
+await drawn;
 stir();
 window.addEventListener('resize', () => { stage.resize(); wake(); });
 // (the next frame draws the first picture)

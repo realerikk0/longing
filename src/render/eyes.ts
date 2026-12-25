@@ -172,7 +172,7 @@ interface EyeUniforms {
   /** from that to the eye's own frame: z the way it looks */
   uGaze: { value: THREE.Matrix3 };
 }
-function eyeMaterial(uniforms: EyeUniforms) {
+export function eyeMaterial(uniforms: EyeUniforms) {
   const m = new THREE.MeshPhysicalMaterial({ color: '#ffffff', roughness: 1, metalness: 0, specularIntensity: 0, envMapIntensity: 1 });
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uniforms);

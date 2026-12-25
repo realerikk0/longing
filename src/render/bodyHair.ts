@@ -331,6 +331,24 @@ void main() {
 }
 `;
 
+/** what the down is drawn with */
+export function downMaterial(uniforms: Record<string, THREE.IUniform> = {}): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: VERT,
+    fragmentShader: FRAG,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    // (the colour comes multiplied by how much of the pixel the hair covers)
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneMinusSrcAlphaFactor,
+    blendSrcAlpha: THREE.ZeroFactor,
+    blendDstAlpha: THREE.OneFactor,
+  });
+}
+
 export class BodyHair {
   readonly mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
   /** hairs in all */
@@ -463,20 +481,7 @@ export class BodyHair {
       uLampE: { value: [0, 1, 2, 3].map(() => new THREE.Vector3()) },
       uAmbient: { value: amb },
     };
-    const mat = new THREE.ShaderMaterial({
-      uniforms: this.uniforms,
-      vertexShader: VERT,
-      fragmentShader: FRAG,
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      // (the colour comes multiplied by how much of the pixel the hair covers)
-      blending: THREE.CustomBlending,
-      blendSrc: THREE.OneFactor,
-      blendDst: THREE.OneMinusSrcAlphaFactor,
-      blendSrcAlpha: THREE.ZeroFactor,
-      blendDstAlpha: THREE.OneFactor,
-    });
+    const mat = downMaterial(this.uniforms);
     this.mesh = new THREE.Mesh(geo, mat);
     this.mesh.frustumCulled = false;
     // after the tights: a hair that stands in a hole stands over the knit beside it

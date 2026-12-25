@@ -11,11 +11,13 @@ function buffers(v: unknown, out: Set<ArrayBuffer> = new Set()): Set<ArrayBuffer
   return out;
 }
 
+const page = self as unknown as { postMessage(m: unknown, t?: Transferable[]): void };
 self.onmessage = (e: MessageEvent<{ name: PartName; knobs: Knobs; apart: boolean }>) => {
   (globalThis as { __LONGING_FIGURE__?: Knobs }).__LONGING_FIGURE__ = e.data.knobs;
   import('./parts').then(({ MAKE }) => {
+    page.postMessage(null);
     const part = MAKE[e.data.name](e.data.apart);
-    (self as unknown as { postMessage(m: unknown, t: Transferable[]): void }).postMessage({ name: e.data.name, part }, [...buffers(part)]);
+    page.postMessage({ name: e.data.name, part }, [...buffers(part)]);
     // (the page hears of an error in a worker, but not of a promise there that comes to nothing: it would wait for ever)
   }).catch((why) => { setTimeout(() => { throw why; }); });
 };

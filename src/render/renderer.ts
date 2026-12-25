@@ -72,9 +72,10 @@ export class Stage {
   key: THREE.DirectionalLight;
   /** the floor: it shows nothing of itself, only the shadows on it */
   floor: THREE.Mesh<THREE.PlaneGeometry, THREE.ShadowMaterial>;
-  private bg: THREE.ShaderMaterial;
+  readonly bg: THREE.ShaderMaterial;
   /** the scene is drawn into a picture of linear light first, and onto the canvas from there */
   private linear: boolean;
+  private readonly output: ReturnType<typeof sceneOutput>;
 
   constructor(public canvas: HTMLCanvasElement) {
     // Request MSAA only on the scene target. The canvas receives one full-screen
@@ -83,7 +84,7 @@ export class Stage {
       alpha: false, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: true,
     });
     if (!context) throw new Error('WebGL 2 is required');
-    const output = sceneOutput(context), renderer = new THREE.WebGLRenderer({ canvas, context, ...output });
+    const output = this.output = sceneOutput(context), renderer = new THREE.WebGLRenderer({ canvas, context, ...output });
     this.linear = output.outputBufferType !== THREE.UnsignedByteType;
     this.renderer = renderer;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -186,6 +187,13 @@ export class Stage {
     r.compile(this.scene, this.camera);
     r.setRenderTarget(null);
     into?.dispose();
+  }
+
+  /** a picture of one pixel, of the kind the scene is drawn into (null: that is the canvas itself) */
+  sample(): THREE.WebGLRenderTarget | null {
+    if (!this.linear) return null;
+    const { outputBufferType: type, antialias } = this.output;
+    return new THREE.WebGLRenderTarget(1, 1, { type, samples: antialias ? 4 : 0, storeMultisampledDepthBuffer: false, resolveDepthBuffer: false });
   }
 
   render() {

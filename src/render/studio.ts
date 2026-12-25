@@ -165,10 +165,11 @@ const _m = new THREE.Matrix4();
 const _v = new THREE.Vector3();
 
 export class Studio {
+  private oven: { pmrem: THREE.PMREMGenerator; env: THREE.Scene } | null = null;
+
   constructor(private stage: Stage) {
     patchShadowFilter();
     const { renderer, scene } = stage;
-    this.light();
     // The browser may take the graphics card away from a page and give it back. three.js sends again what it was
     // handed, but this light was worked out on the card. (It is asked for from the first moment on: the page is
     // still waiting for its parts when somebody opens it and looks at something else.)
@@ -193,13 +194,14 @@ export class Studio {
   }
 
   /** bake the softboxes and the room, as PANELS and ROOM describe them now, into what the materials reflect */
-  light() {
+  light(asking = false) {
     const { renderer, scene } = this.stage;
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const env = studioScene();
+    const { pmrem, env } = (this.oven ??= { pmrem: new THREE.PMREMGenerator(renderer), env: studioScene() });
     scene.environment?.dispose();
     scene.environment = pmrem.fromScene(env, 0.015, 0.1, 30, { position: CENTRE }).texture;
     scene.environmentIntensity = 1;
+    if (asking) return;
+    this.oven = null;
     pmrem.dispose();
     env.traverse((o) => {
       const m = o as THREE.Mesh;

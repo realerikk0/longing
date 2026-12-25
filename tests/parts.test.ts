@@ -26,7 +26,9 @@ describe('parts made away from the page', () => {
   });
   it('without workers nothing is waited for', async () => {
     expect(typeof Worker).toBe('undefined');
-    await makeParts()(...PARTS);
+    const parts = makeParts();
+    await parts.begun;
+    await parts(...PARTS);
     expect(done.size).toBe(0);
   });
   it('each can be waited for by its name, and none for ever', async () => {
@@ -48,6 +50,16 @@ describe('parts made away from the page', () => {
     expect(crew.map((w) => w.at)).toEqual(rest.slice(0, 2));
     expect(crew[0].apart).toBe(false);
     await parts('hair.net');
+    // the page hears when both of them have what they need, and what they are at goes on
+    let begun = false;
+    void parts.begun.then(() => { begun = true; });
+    crew[0].onmessage({ data: null });
+    await turn();
+    expect(begun).toBe(false);
+    crew[1].onmessage({ data: null });
+    await turn();
+    expect(begun).toBe(true);
+    expect(crew.map((w) => w.at)).toEqual(rest.slice(0, 2));
     for (const p of rest) void parts(p).then(() => { heard.push(p); });
     // one hands over what it has made while the other is still at the part that takes longest
     crew[1].onmessage({ data: { name: rest[1], part: 1 } });
@@ -68,24 +80,28 @@ describe('parts made away from the page', () => {
     await parts(...PARTS);
     expect([...done.keys()]).toEqual([rest[1], rest[0]]);
     done.clear();
-    // where there are many each has a part of its own at once
+    // where there are many no more than five are put to work
     crew.length = 0;
     vi.stubGlobal('navigator', { hardwareConcurrency: 16 });
     makeParts();
-    expect(crew.map((w) => w.at)).toEqual([...PARTS]);
+    expect(crew.map((w) => w.at)).toEqual(PARTS.slice(0, 5));
     expect(crew[0].apart).toBe(true);
     // and where none can be made nothing is waited for either
     vi.stubGlobal('Worker', class { constructor() { throw new Error('no workers here'); } });
-    await makeParts()(...PARTS);
+    const none = makeParts();
+    await none.begun;
+    await none(...PARTS);
     vi.unstubAllGlobals();
   });
   it('a worker hands over what it has made, and one that cannot says so in a way the page hears', async () => {
-    const sent: { name: string; part: unknown }[] = [], w = { postMessage: (m: { name: string; part: unknown }) => { sent.push(m); }, onmessage: (_: unknown) => {} };
+    let begun = 0;
+    const sent: { name: string; part: unknown }[] = [], w = { postMessage: (m: { name: string; part: unknown } | null) => { if (m) sent.push(m); else if (!sent.length) begun++; }, onmessage: (_: unknown) => {} };
     vi.stubGlobal('self', w);
     vi.useFakeTimers();
     await import('../src/body/partWorker');
     w.onmessage({ data: { name: 'skin.hands', knobs: KNOBS } });
     await vi.dynamicImportSettled();
+    expect(begun).toBe(1);
     expect(sent.map((m) => m.name)).toEqual(['skin.hands']);
     same((sent[0].part as NetMesh).pos, (MAKE['skin.hands']() as NetMesh).pos);
     // (which figure it is it knows only from the page)
