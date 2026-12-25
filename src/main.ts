@@ -569,6 +569,8 @@ const ui = new UI({
     hos.mend();
     skirt.mend();
     undoStack.length = 0;
+    // (nor is there anything to take back of what a hand is at: the cloth has slipped out of it)
+    pending = null;
     ui.setUndoEnabled(false);
   },
   setColor: (id) => {

@@ -258,6 +258,9 @@ describe('mending the tights', () => {
     expect(h.damaged).toBe(true);
     rest(h);
     expect(seen(h)).toEqual(whole);
+    // Nor by what was kept for a hand that had hold of the cloth when the mend was asked for (from the keyboard).
+    const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
+    expect(main).toMatch(/\n    undoStack\.length = 0;\n(?: +\/\/.*\n)* +pending = null;\n/);
   });
 });
 
