@@ -6,6 +6,22 @@
     <title>Sheer · 蝉翼</title>
     <style>
       /*
+       * The window is the page's own from the first moment on. Two fingers in it move the camera of the studio, and
+       * must not enlarge the page before the script has come (not every browser heeds the tag above): once the script
+       * is there every touch is its own, and nothing would bring the page back to its size.
+       */
+      :root { color-scheme: dark; }
+      html, body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #22313b;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+
+      /*
        * What is seen while the page makes its parts: the backdrop of the studio, as the stage paints it (BG_FRAG in
        * render/renderer.ts; tests/opening.test.ts holds this to it). It lies over all the rest, for a canvas that
        * nothing has been drawn on yet is black (in Safari one sees through it). With the first picture it fades, and

@@ -50,6 +50,8 @@ interface Part {
 
 export class Early {
   private trials: Trial[] = [];
+  /** the one that is not for its programs alone: with it the light of the room is baked */
+  private light: Trial | null = null;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly gl: WebGL2RenderingContext;
   private readonly camera = new THREE.PerspectiveCamera();
@@ -62,7 +64,7 @@ export class Early {
     stage.canvas.addEventListener('webglcontextlost', () => { this.trials = []; });
     // a room that is lit as the studio is, with next to no shadow maps, and one for what no light falls on
     const room = new THREE.Scene(), dark = new THREE.Scene();
-    this.add((asking) => { studio.light(asking); room.environment = stage.scene.environment; });
+    this.light = this.add((asking) => { studio.light(asking); room.environment = stage.scene.environment; });
     for (const o of stage.scene.children) if (o instanceof THREE.DirectionalLight) {
       const lamp = o.clone();
       lamp.shadow.mapSize.set(4, 4);
@@ -174,5 +176,7 @@ export class Early {
   async done() {
     const until = performance.now() + 20000;
     while (this.trials.length && performance.now() < until) await this.turn(4);
+    // (the first picture asks for programs, but nothing after this would bake the light)
+    if (this.trials.some((t) => t === this.light)) this.light!.draw();
   }
 }

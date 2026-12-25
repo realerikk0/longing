@@ -5,7 +5,6 @@
  * as a title on a scroll.
  */
 :root {
-  color-scheme: dark;
   --ink: #ece7df;
   --ink-dim: rgba(236, 231, 223, 0.58);
   --ink-faint: rgba(236, 231, 223, 0.32);
@@ -22,17 +21,11 @@
 
 * { box-sizing: border-box; }
 
+/* (what the window needs before the script is there stands in index.html) */
 html, body {
-  margin: 0;
-  height: 100%;
-  overflow: hidden;
-  background: #22313b;
   color: var(--ink);
   font-family: var(--sans);
   -webkit-font-smoothing: antialiased;
-  user-select: none;
-  -webkit-user-select: none;
-  touch-action: none;
 }
 
 #stage {

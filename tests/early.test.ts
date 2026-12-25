@@ -39,7 +39,7 @@ function card() {
 
 beforeAll(() => { vi.stubGlobal('window', { devicePixelRatio: 1 }); });
 afterAll(() => { vi.unstubAllGlobals(); });
-const open = () => { const { is, canvas } = card(), stage = new Stage(canvas); return { is, stage, programs: stage.renderer.info.programs!, early: () => new Early(stage, new Studio(stage)) }; };
+const open = () => { const { is, canvas } = card(), stage = new Stage(canvas), studio = new Studio(stage); return { is, stage, studio, programs: stage.renderer.info.programs!, early: () => new Early(stage, studio) }; };
 
 it('all programs are asked for at once, drawn with when they are there, and found again by the parts', async () => {
   const { is, stage, programs, early } = open(), start = early(), asked = programs.length;
@@ -82,16 +82,34 @@ it('a card that is taken away is not waited for', async () => {
   expect(programs).toHaveLength(0);
   // (taken away and given back again at once: what was asked for before never comes)
   is.lost = false;
-  const start = early();
+  const bake = vi.spyOn(THREE.PMREMGenerator.prototype, 'fromScene'), start = early();
   stage.canvas.dispatchEvent(new Event('webglcontextlost'));
   await start.done();
   expect(is.drawn).toBe(0);
+  // (once it is back the light of the room is baked, with nothing that went with the card)
+  stage.canvas.dispatchEvent(new Event('webglcontextrestored'));
+  expect(is.drawn).toBeGreaterThan(0);
+  expect(bake).toHaveBeenCalledTimes(2);
+  expect(bake.mock.contexts[1]).not.toBe(bake.mock.contexts[0]);
+  bake.mockRestore();
 });
 
-it('nor one that never says that they are there', async () => {
-  const { is, early } = open(), late = early().done(), now = vi.spyOn(performance, 'now');
+it('nor one that never says that they are there, but the light of the room is baked all the same', async () => {
+  const light = vi.spyOn(Studio.prototype, 'light'), { is, early } = open(), late = early().done(), now = vi.spyOn(performance, 'now');
+  expect(light.mock.calls).toEqual([[true]]);
   now.mockReturnValue(performance.now() + 30000);
   await late;
   now.mockRestore();
-  expect(is.drawn).toBe(0);
+  expect(light.mock.calls).toEqual([[true], [false]]);
+  expect(is.drawn).toBeGreaterThan(0);
+  light.mockRestore();
+});
+
+it('of the light that is baked only the last stays on the card', () => {
+  const { stage, studio } = open(), kept = () => stage.renderer.info.memory.textures;
+  studio.light();
+  const one = kept();
+  studio.light(true);
+  studio.light();
+  expect(kept()).toBe(one);
 });
