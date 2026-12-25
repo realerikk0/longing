@@ -328,6 +328,12 @@ const SKIN_NORMAL = /* glsl */ `
 {
   skN = nonPerturbedNormal;
 ${SKIN_DEFORM}
+  // (At the edge of a triangle there can be next to no way from one pixel to the next: the skin in a
+  // hole stood up there like a wall, as one white dot. It rises by four tenths of a millimetre in three.)
+  if (skBulge != vec2(0.0)) {
+    vec3 r1 = cross(sY, skN), r2 = cross(skN, sX);
+    skBulge *= min(1.0, 0.14 * abs(dot(sX, r1)) / max(length(skBulge.x * r1 + skBulge.y * r2), 1e-15));
+  }
   normal = tiltBy(normalize(normal - gMicro - gMeso), skBulge);
   // Light that comes out of the skin has spread under it over a millimetre or more: the
   // furrows and pores, a tenth of that, are all but gone from it. Only the gloss on top shows them.

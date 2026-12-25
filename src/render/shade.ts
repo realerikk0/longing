@@ -360,9 +360,8 @@ vec4 knitAt(vec2 uv, float side, float stretch, vec3 rest, float lay) {
   // to it; from near by, the stitches around the pixel are there or not, and the outline runs
   // between those that are and those that are not.
   float level = dmg.r + hem * (0.5 - KNIT_EDGE + 0.07 * knitWob(kf - 0.5, side));
-  // (from afar: as steep across the outline as it is from one stitch to the next. What is more than
-  // whole lies the further inside of it, and is no more edge than the knit away from the hole.)
-  float whole = clamp(0.5 + 6.0 * (level - 0.5), 0.0, 1.0 + 7.0 * dmg.a), slope = 0.96 * fw.x + 0.75 * fw.y, sideways = 0.0;
+  // (from afar: as steep across the outline as it is from one stitch to the next)
+  float whole = clamp(0.5 + 6.0 * (level - 0.5), 0.0, 1.0), slope = 0.96 * fw.x + 0.75 * fw.y, sideways = 0.0;
   if (fq > 0.0) {
     vec2 p = kf - 0.5, i0 = floor(p), t = p - i0;
     vec2 u0 = uv + (i0 + 0.5 - kf) * unit;
@@ -377,9 +376,11 @@ vec4 knitAt(vec2 uv, float side, float stretch, vec3 rest, float lay) {
     // how much the outline here is the side of a hole, not its top or bottom
     sideways = fq * abs(gs.x) / (abs(gs.x) + 1.7 * abs(gs.y) + 1e-4);
   }
-  knitInteg = min(whole, 1.0);
-  // how much of the pixel is knit
-  float edge = clamp((whole - 0.5) / max(slope, 1e-4) + 0.5, 0.0, 1.0);
+  knitInteg = whole;
+  // How much of the pixel is knit: the outline is as wide as a pixel. (But no wider than from one stitch
+  // to the next, where a pixel takes in more than that: or no hole would be open, and no knit beside
+  // one whole, however far from the outline.)
+  float edge = clamp((whole - 0.5) / clamp(slope, 1e-4, 1.0) + 0.5, 0.0, 1.0);
   float ends = edge < 1.0 && fq > 0.0 ? 0.95 * fq * hem * knitEnds(kf, fw.y, dmg.r + 0.5 - KNIT_EDGE, side) : 0.0;
   if (edge <= 0.0) return vec4(ends > 0.0 ? -log(1.0 - ends) : 0.0, 0.0, 1.0, nz);
 

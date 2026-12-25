@@ -3,6 +3,7 @@ import { MeshBVH } from 'three-mesh-bvh';
 import { describe, expect, it } from 'vitest';
 import { BodyMesh, J_FAN, NU } from '../src/body/bodyMesh';
 import { Skeleton } from '../src/body/skeleton';
+import { KNIT_PARS } from '../src/render/shade';
 import { Hosiery, KNIT_EDGE } from '../src/sim/hosiery';
 
 const body = new BodyMesh();
@@ -205,5 +206,28 @@ describe('mending the tights', () => {
     let most = 0;
     for (let u = 0; u < h.n; u++) most = Math.max(most, Math.hypot(h.pos[3 * u] - lay[3 * u], h.pos[3 * u + 1] - lay[3 * u + 1], h.pos[3 * u + 2] - lay[3 * u + 2]));
     expect(most).toBeLessThan(0.001);
+  });
+});
+
+describe('a hole seen from afar', () => {
+  /** How much of a pixel the knit covers that is `level` whole (the outline of a hole is at 0.5), where the pixel takes in so many wales and courses: by the words of the shader (knitAt in render/shade.ts). */
+  const covers = (() => {
+    const says = (name: string) => new RegExp(`[ ,]${name} = (.+?)(?:;|, \\w+ = )`).exec(KNIT_PARS.slice(KNIT_PARS.indexOf('float level = dmg.r')))![1];
+    const work = new Function('level', 'fw', 'dmg', 'clamp', 'max', 'min', `const slope = ${says('slope')}, whole = ${says('whole')}; return ${says('edge')};`);
+    return (level: number, wales: number, courses: number): number => work(level, { x: wales, y: courses }, { a: 0 }, (x: number, a: number, b: number) => Math.min(b, Math.max(a, x)), Math.max, Math.min);
+  })();
+
+  // A pixel that takes in several stitches was reckoned to stand on the outline wherever it was: a third of the knit
+  // was drawn all over a hole, and a fifth was missing from the whole knit beside it.
+  it('has nothing of the knit left in it, and none missing beside it', () => {
+    // (from the cell next to a hole, or gone, on: the unevenness of the outline is 0.07 either way)
+    for (const [wales, courses] of [[0.1, 0.05], [0.6, 0.4], [1.5, 1], [3, 2], [6, 4]]) {
+      const where = `${wales} wales and ${courses} courses to a pixel`;
+      expect(covers(1.5 - KNIT_EDGE, wales, courses), where).toBe(1);
+      expect(covers(0.57, wales, courses), where).toBeGreaterThan(0.9);
+      expect(covers(0.5, wales, courses), where).toBeCloseTo(0.5, 5);
+      expect(covers(0.4, wales, courses), where).toBe(0);
+      expect(covers(0.5 - KNIT_EDGE, wales, courses), where).toBe(0);
+    }
   });
 });
