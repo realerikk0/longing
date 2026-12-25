@@ -40,6 +40,12 @@ import { BodyHair } from './render/bodyHair';
 import { Pointer } from './interact/pointer';
 import { AudioEngine } from './audio/audio';
 import { UI } from './ui/ui';
+import css from './ui/ui.css?inline';
+
+// (the page itself has only what it shows until there is a picture: index.html)
+const styles = document.head.appendChild(document.createElement('style'));
+styles.textContent = css;
+import.meta.hot?.accept('./ui/ui.css?inline', (now) => { styles.textContent = now?.default; });
 
 const STEP = 1 / 60;
 // (what takes long goes to the workers first, and is waited for where it is wanted)
