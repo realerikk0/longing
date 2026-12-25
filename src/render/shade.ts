@@ -360,9 +360,8 @@ vec4 knitAt(vec2 uv, float side, float stretch, vec3 rest, float lay) {
   // to it; from near by, the stitches around the pixel are there or not, and the outline runs
   // between those that are and those that are not.
   float level = dmg.r + hem * (0.5 - KNIT_EDGE + 0.07 * knitWob(kf - 0.5, side));
-  // (from afar: as steep across the outline as it is from one stitch to the next. What is more than
-  // whole lies the further inside of it, and is no more edge than the knit away from the hole.)
-  float whole = clamp(0.5 + 6.0 * (level - 0.5), 0.0, 1.0 + 7.0 * dmg.a), slope = 0.96 * fw.x + 0.75 * fw.y, sideways = 0.0;
+  // (from afar: as steep across the outline as it is from one stitch to the next)
+  float whole = clamp(0.5 + 6.0 * (level - 0.5), 0.0, 1.0), slope = 0.96 * fw.x + 0.75 * fw.y, sideways = 0.0;
   if (fq > 0.0) {
     vec2 p = kf - 0.5, i0 = floor(p), t = p - i0;
     vec2 u0 = uv + (i0 + 0.5 - kf) * unit;
@@ -377,9 +376,11 @@ vec4 knitAt(vec2 uv, float side, float stretch, vec3 rest, float lay) {
     // how much the outline here is the side of a hole, not its top or bottom
     sideways = fq * abs(gs.x) / (abs(gs.x) + 1.7 * abs(gs.y) + 1e-4);
   }
-  knitInteg = min(whole, 1.0);
-  // how much of the pixel is knit
-  float edge = clamp((whole - 0.5) / max(slope, 1e-4) + 0.5, 0.0, 1.0);
+  knitInteg = whole;
+  // How much of the pixel is knit: the outline is as wide as a pixel. (But no wider than from one stitch
+  // to the next, where a pixel takes in more than that: or no hole would be open, and no knit beside
+  // one whole, however far from the outline.)
+  float edge = clamp((whole - 0.5) / clamp(slope, 1e-4, 1.0) + 0.5, 0.0, 1.0);
   float ends = edge < 1.0 && fq > 0.0 ? 0.95 * fq * hem * knitEnds(kf, fw.y, dmg.r + 0.5 - KNIT_EDGE, side) : 0.0;
   if (edge <= 0.0) return vec4(ends > 0.0 ? -log(1.0 - ends) : 0.0, 0.0, 1.0, nz);
 
@@ -397,11 +398,20 @@ vec4 knitAt(vec2 uv, float side, float stretch, vec3 rest, float lay) {
   }
   float x = fract(kf.x), id = own.x, knot = 0.0;
   if (dmg.g > 0.0) {
-    // (three places across the pixel, so that a ladder narrower than a pixel does not flicker)
-    float span = min(fw.x, 3.0) / 3.0;
-    vec4 a = knitLadder(floor(kf.x - span), side, g.y), b = knitLadder(own.x, side, g.y), c = knitLadder(floor(kf.x + span), side, g.y);
-    lad = max(lad, (a.x + b.x + c.x) / 3.0);
-    knot = b.w;
+    // (each wale by the share of the pixel's width that it takes up: a ladder narrower than a pixel
+    // neither flickers nor breaks up into dots)
+    float wide = clamp(fw.x, 1e-3, 4.0), from = kf.x - 0.5 * wide, to = from + wide, run = 0.0;
+    vec4 b = vec4(0.0);
+    for (int k = 0; k < 5; k++) {
+      float at = floor(from) + float(k);
+      if (at >= to) break;
+      vec4 l = knitLadder(at, side, g.y);
+      run += l.x * (min(at + 1.0, to) - max(at, from));
+      if (at == own.x) b = l;
+    }
+    lad = max(lad, run / wide);
+    // (the stitch that holds its end is seen where a pixel tells stitches apart; from further off it would be a dark dot that comes and goes)
+    knot = b.w * fq;
     // (a ladder several wales wide is one ladder: its floats span it)
     if (b.x > 0.0) { x = (b.y + x) / b.z; id = own.x - b.y; }
   }
@@ -409,7 +419,8 @@ vec4 knitAt(vec2 uv, float side, float stretch, vec3 rest, float lay) {
   // held: an edge of little bunches, course by course.
   float roll = flat_ * sideways * (1.0 - smoothstep(0.5, 1.0, whole)) * (0.4 + 1.2 * hash31(vec3(own.y, side, 31.0)));
   tau *= (1.0 + mix(2.2, 1.2, hem) * rim) * (1.0 + 1.6 * flat_ * knot) * (1.0 + 5.0 * roll);
-  if (lad > 0.0) tau = mix(tau, knitRungs(kf, fw.y, x, id, fine.y), lad);
+  // (by the light that passes, not by how dense the two are: of a ladder beside a dense knit next to nothing would be seen from afar)
+  if (lad > 0.0) tau = -log(mix(exp(-tau), exp(-knitRungs(kf, fw.y, x, id, fine.y)), lad));
   if (edge < 1.0) tau = -log(1.0 - edge * (1.0 - exp(-tau)) - (1.0 - edge) * ends);
   return vec4(tau, rim, lad, nz);
 }

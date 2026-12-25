@@ -40,6 +40,11 @@ const HOOP_ROUND = 0.75, HOOP_FLAT = 0.5;
 // home is home only while the thighs stand to the pelvis as they stood when the skirt was
 // hung, to within HOME_STAND (metres, their turning counted at the arm WAKE_ARM).
 const HOME_BAR = 0.005, HOME_PACE = 0.015, HOME_MOST = 32, HOME_NEAR = 0.01, HOME_STAND = 0.02;
+// And a torn skirt is sewn together where it hangs, across gaps of up to half a metre. Its
+// threads would close them within a step, and what they fetch flies on: all of the skirt was
+// thrown up over the waist. So for SEW_TIME (seconds) no particle goes faster than SEW_MOST
+// (m/s; see slowly()): a gap closes in 0.4 s then, the widest in 0.7, and the hem stays down.
+const SEW_TIME = 0.9, SEW_MOST = 1;
 // The hand that holds the cloth does not go into the body (see reach()). It goes toward where it
 // is wanted HAND_PACE at a time (metres; HAND_MOST paces in a step at the most), and where a pace
 // takes it into the body it is put out again, HAND_OFF over it, which takes it along the body:
@@ -349,8 +354,10 @@ export class Skirt {
   /** where the pelvis was and how it was turned when that was taken (3 + 9 numbers), and how the thighs stood to it (12 each) */
   private hungAt = new Float64Array(12);
   private hungLegs = new Float64Array(24);
-  /** mended, and not yet looked at for cloth the body bars from its place (see home()) */
-  private homing = false;
+  /** mended, and so many times still to be looked at for cloth the body bars from its place (see home()) */
+  private homing = 0;
+  /** mended, and for so long still being drawn together (seconds; see slowly()) */
+  private sewing = 0;
 
   constructor() {
     // the waist seam: evenly spaced along the outline of the body, so every pleat is as wide as the next
@@ -574,7 +581,7 @@ export class Skirt {
     }
     col.frame();
     if (this.grabIds.length > 0) this.reach(col);
-    else if (this.homing) this.home(col, skel);
+    else if (this.homing > 1 || (this.homing > 0 && this.sewing === 0)) this.home(col, skel);
     this.skinOn = false;
     if (this.skin) {
       const q = skel.q, p = B.PELVIS * 4;
@@ -638,9 +645,11 @@ export class Skirt {
       this.hoop();
       if (lifted) this.clearBand(skel);
       if (folds) this.contact.solve(this.pos, this.prev, this.invM, s);
+      if (this.sewing > 0) this.slowly(h);
       this.collide(col, skel, s);
       if (this.nCand > 0 && s % 3 === 0) this.applyTears();
     }
+    this.sewing = Math.max(0, this.sewing - dt);
     this.finish(h, skel);
     this.updateDetached(dt);
     // hem speed for the rustle sound
@@ -764,6 +773,18 @@ export class Skirt {
     this.lowY = low;
   }
 
+  /** while the mended skirt is drawn together (sewing): no particle goes further in a substep than SEW_MOST takes it, whatever fetches it. Only the body may push it further, for it has its say after. */
+  private slowly(h: number) {
+    const { pos, prev, n } = this, most = SEW_MOST * h;
+    for (let p = SU, o = SU * 3; p < n; p++, o += 3) {
+      const x = prev[o], y = prev[o + 1], z = prev[o + 2];
+      const dx = pos[o] - x, dy = pos[o + 1] - y, dz = pos[o + 2] - z, d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 <= most * most) continue;
+      const k = most / Math.sqrt(d2);
+      pos[o] = x + dx * k; pos[o + 1] = y + dy * k; pos[o + 2] = z + dz * k;
+    }
+  }
+
   /**
    * The end of a step: how fast the particles go, how much room they are known to have under
    * them where they are now, and whether the cloth has come to rest. At
@@ -876,7 +897,8 @@ export class Skirt {
    *
    * Home is where it hung when the skirt was new, which is where it belongs only while the
    * figure stands as it stood then (over a lifted thigh it would be cut in two by it): until
-   * it does, this waits.
+   * it does, this waits. And a leg that is lifted while the gaps are still closing (sewing)
+   * can come through one of them: so when they are closed all of it is looked at once more.
    */
   private home(col: BodyCollider, skel: Skeleton) {
     const now = this.now, legs = this.hungLegs;
@@ -887,7 +909,7 @@ export class Skirt {
       for (let k = 3; k < 12; k++) turn = Math.max(turn, Math.abs(now[k] - legs[at + k]));
       if (Math.hypot(now[0] - legs[at], now[1] - legs[at + 1], now[2] - legs[at + 2]) + WAKE_ARM * turn > HOME_STAND) return;
     }
-    this.homing = false;
+    this.homing = this.sewing > 0 ? 1 : 0;
     // where the pelvis has gone since the skirt was hung, home has gone with it (R * R0^T)
     const O = skel.o, R = skel.R, was = this.hungAt, m = new Float64Array(9);
     for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) m[i * 3 + j] = R[i * 3] * was[3 + j * 3] + R[i * 3 + 1] * was[4 + j * 3] + R[i * 3 + 2] * was[5 + j * 3];
@@ -1531,7 +1553,7 @@ export class Skirt {
     this.joinDirty = this.linkDirty = true;
     this.indexDirty = true;
     this.topoDirty = true;
-    this.homing = false;
+    this.homing = 0;
     this.evSplits++;
     this.evPanX = this.pos[a * 3];
     return true;
@@ -1996,7 +2018,11 @@ export class Skirt {
     this.grabAt = [point[0], point[1], point[2]];
     this.kernHolds = this.kern !== null && this.kern.hold(this.grabIds, this.grabOff, this.grabBy);
     this.topoDirty = true;
-    if (this.grabIds.length > 0) this.wake();
+    if (this.grabIds.length > 0) {
+      this.wake();
+      // (a hand is not held back)
+      this.sewing = 0;
+    }
     return this.grabIds.length > 0;
   }
 
@@ -2051,7 +2077,8 @@ export class Skirt {
     this.detached.fill(0);
     this.loose.fill(0);
     this.slack.fill(0);
-    this.homing = false;
+    this.homing = 0;
+    this.sewing = 0;
     this.grabIds = [];
     this.contact.reset();
     this.topoDirty = true;
@@ -2064,8 +2091,11 @@ export class Skirt {
 
   /** sew everything back together */
   mend() {
+    // (asked for once more while it is still being drawn together, it goes on as it was)
+    const sewing = this.damaged ? SEW_TIME : this.sewing;
     this.restore(this.snap0, true);
-    this.homing = true;
+    this.homing = 2;
+    this.sewing = sewing;
   }
 
   get damaged(): boolean {
