@@ -398,11 +398,20 @@ vec4 knitAt(vec2 uv, float side, float stretch, vec3 rest, float lay) {
   }
   float x = fract(kf.x), id = own.x, knot = 0.0;
   if (dmg.g > 0.0) {
-    // (three places across the pixel, so that a ladder narrower than a pixel does not flicker)
-    float span = min(fw.x, 3.0) / 3.0;
-    vec4 a = knitLadder(floor(kf.x - span), side, g.y), b = knitLadder(own.x, side, g.y), c = knitLadder(floor(kf.x + span), side, g.y);
-    lad = max(lad, (a.x + b.x + c.x) / 3.0);
-    knot = b.w;
+    // (each wale by the share of the pixel's width that it takes up: a ladder narrower than a pixel
+    // neither flickers nor breaks up into dots)
+    float wide = clamp(fw.x, 1e-3, 4.0), from = kf.x - 0.5 * wide, to = from + wide, run = 0.0;
+    vec4 b = vec4(0.0);
+    for (int k = 0; k < 5; k++) {
+      float at = floor(from) + float(k);
+      if (at >= to) break;
+      vec4 l = knitLadder(at, side, g.y);
+      run += l.x * (min(at + 1.0, to) - max(at, from));
+      if (at == own.x) b = l;
+    }
+    lad = max(lad, run / wide);
+    // (the stitch that holds its end is seen where a pixel tells stitches apart; from further off it would be a dark dot that comes and goes)
+    knot = b.w * fq;
     // (a ladder several wales wide is one ladder: its floats span it)
     if (b.x > 0.0) { x = (b.y + x) / b.z; id = own.x - b.y; }
   }
@@ -410,7 +419,8 @@ vec4 knitAt(vec2 uv, float side, float stretch, vec3 rest, float lay) {
   // held: an edge of little bunches, course by course.
   float roll = flat_ * sideways * (1.0 - smoothstep(0.5, 1.0, whole)) * (0.4 + 1.2 * hash31(vec3(own.y, side, 31.0)));
   tau *= (1.0 + mix(2.2, 1.2, hem) * rim) * (1.0 + 1.6 * flat_ * knot) * (1.0 + 5.0 * roll);
-  if (lad > 0.0) tau = mix(tau, knitRungs(kf, fw.y, x, id, fine.y), lad);
+  // (by the light that passes, not by how dense the two are: of a ladder beside a dense knit next to nothing would be seen from afar)
+  if (lad > 0.0) tau = -log(mix(exp(-tau), exp(-knitRungs(kf, fw.y, x, id, fine.y)), lad));
   if (edge < 1.0) tau = -log(1.0 - edge * (1.0 - exp(-tau)) - (1.0 - edge) * ends);
   return vec4(tau, rim, lad, nz);
 }

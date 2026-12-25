@@ -286,3 +286,40 @@ describe('a hole seen from afar', () => {
     }
   });
 });
+
+describe('a ladder seen from afar', () => {
+  // By the words of the shader (knitAt in render/shade.ts), as above.
+  const from = KNIT_PARS.indexOf('float wide = '), to = KNIT_PARS.indexOf('lad = max(lad, run', from);
+  /** how much of a pixel is ladder whose middle lies `at` wales around the leg and that is so many wales wide, where the wale numbered 10 has run */
+  const share = (() => {
+    const code = KNIT_PARS.slice(from, to).replace('vec4(0.0)', 'null').replace(/\b(?:float|int|vec4) (?=\w+ =)/g, 'let ').replace(/\bfloat\(/g, 'Number(');
+    const work = new Function('kf', 'fw', 'own', 'knitLadder', 'side', 'g', 'clamp', 'floor', 'min', 'max', `${code} return run / wide;`);
+    return (at: number, wales: number): number => work({ x: at }, { x: wales }, { x: Math.floor(at) }, (wale: number) => ({ x: wale === 10 ? 1 : 0 }), 0, { y: 0 },
+      (x: number, a: number, b: number) => Math.min(b, Math.max(a, x)), Math.floor, Math.min, Math.max);
+  })();
+
+  // It was looked for at three places across the pixel: it came and went by thirds as the view turned, and stood there as a row of dots.
+  it('takes up as much of a pixel as it is wide, wherever in the pixel it lies', () => {
+    expect(from).toBeGreaterThan(0);
+    expect(to).toBeGreaterThan(from);
+    const STEP = 1 / 64;
+    for (const wales of [0.1, 0.7, 1.4, 2.6, 4]) {
+      let all = 0, jump = 0;
+      for (let at = 5; at < 16; at += STEP) {
+        all += share(at, wales) * STEP;
+        jump = Math.max(jump, Math.abs(share(at + STEP, wales) - share(at, wales)));
+      }
+      expect(all, `${wales} wales to a pixel`).toBeCloseTo(1, 3);
+      expect(jump, `${wales} wales to a pixel`).toBeLessThan(STEP / wales + 1e-6);
+      expect(share(10.5, wales), `${wales} wales to a pixel`).toBeCloseTo(Math.min(1, 1 / wales), 6);
+    }
+  });
+
+  // (Their optical depths were mixed: beside a knit that lets nothing through nothing was left of it.)
+  it('lets its share of the light through, however dense the knit beside it is', () => {
+    const says = /if \(lad > 0\.0\) tau = (.+);/.exec(KNIT_PARS)![1].replace(/knitRungs\(.+?\)/, 'rungs');
+    const work = new Function('tau', 'rungs', 'lad', 'log', 'exp', 'mix', `return ${says};`);
+    const passes = (tau: number, rungs: number, lad: number): number => Math.exp(-work(tau, rungs, lad, Math.log, Math.exp, (a: number, b: number, t: number) => a + (b - a) * t));
+    for (const tau of [0.3, 1.2, 5]) for (const lad of [0.2, 0.5, 1]) expect(passes(tau, 0.1, lad)).toBeCloseTo(lad * Math.exp(-0.1) + (1 - lad) * Math.exp(-tau), 6);
+  });
+});
