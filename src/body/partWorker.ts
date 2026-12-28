@@ -1,5 +1,6 @@
-// Makes parts of the figure away from the page (prebuilt.ts). The figure is chosen by the address
-// of the page, which a worker does not have: it is told, before anything that is built on it loads.
+// Makes parts of the figure away from the page (prebuilt.ts). The figure and the hairstyle are chosen
+// by the address of the page, which a worker does not have: it is told, before anything that is built
+// on them loads. (So a worker keeps the hairstyle it was first told of: for another, another worker.)
 
 import type { Knobs } from './figure';
 import type { PartName } from './prebuilt';
@@ -12,8 +13,10 @@ function buffers(v: unknown, out: Set<ArrayBuffer> = new Set()): Set<ArrayBuffer
 }
 
 const page = self as unknown as { postMessage(m: unknown, t?: Transferable[]): void };
-self.onmessage = (e: MessageEvent<{ name: PartName; knobs: Knobs; apart: boolean }>) => {
-  (globalThis as { __LONGING_FIGURE__?: Knobs }).__LONGING_FIGURE__ = e.data.knobs;
+self.onmessage = (e: MessageEvent<{ name: PartName; knobs: Knobs; apart: boolean; hair: string }>) => {
+  const g = globalThis as { __LONGING_FIGURE__?: Knobs; __LONGING_HAIR__?: string };
+  g.__LONGING_FIGURE__ = e.data.knobs;
+  g.__LONGING_HAIR__ ??= e.data.hair;
   import('./parts').then(({ MAKE }) => {
     page.postMessage(null);
     const part = MAKE[e.data.name](e.data.apart);

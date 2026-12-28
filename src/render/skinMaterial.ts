@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { DIM, TOES, toeAt } from '../body/sdf';
-import { H, STANCE, UP } from '../body/figure';
+import { H, KNOBS, SLIM, STANCE, UP, hipsX, ry } from '../body/figure';
 import { HEAD } from '../body/headShape';
 import { SLEEVE_X, TOP, WAIST_SEAM } from '../body/upperMesh';
 import { LID_NORMAL, LID_PARS, LID_POSITION } from './eyeSkin';
@@ -123,7 +123,8 @@ float veinFoot(vec3 p) {
 // it, in a shallow dimple; a furrow runs down the middle of the belly, plain above the navel and
 // fading below it; the front points of the hip bones stand out a little, and a groove runs from
 // each down toward the middle.
-const SPINE = [0.112, 0.925 - DIM.NAVEL_Y], PUBIS = [0.03, H.crotch + 0.05 - DIM.NAVEL_Y];
+// (the front point of the hip bone is written as it lies on the drawn figure: figure.ts)
+const SPINE = [0.112 * SLIM * hipsX(0.925), ry(0.925) - DIM.NAVEL_Y], PUBIS = [0.03, H.crotch + 0.05 - DIM.NAVEL_Y];
 const BELLY = /* glsl */ `
 float navelR2(vec2 p) {
   float v = p.y > 0.0 ? p.y * 1.3 : p.y * 0.92;
@@ -271,7 +272,8 @@ ${NAILS}
   if (abs(rp.y - ${f(H.patella)}) < 0.07 && span < 0.004) {
     float fade = 1.0 - smoothstep(0.0015, 0.004, span);
     vec2 kp = vec2(abs(rp.x) - ${f(KNEE_AT[0])}, rp.y - ${f(KNEE_AT[1])});
-    float front = smoothstep(0.0, 0.03, rp.z - ${f(DIM.KNEE[2])}) * fade;
+    // (a knee with more over it has as much less slack skin: figure.ts, the knob knee)
+    float front = smoothstep(0.0, 0.03, rp.z - ${f(DIM.KNEE[2])}) * fade * ${f(KNOBS.knee)};
     if (front > 0.0) {
       float h0 = kneeH(kp, sx);
       skGradM += (front / 0.0003) * vec3(sx * (kneeH(kp + vec2(0.0003, 0.0), sx) - h0), kneeH(kp + vec2(0.0, 0.0003), sx) - h0, 0.0);
@@ -422,6 +424,8 @@ export interface SkinUniforms {
   uTopOn: { value: number };
   /** how the head's bone is turned: what of the lids moves goes with it */
   uHeadTurn: { value: THREE.Matrix3 };
+  /** how far the head is from where it stands at rest, metres: where the face is seen from goes by this */
+  uHeadOff: { value: THREE.Vector3 };
   // the light of a portrait, from the chest up (render/faceSkin.ts):
   /** how much of each lamp there is of it (key, fill, rim, left rim) */
   uFaceLamp: { value: THREE.Vector4 };
@@ -460,7 +464,7 @@ export function makeSkinMaterial(detail: THREE.Texture, pigment: THREE.Texture) 
     uDetail: { value: detail }, uPigment: { value: pigment }, uRelief: { value: 1 }, uScatter: { value: flatScatterLUT() },
     uLightSize: { value: (LIGHT_SIN / 2) ** 2 }, uDiffDetail: { value: 0.2 }, uChroma: { value: 1 }, uCavity: { value: 0.7 },
     uRt0: { value: null }, uRt1: { value: null }, uRtW: { value: 0 }, uRtEven: { value: 0 }, uRtRings: { value: new THREE.Vector2() }, uRtShow: { value: 0 }, uBounce: { value: 1 }, uBlink: { value: 0 }, uBrows: { value: 0 }, uTopOn: { value: 1 }, uHeadCut: { value: new THREE.Vector2(1e3, 0) },
-    uHeadTurn: { value: new THREE.Matrix3() }, uFaceLamp: { value: new THREE.Vector4(0.08, 0.25, 0.25, 0.25) }, uFaceFill: { value: new THREE.Vector4(0.70, 0.705, 0.695, 0.35) }, uFaceWay: { value: new THREE.Vector3().fromArray(FACE_LIGHT) },
+    uHeadTurn: { value: new THREE.Matrix3() }, uHeadOff: { value: new THREE.Vector3() }, uFaceLamp: { value: new THREE.Vector4(0.08, 0.25, 0.25, 0.25) }, uFaceFill: { value: new THREE.Vector4(0.70, 0.705, 0.695, 0.35) }, uFaceWay: { value: new THREE.Vector3().fromArray(FACE_LIGHT) },
     uFaceCard: { value: new THREE.Vector3(0.195, 0.160, 0.141) }, uFaceRound: { value: new THREE.Vector4(0.742, 0.711, 0.687, 0.1) }, uFaceRoom: { value: new THREE.Vector4(0.26, 0.248, 0.24, 0.35) }, uFaceGloss: { value: new THREE.Vector4(1.45, 0.52, 0.40, 0.48) }, uFaceTone: { value: new THREE.Vector3(1.03, 0.97, 1.0) }, uFaceVeil: { value: new THREE.Vector4(1, 0.4, 1.2, 1) }, uPores: FACE_RELIEF,
   };
   return { material: skinPart(false, uniforms), head: skinPart(true, uniforms), uniforms };
@@ -574,7 +578,7 @@ float skLost = 0.0;
 // pits leave, how much of the film of oil there is, and how much of this place is a toenail
 float skDeep = 1.0, skCavity = 1.0, skOil = 1.0, skNail = 0.0;
 // how much of the red of a lip, of a hollow, of a skin that is matt, of one that light comes through, of the roots of the hair and of a wet rim this place is
-float skLip = 0.0, skHole = 0.0, skMatt = 0.0, skThin = 0.0, skHair = 0.0, skWet = 0.0;
+float skLip = 0.0, skRim = 0.0, skHole = 0.0, skMatt = 0.0, skThin = 0.0, skHair = 0.0, skWet = 0.0;
 // how much higher the skin stands from one pixel to the next, where it rises out of a hole in
 // the tights: metres, across the picture and up it
 vec2 skBulge = vec2(0.0);
@@ -654,6 +658,6 @@ if (uRtShow > 0) {
 }`);
     insideEdges(sh);
   };
-  m.customProgramCacheKey = () => (head ? 'skin-v82-head' : 'skin-v82');
+  m.customProgramCacheKey = () => (head ? 'skin-v91-head' : 'skin-v91');
   return m;
 }

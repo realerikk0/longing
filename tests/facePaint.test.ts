@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ZONE, headHalf, headMesh } from '../src/body/headModel';
 import { hairline } from '../src/body/hairStrands';
-import { HEAD } from '../src/body/headShape';
+import { HEAD, lidEdges } from '../src/body/headShape';
 import type { Skinned } from '../src/body/upperBody';
 import { EYE_COLOR } from '../src/render/eyeSkin';
 import { isEdgeOn, paintFace } from '../src/render/facePaint';
@@ -99,26 +99,34 @@ describe('what is painted on the face', () => {
   // the picture, or it ends in an upright edge there; and from before and from three quarters all of it is there.
   // The rim of the lid is another thing: it looks up, and is seen from the side as a line all along under the eye. Without
   // its pink that would be a pale one. So there the pink stays.
+  // (How much is left at the lid's end goes with where its edge lies: 1.55 mm lower than on the sculpt, the band under
+  // it is on skin that faces who stands beside her a little more, and a little under half of the pink is left from 75
+  // degrees where two fifths were. It is as much 1 mm further, and no edge is seen in the pictures from 70, 80 and 90.
+  // Only what lies under the edge is asked: the skin over the inner corner is as near to that line, and has no pink.)
   it('the pink of the lower lid goes out toward the side of the nose for who walks round to her side, and stays on its rim', () => {
-    const { pos, nrm, n } = headHalf(), low = new Float32Array(n).fill(-9), step = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+    const { pos, nrm, n } = headHalf(), lids = lidEdges(), low = new Float32Array(n).fill(-9), step = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
     for (let v = 0; v < m.n; v++) low[m.of[v]] = edge[v * 4 + 3];
     /** how much of the pink the shader leaves where a stain is so far gone, so many millimetres under the edge of the lid */
     const leaves = new Function('smoothstep', 'edgeOn', 'lidLow', `return ${EYE_COLOR.match(/ left = ([^;]+);/)![1]};`) as (ss: typeof step, gone: number, low: number) => number;
-    for (const [round, most] of [[0, 1], [30, 1], [44, 1], [75, 0.45], [80, 0.3], [90, 0.05], [100, 0.1]]) {
+    for (const [round, most] of [[0, 1], [30, 1], [44, 1], [75, 0.5], [80, 0.35], [90, 0.1], [100, 0.1]]) {
       const x = Math.sin((round * Math.PI) / 180), z = Math.cos((round * Math.PI) / 180);
       /** what is seen of the lid between so many millimetres and so many under its edge: how far to the side it lies in the picture (mm, toward the nose), and how much of the pink is left there */
-      const seen = (from: number, to: number) => {
+      const seen = (from: number, to: number, under = false) => {
         const all: number[][] = [];
         for (let v = 0; v < n; v++) {
           if (low[v] < from || low[v] > to || pos[v * 3] < 0.017 || pos[v * 3] > 0.046 || pos[v * 3 + 1] > 0.103 || pos[v * 3 + 2] < 0.05) continue;
+          if (under && pos[v * 3 + 1] > lids.down(Math.min(lids.to, Math.max(lids.from, pos[v * 3]))).y) continue;
           const faces = (nrm[v * 3] * x + nrm[v * 3 + 2] * z) / Math.max(Math.hypot(nrm[v * 3], nrm[v * 3 + 2]), 1e-4);
           if (faces > 0) all.push([(pos[v * 3 + 2] * x - pos[v * 3] * z) * 1000, leaves(step, isEdgeOn(x, faces), low[v])]);
         }
-        expect(all.length).toBeGreaterThan(40);
+        expect(all.length).toBeGreaterThan(30);
         return all;
       };
       expect(Math.min(...seen(-0.6, 0.4).map((q) => q[1])), `the rim, from ${round} degrees`).toBeGreaterThan(0.85);
-      const skin = seen(2, 5), end = Math.max(...skin.map((q) => q[0])), left = [0, 1, 2, 3, 4].map((far) => { const some = skin.filter((q) => end - q[0] >= far && end - q[0] < far + 1).map((q) => q[1]); expect(some.length).toBeGreaterThan(0); return some.reduce((a, b) => a + b) / some.length; });
+      // (by millimetres from its end in the picture, as far as it is seen: from behind her side that is 4 mm of it)
+      const skin = seen(2, 5, true), end = Math.max(...skin.map((q) => q[0])), left: number[] = [];
+      for (let far = 0; far < 5; far++) { const some = skin.filter((q) => end - q[0] >= far && end - q[0] < far + 1).map((q) => q[1]); if (!some.length) break; left.push(some.reduce((a, b) => a + b) / some.length); }
+      expect(left.length).toBeGreaterThan(3);
       if (most === 1) { for (const l of left) expect(l, `from ${round} degrees`).toBe(1); continue; }
       expect(left[0], `at its end, from ${round} degrees`).toBeLessThan(most);
       for (let i = 1; i < left.length; i++) expect(Math.abs(left[i] - left[i - 1]), `${i} mm from its end, from ${round} degrees`).toBeLessThan(0.36);

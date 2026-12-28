@@ -1,6 +1,5 @@
 import * as THREE from 'three';
-import { type HeadHalf, headHalf } from '../body/headModel';
-import { FACE, HEAD } from '../body/headShape';
+import { FACE, HEAD, lidRims } from '../body/headShape';
 import { UB, type Stand } from '../body/upperBody';
 import { browHairs, faceHairMaterial, hairGeometry, lashHairs, sizePixels } from './faceHair';
 import { fromAbove, isAbove, lidTurn } from './facePaint';
@@ -21,6 +20,8 @@ import { PANELS, panelFrame } from './studio';
 
 const f4 = (v: number) => v.toFixed(4);
 const S = HEAD.s;
+/** where the head's middle is at rest: how far it is from there now is told to the skin (uHeadOff) */
+const AT_REST = new THREE.Vector3(0, HEAD.y0, HEAD.z0);
 /** the furthest the eyes look to the side and up or down, radians */
 const SIDE = 0.42, UPDOWN = 0.26;
 /**
@@ -30,12 +31,28 @@ const SIDE = 0.42, UPDOWN = 0.26;
  */
 const ASIDE = { out: 0.018, up: 0.034 }, NEAR = 1.0;
 /**
- * The pupil, millimetres: wide, as in a dim room (what is seen of it through the cornea is a ninth larger). Its
- * middle lies a trace above that of the iris and toward the nose: a ring of the iris is seen between it and the lid.
+ * The pupil, millimetres: wide, as in a dim room, and as much wider as her iris is (what is seen of it through the
+ * cornea is a ninth larger). Its middle lies a trace above that of the iris and toward the nose: a ring of the iris
+ * is seen between it and the lid.
  */
-const PUPIL = { r: 1.86, up: 0.22, in: 0.12 };
-/** the cornea: a round of this radius whose middle lies so far before that of the ball (millimetres), and the plane of the iris */
-const CORNEA = { r: 7.8, at: Math.sqrt((FACE.eyeRad * 1000) ** 2 - (FACE.iris * 1000) ** 2) - Math.sqrt(7.8 ** 2 - (FACE.iris * 1000) ** 2), iris: 9.9 };
+const PUPIL = { r: 2.15, up: 0.22, in: 0.12 };
+/**
+ * The cornea: a round of this radius whose middle lies so far before that of the ball (millimetres), and the plane of the iris.
+ * (It stands 1.2 mm out over the ball. Over an iris as wide as hers a round of 7.8 mm, as a cornea has, would stand out 2.1, and
+ * lift the lids.)
+ */
+const CORNEA_R = 8.8;
+const CORNEA = { r: CORNEA_R, at: Math.sqrt((FACE.eyeRad * 1000) ** 2 - (FACE.iris * 1000) ** 2) - Math.sqrt(CORNEA_R ** 2 - (FACE.iris * 1000) ** 2), iris: 9.28 };
+/**
+ * The colours an iris can have. `iris`: what it throws back between its ring and its rim; `inner`: what the
+ * ring next to the pupil has of that, by colour, where it is warmest; `ring`: what the lighter ring further out has more; `rim`: how
+ * much darker the ring at its rim is. (They are dim: an iris lies behind the cornea, under the lid.) `swatch`: as the settings show it.
+ */
+export const EYE_COLORS = [
+  { id: 'grey', name: '灰', swatch: '#8f9199', iris: [0.0738, 0.0732, 0.0853], inner: [1.0, 0.76, 0.62], ring: [1.0, 0.95, 0.88], rim: 0.27 },
+  { id: 'blue', name: '蓝', swatch: '#6d8db8', iris: [0.0480, 0.0730, 0.1200], inner: [1.02, 0.80, 0.64], ring: [0.92, 1.0, 1.06], rim: 0.30 },
+] as const;
+export type EyeColor = (typeof EYE_COLORS)[number]['id'];
 
 /** how much further off than it is a place counts, by how far that is (metres) */
 const movedOff = (far: number) => Math.max(1, NEAR / Math.max(0.05, far));
@@ -74,9 +91,9 @@ export function lidAt(up: number, shut: number): number {
   return goes + (1 - goes) * shut;
 }
 
-/** a place so far along a row of points of the mesh (0..1; beyond its ends it runs on) */
-function along({ pos }: HeadHalf, row: number[]): (t: number) => number[] {
-  const p = row.map((v) => [pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]]), run = [0];
+/** a place so far along a row of places (0..1; beyond its ends it runs on) */
+function along(p: number[][]): (t: number) => number[] {
+  const run = [0];
   for (let i = 1; i < p.length; i++) run.push(run[i - 1] + Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1], p[i][2] - p[i - 1][2]));
   const whole = run[run.length - 1];
   return (t) => {
@@ -94,7 +111,7 @@ function along({ pos }: HeadHalf, row: number[]): (t: number) => number[] {
  * from that of the lower one (behind them: negative), and from the inner corner and the outer (millimetres).
  */
 export function eyeFront(): { pos: Float32Array; nrm: Float32Array; at: Float32Array; indices: number[] } {
-  const half = headHalf(), up = along(half, half.line.rimUp), low = along(half, half.line.rimDown), [cx, cy, cz] = FACE.eye, r = FACE.eyeRad;
+  const rims = lidRims(), up = along(rims.up), low = along(rims.low), [cx, cy, cz] = FACE.eye, r = FACE.eyeRad;
   const U = 60, V = 30, n = (U + 1) * (V + 1), pos = new Float32Array(n * 3), nrm = new Float32Array(n * 3), at = new Float32Array(n * 4), indices: number[] = [];
   const ends = [0, 1].map((t) => [0, 1, 2].map((k) => (up(t)[k] + low(t)[k]) / 2));
   for (let i = 0; i <= U; i++) for (let j = 0; j <= V; j++) {
@@ -119,10 +136,10 @@ export function eyeFront(): { pos: Float32Array; nrm: Float32Array; at: Float32A
     // (Along the surface: where the rim stands off the ball the way out to it does not count, neither in how far it is, nor in
     // which piece of it is the nearest, nor in which side of it this is. Else what is told would jump, and with it the shade on
     // the white. Past the ends of the rim, behind the corners of the eye, it has no sides: there `behind` says it.)
-    const near = (row: number[], up: number, behind: boolean) => {
+    const near = (row: number[][], up: number, behind: boolean) => {
       let best = 9, side = 1;
       for (let k = 0; k + 1 < row.length; k++) {
-        const g = row[k] * 3, h = row[k + 1] * 3, [ax, ay, az] = [half.pos[g] - x, half.pos[g + 1] - y, half.pos[g + 2] - z], [lx, ly, lz] = [half.pos[h] - half.pos[g], half.pos[h + 1] - half.pos[g + 1], half.pos[h + 2] - half.pos[g + 2]];
+        const g = row[k], h = row[k + 1], [ax, ay, az] = [g[0] - x, g[1] - y, g[2] - z], [lx, ly, lz] = [h[0] - g[0], h[1] - g[1], h[2] - g[2]];
         const s = Math.min(1, Math.max(0, -(ax * lx + ay * ly + az * lz) / (lx * lx + ly * ly + lz * lz || 1))), wx = ax + lx * s, wy = ay + ly * s, wz = az + lz * s;
         const far = wx * wx + wy * wy + wz * wz - (wx * nrm[o] + wy * nrm[o + 1] + wz * nrm[o + 2]) ** 2;
         if (far >= best) continue;
@@ -133,7 +150,7 @@ export function eyeFront(): { pos: Float32Array; nrm: Float32Array; at: Float32A
       return side * Math.sqrt(Math.max(0, best)) * 1000;
     };
     const k = (o / 3) * 4;
-    at[k] = near(half.line.rimUp, 1, v > 1); at[k + 1] = near(half.line.rimDown, -1, v < 0);
+    at[k] = near(rims.up, 1, v > 1); at[k + 1] = near(rims.low, -1, v < 0);
     at[k + 2] = Math.hypot(x - ends[0][0], y - ends[0][1], z - ends[0][2]) * 1000; at[k + 3] = Math.hypot(x - ends[1][0], y - ends[1][1], z - ends[1][2]) * 1000;
     if (i < U && j < V) { const e = o / 3, f = e + V + 1; indices.push(e, f, f + 1, e, f + 1, e + 1); }
   }
@@ -141,31 +158,64 @@ export function eyeFront(): { pos: Float32Array; nrm: Float32Array; at: Float32A
 }
 
 /**
- * The key and the fill as the eye mirrors them: their middles, their sides, what they give. The key
- * is one small round light beside the pupil, a millimetre and a half across and soft at its rim, on
- * the side the light of the face comes from, the same in both eyes: with the size and the corners of
- * the softbox it would lie on the iris as a pale square.
+ * What the eye mirrors of the two lamps. The fill, where it stands: a faint round light. The key not where it stands
+ * but half as far to the side and up, before her, as a window does that she looks toward (metres, the room's frame;
+ * so wide and so high): a pale square with a cross of bars over the pupil, toward the side the light of the face
+ * comes from, the same in both eyes. `give`: how much of the lamp's light it has; `tint`: of what colour.
  */
-const SEEN = { key: { wide: 0.72, high: 0.50, give: 1.4 }, fill: { wide: 0.85, high: 0.85, give: 0.20 } };
-const SOFT = Object.entries(SEEN).map(([name, seen]) => {
-  const p = PANELS[name], o = panelFrame(p), x = new THREE.Vector3(1, 0, 0).applyQuaternion(o.quaternion), y = new THREE.Vector3(0, 1, 0).applyQuaternion(o.quaternion);
-  return { at: o.position, x: x.divideScalar((p.w * seen.wide) / 2), y: y.divideScalar((p.h * seen.high) / 2), glow: p.tint.map((v) => v * p.power * 2.4 * seen.give) };
-});
+const SEEN = {
+  key: { at: [-0.62, 2.18, 3.08], w: 1.75, h: 1.45, give: 1.10, tint: [0.82, 0.95, 1.15] },
+  fill: { wide: 0.85, high: 0.85, give: 0.20 },
+};
+const SOFT = (() => {
+  const axes = (o: THREE.Object3D, w: number, h: number) => ({
+    at: o.position.clone(),
+    x: new THREE.Vector3(1, 0, 0).applyQuaternion(o.quaternion).divideScalar(w / 2),
+    y: new THREE.Vector3(0, 1, 0).applyQuaternion(o.quaternion).divideScalar(h / 2),
+  });
+  const window_ = new THREE.Object3D();
+  window_.position.fromArray(SEEN.key.at);
+  window_.lookAt(0, 1.55, 0);
+  const k = PANELS.key, f = PANELS.fill;
+  return {
+    key: { ...axes(window_, SEEN.key.w, SEEN.key.h), glow: k.tint.map((v, i) => v * SEEN.key.tint[i] * k.power * 2.4 * SEEN.key.give) },
+    fill: { ...axes(panelFrame(f), f.w * SEEN.fill.wide, f.h * SEEN.fill.high), glow: f.tint.map((v) => v * f.power * 2.4 * SEEN.fill.give) },
+  };
+})();
 const vec = (v: number[] | THREE.Vector3) => `vec3(${(Array.isArray(v) ? v : v.toArray()).map(f4).join(', ')})`;
+const onto = ({ at, x, y }: { at: THREE.Vector3; x: THREE.Vector3; y: THREE.Vector3 }) => `vec3 n = ${vec(new THREE.Vector3().crossVectors(x, y).normalize())}, w = ${vec(at)} - o;
+    float k = dot(w, n) / dot(d, n);
+    vec3 q = d * k - w;
+    vec2 u = vec2(dot(q, ${vec(x)}), dot(q, ${vec(y)}));`;
 const ROOM_SEEN = /* glsl */ `
 // what the eye mirrors from a place in a direction: the dim room and the two lamps before the figure
 vec3 roomSeen(vec3 o, vec3 d) {
   vec3 c = mix(vec3(0.020), vec3(0.055, 0.060, 0.066), smoothstep(-0.3, 0.4, d.y));
-${SOFT.map(({ at, x, y, glow }) => `  {
-    vec3 n = ${vec(new THREE.Vector3().crossVectors(x, y).normalize())}, w = ${vec(at)} - o;
-    float k = dot(w, n) / dot(d, n);
-    vec3 q = d * k - w;
-    c += ${vec(glow)} * step(0.0, k) * (1.0 - smoothstep(0.05, 1.50, length(vec2(dot(q, ${vec(x)}), dot(q, ${vec(y)})))));
-  }`).join('\n')}
+  {
+    ${onto(SOFT.key)}
+    // (its rim and its bars are never finer than what a point of the picture covers, or they would glitter from afar)
+    float fine = min(max(fwidth(u.x), fwidth(u.y)), 0.4), soft = max(0.09, 1.5 * fine);
+    float pane = (1.0 - smoothstep(1.0 - soft, 1.0 + soft, abs(u.x))) * (1.0 - smoothstep(1.0 - soft, 1.0 + soft, abs(u.y)));
+    float bar = 1.0 - smoothstep(0.035, 0.035 + max(0.035, fine), min(abs(u.x + 0.08), abs(u.y - 0.14)));
+    c += ${vec(SOFT.key.glow)} * step(0.0, k) * pane * (1.0 - 0.62 * bar * min(0.07 / max(fine, 1e-4), 1.0));
+  }
+  {
+    ${onto(SOFT.fill)}
+    c += ${vec(SOFT.fill.glow)} * step(0.0, k) * (1.0 - smoothstep(0.05, 1.50, length(u)));
+  }
   return c;
 }`;
 
-interface EyeUniforms {
+/** what the eye's shader is told of the colour of the iris: that, what its ring next to the pupil has of it, and what the lighter ring further out has more with, last, how dark its rim is */
+type IrisUniforms = { uIris: { value: THREE.Vector3 }; uIrisInner: { value: THREE.Vector3 }; uIrisRing: { value: THREE.Vector4 } };
+function irisOf(id: EyeColor, u: IrisUniforms = { uIris: { value: new THREE.Vector3() }, uIrisInner: { value: new THREE.Vector3() }, uIrisRing: { value: new THREE.Vector4() } }): IrisUniforms {
+  const c = EYE_COLORS.find((e) => e.id === id) ?? EYE_COLORS[0];
+  u.uIris.value.fromArray(c.iris);
+  u.uIrisInner.value.fromArray(c.inner);
+  u.uIrisRing.value.set(c.ring[0], c.ring[1], c.ring[2], c.rim);
+  return u;
+}
+interface EyeUniforms extends Partial<IrisUniforms> {
   uBlink: { value: number };
   /** from the world to the frame of this eye (the head's; for the -X eye seen in a mirror) */
   uEyeIn: { value: THREE.Matrix3 };
@@ -175,7 +225,7 @@ interface EyeUniforms {
 export function eyeMaterial(uniforms: EyeUniforms) {
   const m = new THREE.MeshPhysicalMaterial({ color: '#ffffff', roughness: 1, metalness: 0, specularIntensity: 0, envMapIntensity: 1 });
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, uniforms);
+    Object.assign(sh.uniforms, irisOf(EYE_COLORS[0].id), uniforms);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
 attribute vec4 aLids;
@@ -207,6 +257,8 @@ varying vec3 vEye, vEyeN, vSeen;
 varying vec4 vLids;
 uniform float uBlink;
 uniform mat3 uEyeIn, uGaze;
+uniform vec3 uIris, uIrisInner;
+uniform vec4 uIrisRing;
 ${GLSL_NOISE}
 ${ROOM_SEEN}
 // the way the light that comes out of the eye sees its surface; the way what is mirrored in it does; how much of the iris is here, of the edge of the cornea, and of the line of tears
@@ -232,28 +284,31 @@ float eyeIris = 0.0, eyeEdge = 0.0, eyeWet = 0.0;`);
   float open = max(vLids.x, 0.0) + max(vLids.y, 0.0), up = vLids.x - uBlink * open, low = vLids.y, inner = vLids.z, outer = vLids.w;
 
   // The white is not white: greyish, and pink toward the corners, where the small vessels are.
-  float pink = max((1.0 - smoothstep(3.0, 9.0, inner)), (1.0 - smoothstep(1.0, 11.0, outer)));
-  vec3 white = mix(vec3(0.326, 0.253, 0.262), vec3(0.280, 0.166, 0.160), pink) * mix(1.0, 1.15, smoothstep(9.0, 17.0, inner));
+  float pink = max((1.0 - smoothstep(3.0, 9.0, inner)), (1.0 - smoothstep(1.0, 7.5, outer)));
+  vec3 white = mix(vec3(0.383, 0.350, 0.358), vec3(0.300, 0.198, 0.194), pink) * mix(1.0, 1.15, smoothstep(9.0, 17.0, inner));
   // (Seen from the side its flank is turned to who looks, and has the light of the room, which the lamps
   // before her do not give it. The key lamp stands to one side: from there half as much makes it as light.)
   float flank = 1.0 - smoothstep(0.20, 0.80, v.z), keyed = smoothstep(0.0, 0.6, ${FACE_LIGHT[0] < 0 ? '-' : ''}normalize(cameraPosition - vSeen).x);
   white *= 1.0 + mix(vec3(1.40, 1.68, 1.76), vec3(0.75, 0.90, 0.95), keyed) * flank;
   white *= 1.0 + 0.10 * (vnoise(vec3(vEye.xy * 900.0, 2.0)) - 0.5) * vec3(0.4, 1.0, 1.0);
-  // (round the iris it is darker for a millimetre and a half: where the one goes over into the other there is no line)
-  white *= 1.0 - 0.28 * (1.0 - smoothstep(${f4(FACE.iris * 1000 + 0.4)}, ${f4(FACE.iris * 1000 + 2.3)}, r));
+  // (close round the iris it is a little darker)
+  white *= 1.0 - 0.12 * (1.0 - smoothstep(${f4(FACE.iris * 1000 + 0.2)}, ${f4(FACE.iris * 1000 + 1.8)}, r));
 
-  // The iris: grey, of fine fibres that run out from the pupil and hardly differ from what lies
-  // between them, a little lighter in a ring about the pupil, darker in a broad soft rim. The
-  // pupil is large, and its edge soft.
-  float rim = smoothstep(0.62, 1.0, rho);
+  // The iris: of fine fibres that run out from the pupil, warmer in a ring next to the pupil a good
+  // millimetre broad, and that more on one side than on the other; a little lighter in one further out; with
+  // a dark ring a millimetre broad at its rim, and darker toward the pupil, which is large and not quite black.
+  float rim = smoothstep(0.78, 0.96, rho), fromPupil = length(i - vec2(${f4(-PUPIL.in)}, ${f4(PUPIL.up)}));
   vec2 way = i / max(length(i), 1e-3);
   float fib = vnoise(vec3(way * 8.0, rho * 2.2)) + 0.7 * vnoise(vec3(way * 19.0 + 7.0, rho * 3.0)) + 0.6 * vnoise(vec3(way * 47.0 + 3.0, rho * 4.0)) - 1.15;
-  float ring = exp(-pow2((rho - 0.58 - 0.05 * fib) / 0.12));
-  vec3 iris = vec3(0.0925, 0.0845, 0.0908) * (1.0 + 0.10 * fib) * (1.0 + 0.18 * ring * vec3(1.0, 0.92, 0.80));
-  iris *= 1.0 - 0.38 * rim;
-  iris = mix(vec3(0.012, 0.0112, 0.0112), iris, smoothstep(${f4(PUPIL.r - 0.80)}, ${f4(PUPIL.r + 1.05)}, length(i - vec2(${f4(-PUPIL.in)}, ${f4(PUPIL.up)}))));
-  // (seen from the side its rim is a line: there it goes over into the white more slowly, or that would be a hard upright edge)
-  eyeIris = (1.0 - smoothstep(${f4(FACE.iris * 1000 - 0.70)} - 0.9 * flank, ${f4(FACE.iris * 1000 + 0.95)} + 0.5 * flank, r)) * step(0.0, q.z);
+  float ring = exp(-pow2((rho - 0.60 - 0.05 * fib) / 0.12)), warm = exp(-pow2((rho - 0.43 - 0.04 * fib) / 0.13)) * min(0.62 + 0.55 * vnoise(vec3(way * 1.7 + 11.0, 3.0)), 1.0);
+  // (and lighter and darker in patches a millimetre across, most in its outer half)
+  float patch_ = (vnoise(vec3(i * 0.95, 4.0)) - 0.5) * smoothstep(0.30, 0.55, rho);
+  vec3 iris = uIris * (1.0 + 0.16 * fib + 0.34 * patch_) * (1.0 + 0.08 * ring * uIrisRing.rgb) * mix(vec3(1.0), uIrisInner, warm);
+  iris *= (1.0 - uIrisRing.w * rim) * mix(0.78, 1.0, smoothstep(${f4(PUPIL.r + 0.05)}, ${f4(PUPIL.r + 1.25)}, fromPupil));
+  iris = mix(vec3(0.022, 0.022, 0.028), iris, smoothstep(${f4(PUPIL.r - 0.35)}, ${f4(PUPIL.r + 0.35)}, fromPupil));
+  // (Its rim is a line a third of a millimetre soft. Seen from the side it goes over into the white more slowly, or that
+  // would be a hard upright edge.)
+  eyeIris = (1.0 - smoothstep(${f4(FACE.iris * 1000 - 0.34)} - 0.9 * flank, ${f4(FACE.iris * 1000 + 0.28)} + 0.5 * flank, r)) * step(0.0, q.z);
   vec3 c = mix(white, iris, eyeIris);
 
   // the flesh of the inner corner: small, pink, moist
@@ -263,13 +318,13 @@ float eyeIris = 0.0, eyeEdge = 0.0, eyeWet = 0.0;`);
   // The lids shade it. The upper one with its lashes keeps the light from it a long way down,
   // further outward, where they are longer: only close over the lower lid is the white as light as
   // it is. The iris lies behind the round of the cornea, which gathers light, and is shaded less.
-  float side = smoothstep(9.0, 21.0, inner), reach = clamp((up + 0.5) / mix(3.0, 5.8, side), 0.0, 1.0);
-  float shade = mix(mix(0.55, 0.13, smoothstep(4.0, 13.0, inner)) + 0.16 * (1.0 - smoothstep(3.0, 9.0, outer)), 1.0, reach * reach * (3.0 - 2.0 * reach));
+  float side = smoothstep(9.0, 21.0, inner), reach = clamp((up + 0.5) / mix(3.0, 4.8, side), 0.0, 1.0);
+  float shade = mix(mix(0.55, 0.22, smoothstep(4.0, 13.0, inner)) + 0.16 * (1.0 - smoothstep(3.0, 9.0, outer)), 1.0, reach * reach * (3.0 - 2.0 * reach));
   // (where the ball turns away from who looks, it turns in behind the lids: light up to its very edge it would look like a disc)
   shade *= mix(0.45, 1.0, smoothstep(0.0, 0.62, dot(n, v)));
   // (On the iris it is dark for two millimetres under the lid, and below them only a veil that grows toward
   // the outer side: a ring of the iris has to be seen over the pupil, or the eye looks sleepy.)
-  shade = mix(shade, mix(0.30, 1.0, smoothstep(-0.2, 2.0, up)) * (1.0 - 0.48 * side * (1.0 - smoothstep(0.0, mix(6.0, 12.0, side), up))), eyeIris);
+  shade = mix(shade, mix(0.30, 1.0, smoothstep(-0.2, 2.0, up)) * (1.0 - 0.30 * side * (1.0 - smoothstep(0.0, mix(6.0, 12.0, side), up))), eyeIris);
   shade *= mix(0.92, 1.0, smoothstep(0.0, 6.0, outer));
   // (Who looks from beside it sees the lid and its lashes stand out over the ball like the peak of a cap:
   // under them it is dark for some 4 mm, the iris most of all, and below that the white is light.)
@@ -278,7 +333,7 @@ float eyeIris = 0.0, eyeEdge = 0.0, eyeWet = 0.0;`);
   // that iris and white go dark toward the lid, and are not cut off by it.)
   shade *= mix(1.0, mix(0.60, 1.0, smoothstep(0.5, 5.0, up)), ${fromAbove('to.y')});
   // (toward the lower lid the white is rosy from what this throws back, and in the shade of its rim)
-  diffuseColor.rgb = c * shade * mix(mix(vec3(0.72, 0.56, 0.54), vec3(0.72), eyeIris), vec3(1.0), smoothstep(-0.3, mix(2.0, 1.3, eyeIris), low));
+  diffuseColor.rgb = c * shade * mix(mix(vec3(0.74, 0.61, 0.59), vec3(0.72), eyeIris), vec3(1.0), smoothstep(-0.3, mix(2.0, 1.3, eyeIris), low));
 
   // the light that lands in the iris has come through the cornea from the other side: its far side is the bright one
   vec3 deep = normalize(vec3(-0.30 * i / ${f4(FACE.iris * 1000)}, 1.0));
@@ -302,16 +357,18 @@ normal = normalize((viewMatrix * vec4(eyeSoftN, 0.0)).xyz);`);
 }
 #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'eye-v17';
+  m.customProgramCacheKey = () => 'eye-v21';
   return m;
 }
 
 export class Eyes {
   readonly group = new THREE.Group();
   /** where the upper lids are (lidAt), how the head is turned, and how much of the way up the brows are (facePaint.ts: BROW_LIFT): the skin's material is given the same */
-  readonly uniforms = { uBlink: { value: 0 }, uHeadTurn: { value: new THREE.Matrix3() }, uBrows: { value: 0 } };
+  readonly uniforms = { uBlink: { value: 0 }, uHeadTurn: { value: new THREE.Matrix3() }, uHeadOff: { value: new THREE.Vector3() }, uBrows: { value: 0 } };
   /** the eye looks at what looks at it (off: straight ahead) */
   follow = true;
+  /** the colour of the irises (EYE_COLORS): both eyes are drawn with these */
+  private tint = irisOf(EYE_COLORS[0].id);
   private balls: THREE.Mesh[] = [];
   private lashes: THREE.Mesh[] = [];
   private brows: THREE.Mesh;
@@ -333,22 +390,25 @@ export class Eyes {
     front.setAttribute('aLids', new THREE.BufferAttribute(e.at, 4));
     front.setIndex(e.indices);
     const { uBlink, uBrows } = this.uniforms, hairs = (dark: number[], light: number[], of: { own?: THREE.Color; uBrows?: { value: number } } = {}) => faceHairMaterial(new THREE.Color(...dark), new THREE.Color(...light), uBlink, of);
-    const dark = hairs([0.06, 0.06, 0.06], [0.45, 0.45, 0.45], { own: new THREE.Color(0.090, 0.050, 0.040) }), fair = hairs([0.700, 0.630, 0.610], [0.880, 0.845, 0.845]);
+    const dark = hairs([0.06, 0.06, 0.06], [0.45, 0.45, 0.45], { own: new THREE.Color(0.090, 0.050, 0.040) }), fair = hairs([0.200, 0.150, 0.140], [0.560, 0.500, 0.485]);
     const up = hairGeometry(lashHairs(false)), down = hairGeometry(lashHairs(true));
     for (let s = 0; s < 2; s++) {
       const u = { uEyeIn: { value: new THREE.Matrix3() }, uGaze: { value: new THREE.Matrix3() } };
-      const b = new THREE.Mesh(front, eyeMaterial({ uBlink: this.uniforms.uBlink, ...u }));
+      const b = new THREE.Mesh(front, eyeMaterial({ uBlink: this.uniforms.uBlink, ...this.tint, ...u }));
       const l = new THREE.Mesh(up, dark), w = new THREE.Mesh(down, fair);
       sizePixels(l); sizePixels(w);
       for (const m of [b, l, w]) { m.matrixAutoUpdate = false; m.frustumCulled = false; this.group.add(m); }
       this.balls.push(b); this.lashes.push(l, w); this.turned.push(u);
     }
-    const brows = new THREE.Mesh(hairGeometry(browHairs()), hairs([0.360, 0.302, 0.300], [0.740, 0.698, 0.695], { uBrows }));
+    const brows = new THREE.Mesh(hairGeometry(browHairs()), hairs([0.165, 0.150, 0.150], [0.600, 0.575, 0.575], { uBrows }));
     sizePixels(brows);
     brows.matrixAutoUpdate = false; brows.frustumCulled = false;
     this.group.add(brows);
     this.brows = brows;
   }
+
+  /** give the irises one of the colours of EYE_COLORS */
+  setColor(id: EyeColor) { irisOf(id, this.tint); }
 
   /**
    * Put the eyes where the head is, look at `eye` (a place in the world), and blink now and
@@ -358,6 +418,8 @@ export class Eyes {
     const R = rig.R, T = rig.T, b = UB.HEAD, r = b * 9, t = b * 3;
     this.bone.set(R[r], R[r + 1], R[r + 2], T[t], R[r + 3], R[r + 4], R[r + 5], T[t + 1], R[r + 6], R[r + 7], R[r + 8], T[t + 2], 0, 0, 0, 1);
     this.uniforms.uHeadTurn.value.setFromMatrix4(this.bone);
+    // (how far the head is from where it stands at rest: in her shoes that much higher)
+    this.uniforms.uHeadOff.value.set(0, HEAD.y0, HEAD.z0).applyMatrix4(this.bone).sub(AT_REST);
     // blinking: quick down, slower up
     let shut = 0;
     if (lively) {

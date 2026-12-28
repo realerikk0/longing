@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { CUT_PARS, GLSL_NOISE, cutLast, swap } from './shade';
 import { bodyRing } from '../body/bodyMesh';
-import { SU, Y_WAIST } from '../sim/skirt';
+import { LEN, SU, Y_WAIST } from '../sim/skirt';
+import { DRAPE_PARS, seamAngleGLSL } from './drape';
+import { VELVET_PARS, velvetBase } from './topMaterial';
 
 const PARS = /* glsl */ `
 varying vec2 vAng;
@@ -15,13 +17,25 @@ varying vec3 vShadowN;
 varying float vOut;
 `;
 
+const SEAM_ANGLE = seamAngleGLSL();
+
 const FRAG_PARS = /* glsl */ `
 ${GLSL_NOISE}
-${CUT_PARS}// the ribs of the twill: up to the right, steeper than the diagonal, 0.85 mm apart
-const vec2 RIB = vec2(0.891, 0.454) / 0.00085;
+${CUT_PARS}${VELVET_PARS}${SEAM_ANGLE}
+// how much of the sheen the pile gives back here
+float skirtNap = 1.0;
 // which side of the cloth is seen (1: the right side), and from where (1: from outside the skirt)
 float clothRight;
 float seenOut;
+${DRAPE_PARS}
+// where the pixel lies on the figure at rest: at what angle round it, and how high
+#ifdef BAND
+#define DRAPE_A (6.2831853 * vSuv.x)
+#define DRAPE_Y (${Y_WAIST.toFixed(5)} + vCloth.y)
+#else
+#define DRAPE_A seamAngle(vSuv.x)
+#define DRAPE_Y (${Y_WAIST.toFixed(5)} - ${LEN.toFixed(5)} * vSuv.y)
+#endif
 // the slope of a height (metres) that changes by dh from pixel to pixel: its gradient over the surface
 vec3 slopeOf(vec3 n, vec2 dh) {
   vec3 px = dFdx(-vViewPosition), py = dFdy(-vViewPosition);
@@ -41,7 +55,8 @@ const COLOR = /* glsl */ `
   // 15 mm cell), and across the centimetre the filter looks over (SHADOW_CRISP) one triangle's
   // plane runs under its neighbours: every other triangle stood in their shadow, a row of dark
   // teeth down the pleat. The cloth's own normal turns smoothly from corner to corner.
-  #ifdef SHADOW_PLANE
+  // (With the shadows switched off no lamp throws any: there is no filter then, and nothing to tell it.)
+  #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
   shadowPlaneSlope = -vShadowN.xy / (vShadowN.z < 0.0 ? min(vShadowN.z, -1e-5) : max(vShadowN.z, 1e-5));
   #endif
   // The right side of a panel faces out of the skirt (vFold.z 1) or, folded back under the pleat
@@ -79,34 +94,22 @@ const COLOR = /* glsl */ `
     cutAway = true;
   }
   vec3 pc = vec3(vCloth, 0.0);
+#ifndef BAND
+  // the notch in the hem, where the end of the wrap lies over its beginning (render/drape.ts)
+  if ((1.0 - vSuv.y) * ${LEN.toFixed(5)} < drapeNotch(DRAPE_A)) cutAway = true;
+#endif
   // screen-door fade for pieces that have fallen off
   if (vFade < 0.999 && hash31(vec3(gl_FragCoord.xy, 1.0)) > vFade) cutAway = true;
   // ragged edge along tears
   float fr = vnoise(pc * 1000.0) * 0.6 + vnoise(pc * 2700.0) * 0.4;
   if (vTear > 0.01 && fr < vTear * 0.42 - 0.1) cutAway = true;
   float fray = smoothstep(0.25, 0.9, vTear);
-  // heathered wool, and the ribs of its twill where they are wide enough to see
-  float sp = vnoise(pc * 900.0);
-  float sp2 = vnoise(pc * 2400.0);
-  float ph = dot(vCloth, RIB);
-  float ribs = (1.0 - smoothstep(0.25, 0.7, fwidth(ph))) * seenOut;
-  vec3 c = diffuseColor.rgb * (0.82 + 0.3 * sp + 0.22 * sp2) * (1.0 + 0.1 * ribs * sin(6.2831853 * ph));
-  float v = vSuv.y;
-#ifdef BAND
-  // two rows of stitching
-  float row = min(abs(v - 0.09), abs(v - 0.91)) * 0.034;
-  float dash = step(0.3, fract(vCloth.x / 0.0032));
-  c *= 1.0 - 0.3 * dash * (1.0 - smoothstep(0.0002, 0.0005, row)) * (1.0 - smoothstep(0.0003, 0.0009, fwidth(vCloth.x)));
-#else
-  // hem trim
-  float aa = fwidth(v) * 1.2;
-  float s1 = smoothstep(0.878 - aa, 0.878 + aa, v) - smoothstep(0.894 - aa, 0.894 + aa, v);
-  float s2 = smoothstep(0.91 - aa, 0.91 + aa, v) - smoothstep(0.926 - aa, 0.926 + aa, v);
-  float s3 = smoothstep(0.942 - aa, 0.942 + aa, v) - smoothstep(0.958 - aa, 0.958 + aa, v);
-  float stripe = clamp(s1 + s2 + s3, 0.0, 1.0);
-  c = mix(c, vec3(0.86, 0.85, 0.82) * (0.9 + 0.15 * sp), stripe * clothRight * seenOut);
-  // inside the skirt: the lining, bluer and smoother
-  c = mix(vec3(0.026, 0.029, 0.043) * (0.92 + 0.16 * sp), c, seenOut);
+  // velvet: its pile gives the light back more here and less there (render/topMaterial.ts); the lining inside has none
+  skirtNap = velvetNap(pc) * seenOut;
+  vec3 c = diffuseColor.rgb;
+#ifndef BAND
+  // inside the skirt: the lining, smooth
+  c = mix(vec3(0.016, 0.016, 0.020) * (0.92 + 0.16 * vnoise(pc * 900.0)), c, seenOut);
 #endif
   // loose threads at torn edges read lighter
   c = mix(c, c * 1.6 + 0.03, fray * step(0.55, fr));
@@ -115,25 +118,14 @@ const COLOR = /* glsl */ `
 
 const NORMAL = /* glsl */ `
 {
-  float ph = dot(vCloth, RIB);
-  float ribs = (1.0 - smoothstep(0.25, 0.7, fwidth(ph))) * seenOut;
-  // Ribs 0.04 mm high, and no steeper than they are woven. Where the grid of the cloth is
-  // squeezed (pinched in the fingers, crumpled at a lifted hem) the ribs come out closer
-  // together than their 0.85 mm, and at the same height that much steeper; lit from the side
-  // they showed as a row of black lines. The slope stops at what the ribs have in flat cloth.
-  vec3 across = slopeOf(normal, vec2(dFdx(ph), dFdy(ph)));
-  // The slope is measured on the triangle and laid on the normal the cloth is lit by. Where the
-  // two are far apart (a cell bent sharply at the pinch, the rim of a fold turning away: 45 to
-  // 60 degrees at the pinch) it tilts that normal the wrong way, and on the edge of the light
-  // one rib goes black along the crease. No ribs in the relief there; the colour keeps them.
-  float even = smoothstep(0.7, 0.9, abs(dot(normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))), normal)));
-  vec3 slope = 0.00004 * ribs * even * 6.2831853 * cos(6.2831853 * ph) * min(1.0, length(RIB) / max(length(across), 1.0)) * across;
+  // the folds the cloth is wrapped in (render/drape.ts): seen from outside, on the right side of it
+  float up = seenOut * drapeHigh(DRAPE_A, DRAPE_Y) * (gl_FrontFacing ? 1.0 : -1.0);
 #ifndef BAND
-  // the hem is turned up inside: the cloth stands half a millimetre proud of it
-  float up = 0.0005 * smoothstep(0.846, 0.856, vSuv.y);
-  slope += slopeOf(normal, vec2(dFdx(up), dFdy(up)));
+  // the hem is turned up inside: the cloth stands half a millimetre proud of it (along the notch as well)
+  float hem = (1.0 - vSuv.y) * ${LEN.toFixed(5)} - drapeNotch(DRAPE_A);
+  up += 0.0005 * (1.0 - smoothstep(0.0110, 0.0135, hem));
 #endif
-  normal = normalize(normal - slope);
+  normal = normalize(normal - slopeOf(normal, vec2(dFdx(up), dFdy(up))));
 }`;
 
 const ROUGH = /* glsl */ `
@@ -164,21 +156,12 @@ const SHADOW_GAP = '0.012';
 const SHADOW_CRISP = '0.010';
 
 /**
- * Wool twill with hem stripes, a turned-up hem, a lining on the wrong side, frayed tear edges
- * and a dithered fade for fallen pieces. The same cloth makes the waistband (band = true).
+ * The velvet of the dress (render/topMaterial.ts) as its skirt has it: with a turned-up hem, a lining on
+ * the wrong side, frayed tear edges and a dithered fade for fallen pieces. The same cloth makes the band
+ * the skirt is sewn to at the hips (band = true).
  */
 export function makeSkirtMaterial(band = false): THREE.MeshPhysicalMaterial {
-  const m = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color('#1d1f24'),
-    roughness: 0.95,
-    metalness: 0,
-    sheen: 1,
-    sheenRoughness: 0.75,
-    sheenColor: new THREE.Color(0.2, 0.21, 0.24),
-    side: THREE.DoubleSide,
-    envMapIntensity: 0.6,
-  });
-  m.shadowSide = THREE.DoubleSide;
+  const m = velvetBase();
   m.defines = { ...m.defines, SHADOW_CRISP, SHADOW_PLANE: '' };
   if (band) m.defines = { ...m.defines, BAND: '' };
   m.onBeforeCompile = (sh) => {
@@ -229,24 +212,26 @@ if (aFold.x < 0.0 && aFold.z > 0.0 && vOut > 0.0) {
     frag('#include <color_fragment>', '#include <color_fragment>\n' + COLOR);
     frag('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + ROUGH);
     frag('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + NORMAL);
+    frag('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.sheenColor *= skirtNap;');
     frag('#include <opaque_fragment>', SHADE);
     sh.fragmentShader = cutLast(sh.fragmentShader);
   };
-  m.customProgramCacheKey = () => (band ? 'skirt-band-v16' : 'skirt-v16');
+  m.customProgramCacheKey = () => (band ? 'skirt-band-v21' : 'skirt-v21');
   return m;
 }
 
 /**
- * The waistband: a flat band of the skirt's cloth that the pleats are sewn into. It lies against
- * the body at its upper edge and stands off it at the lower one by what the pleats under it take up.
+ * The band at the hips: a flat band of the dress's cloth that its skirt is sewn to, and into which its upper
+ * half goes. It lies against the body at its upper edge and stands off it at the lower one by what the skirt under it takes up.
  */
 export function makeWaistband(): THREE.Mesh {
   const N = SU;
   // up the band, from the lip under its lower edge to the roll of its upper one: height over the waist seam, off the body
   // (the lip goes inward and up: were it to hang a hair's breadth under the edge, it would be seen from above as a
   // dark line a quarter of a pixel wide, here one dash of it and there another)
-  const FACE = 6, y0 = -0.004, y1 = 0.03, o0 = 0.0098, o1 = 0.005;
-  const prof: number[][] = [[y0 + 0.0014, 0.0068, 0], [y0 + 0.0003, 0.0088, 0]];
+  // (a plain skirt takes up little under it: the band stands off the body by hardly more than the cloth does)
+  const FACE = 6, y0 = -0.004, y1 = 0.03, o0 = 0.0084, o1 = 0.005;
+  const prof: number[][] = [[y0 + 0.0014, o0 - 0.0028, 0], [y0 + 0.0003, o0 - 0.0009, 0]];
   for (let k = 0; k <= FACE; k++) {
     const t = k / FACE;
     prof.push([y0 + (y1 - y0) * t, o0 + (o1 - o0) * t + 0.0003 * Math.sin(Math.PI * t), t]);

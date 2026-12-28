@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { SU } from '../sim/skirt';
 import { KNIT_EDGE, LADDERS, WALES, Y_TOP } from '../sim/hosiery';
-import { FOOT, H } from '../body/figure';
+import { FOOT, H, H0, SLIM, hipsX } from '../body/figure';
 import { DIM } from '../body/sdf';
 import { NU, NR } from '../body/bodyMesh';
 import type { Skeleton } from '../body/skeleton';
@@ -259,7 +259,7 @@ float knitNear = 0.0, knitInteg = 1.0;
 float knitWeight(vec3 rest) {
   float ax = abs(rest.x);
   float band = smoothstep(${f(Y_TOP - 0.028)}, ${f(Y_TOP - 0.024)}, rest.y);
-  float cut = ${f(CROTCH_Y + 0.004)} + 0.105 * smoothstep(0.035, 0.165, ax);
+  float cut = ${f(CROTCH_Y + 0.004)} + 0.105 * smoothstep(0.035, ${f(0.165 * SLIM * hipsX(H0.hipWidest))}, ax);
   float brief = smoothstep(cut - 0.003, cut + 0.003, rest.y);
   float seam = (1.0 - smoothstep(0.0008, 0.0022, ax)) * smoothstep(${f(CROTCH_Y - 0.012)}, ${f(CROTCH_Y + 0.004)}, rest.y);
   // (the toe cap takes up the front quarter of the foot: it ends a centimetre behind the webs of the toes)

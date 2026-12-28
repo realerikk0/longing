@@ -155,6 +155,18 @@ svg { display: block; }
 }
 .sw:hover { outline-color: var(--hair-strong); }
 .sw.on { outline-color: var(--champagne); }
+/* a few of them at the end of a row of the settings */
+.picks { display: flex; gap: 12px; padding: 2px 4px 2px 0; }
+.picks .sw { width: 22px; }
+/* or a few words to choose among */
+.pick {
+  padding: 3px 9px; border-radius: 11px; font-size: 12.5px; letter-spacing: 1px; color: var(--ink-dim);
+  outline: 1px solid transparent; transition: outline-color 0.15s, color 0.15s;
+}
+.picks:has(.pick) { gap: 4px; }
+.pick:hover { color: var(--ink); outline-color: var(--hair-strong); }
+.pick.on { color: var(--champagne); outline-color: var(--champagne); }
+.picks.busy { pointer-events: none; opacity: 0.6; }
 
 /* rows */
 .row { display: flex; align-items: center; gap: 10px; min-height: 32px; font-size: 13.5px; }

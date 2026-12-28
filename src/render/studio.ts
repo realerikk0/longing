@@ -211,9 +211,10 @@ export class Studio {
 
   /**
    * Fit the key light's shadow to the figure as it stands now: the tighter the frame, the
-   * finer the shadow. The frame moves in whole texels, so the shadow does not crawl.
+   * finer the shadow. The frame moves in whole texels, so the shadow does not crawl. `up`: how much
+   * higher than barefoot she stands (in her shoes), metres.
    */
-  fitShadow(skel: Skeleton) {
+  fitShadow(skel: Skeleton, up = 0) {
     const key = this.stage.key, cam = key.shadow.camera;
     key.updateMatrixWorld();
     key.target.updateMatrixWorld();
@@ -229,12 +230,12 @@ export class Studio {
       y0 = Math.min(y0, _v.y - r); y1 = Math.max(y1, _v.y + r);
     };
     // trunk and skirt, then the joints of both legs and the toes
-    add(0, DIM.Y_TOP - 0.1, 0, 0.3);
-    add(0, DIM.HIP[1] - 0.05, 0, 0.36);
+    add(0, DIM.Y_TOP - 0.1 + up, 0, 0.3);
+    add(0, DIM.HIP[1] - 0.05 + up, 0, 0.36);
     // the chest with the arms as they hang, and the head (above the waist the figure keeps to itself)
-    add(0, UP.axilla - 0.05, 0, 0.4);
-    add(0, DIM.HIP[1] - 0.03, 0, 0.42);
-    add(0, UP.vertex - 0.11, 0, 0.16);
+    add(0, UP.axilla - 0.05 + up, 0, 0.4);
+    add(0, DIM.HIP[1] - 0.03 + up, 0, 0.42);
+    add(0, UP.vertex - 0.11 + up, 0, 0.16);
     const o = skel.o, R = skel.R;
     for (let s = 0; s < 2; s++) {
       const k = (2 + s * 3) * 3, a = (3 + s * 3) * 3, f = (3 + s * 3) * 9;

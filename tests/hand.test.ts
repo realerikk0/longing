@@ -8,12 +8,15 @@
 // 5. The arms: the hands hang clear of the skirt and of the hips, and are not each other's image.
 
 import { describe, expect, it } from 'vitest';
+import { BodyMesh } from '../src/body/bodyMesh';
 import { HAND_AT, HAND_CODE, HAND_COUNT, HAND_JOINTS, HAND_NAILS } from '../src/body/handCode';
 import { handMesh } from '../src/body/handModel';
+import { BodyCollider } from '../src/body/sdf';
 import { Skeleton } from '../src/body/skeleton';
 import { ARM_BONES, type ArmPose, Skinned, UB, UpperRig, easyArm } from '../src/body/upperBody';
 import { TOP, pastWrist, skinPart, underNet } from '../src/body/upperMesh';
 import { ARM_A, ARM_F, ARM_P, FINGERS, JOINT, LEN, partDist, sdfUpper } from '../src/body/upperShape';
+import { SU, SV, Skirt } from '../src/sim/skirt';
 
 const raw = handMesh(), net = skinPart('hands'), N = net.n / 2;
 const at = (p: ArrayLike<number>, v: number) => [p[v * 3], p[v * 3 + 1], p[v * 3 + 2]];
@@ -214,34 +217,53 @@ describe('the hands: the bones', () => {
 
 describe('the hands: how they hang', () => {
   const skel = new Skeleton(), rig = new UpperRig(skel), hand = new Skinned(net), under = new Skinned(underNet());
-  // The skirt as it hangs: a cone from 270 mm across at 905 mm to 431 mm at its hem, 675 mm over the
-  // floor, three quarters as deep as it is wide.
+  // The skirt of the dress as it hangs on her while she stands: the cloth itself, come to rest. It is cut to the hips: 167 mm to
+  // either side at its seam, 185 mm at its widest, 100 mm under that, and all but as wide at its hem, 715 mm over the floor.
+  // (A cone stood here for the pleated skirt, drawn by hand on the figure as it was then, 135 mm to either side at 905 mm and 215 mm
+  // at a hem 675 mm over the floor: the hips of the figure as it is now are wider than that cone was at its top.)
+  const cloth = (() => {
+    const body = new BodyMesh(), col = new BodyCollider(), s = new Skirt();
+    col.bind(skel.o, skel.R, skel.restO);
+    skel.update(); body.skin(skel);
+    s.skin = body;
+    s.settle(col, skel);
+    const pos = s.pos.slice(0, SU * SV * 3), nrm = s.nrm.slice(0, SU * SV * 3);
+    let top = 0, hem = 9, wide = 0;
+    for (let p = 0; p < pos.length; p += 3) { top = Math.max(top, pos[p + 1]); hem = Math.min(hem, pos[p + 1]); wide = Math.max(wide, Math.abs(pos[p])); }
+    return { pos, nrm, top, hem, wide };
+  })();
+  /** how far outside that cloth a place is, metres (inside it: negative): from the nearest of its particles, which lie 7 mm apart, and on the side that one faces away from */
   const skirt = (x: number, y: number, z: number) => {
-    if (y < 0.665 || y > 0.905) return 1;
-    const h = (0.905 - y) / 0.23, l = Math.hypot(x / (0.135 + 0.0805 * h), z / (0.105 + 0.062 * h));
-    return ((l - 1) * Math.hypot(x, z)) / l;
+    const { pos, nrm } = cloth;
+    if (y > cloth.top + 0.04 || y < cloth.hem - 0.04) return 1;
+    let best = 1, at = 0;
+    for (let p = 0; p < pos.length; p += 3) { const d = (pos[p] - x) ** 2 + (pos[p + 1] - y) ** 2 + (pos[p + 2] - z) ** 2; if (d < best) { best = d; at = p; } }
+    return ((x - pos[at]) * nrm[at] + (y - pos[at + 1]) * nrm[at + 1] + (z - pos[at + 2]) * nrm[at + 2] < 0 ? -1 : 1) * Math.sqrt(best);
   };
   /** how clear of the skirt the hands and forearms are, and of the trunk the arms below the armpit */
   const clear = () => {
     hand.skin(rig, true); under.skin(rig, true);
-    let cloth = 1, trunk = 1;
+    let off = 1, trunk = 1;
     const PD = new Float64Array(7);
     for (const m of [hand, under]) for (let v = 0; v < m.n; v++) {
       if (m.arm[v] < 0.98) continue;
       const [x, y, z] = at(m.pos, v);
-      cloth = Math.min(cloth, skirt(x, y, z));
+      off = Math.min(off, skirt(x, y, z));
       if (y < 1.2) { partDist(Math.abs(x), y, z, PD); trunk = Math.min(trunk, PD[0]); }
     }
-    return [cloth, trunk];
+    return [off, trunk];
   };
   it('beside the thighs, 440 to 480 mm apart at their outer edges, clear of the skirt and of the side of the chest', () => {
     rig.update(skel);
-    const [cloth, trunk] = clear();
+    const [off, trunk] = clear();
     const wide = [0, 0];
     for (let v = 0; v < hand.n; v++) wide[v < N ? 0 : 1] = Math.max(wide[v < N ? 0 : 1], Math.abs(hand.pos[v * 3]));
     expect(wide[0] + wide[1]).toBeGreaterThan(0.44); expect(wide[0] + wide[1]).toBeLessThan(0.48);
-    // (a hand that hangs at ease all but touches the side of a skirt; and the cloth is some millimetres narrower than the cone)
-    expect(cloth).toBeGreaterThan(0.008); expect(cloth).toBeLessThan(0.020);
+    expect(cloth.top - cloth.hem).toBeGreaterThan(0.22); expect(cloth.wide).toBeGreaterThan(0.17); expect(cloth.wide).toBeLessThan(0.20);
+    // (A hand that hangs at ease all but touches the side of a skirt. This one lies on the hips: the forearm passes its upper end a
+    // finger's breadth off, 20 mm, and the hand hangs as far beside it. They were held to 8 to 20 mm from the cone, which stood some
+    // millimetres outside the cloth it was drawn for; from the cloth itself that is 25 at the most.)
+    expect(off).toBeGreaterThan(0.008); expect(off).toBeLessThan(0.025);
     expect(trunk).toBeGreaterThan(0.0005);
     // the upper arms hang 4 to 7.5 degrees off the plumb line, the forearms up to 10 degrees outward, and forward by what an elbow is bent that does nothing
     for (let s = 0; s < 2; s++) {
@@ -258,8 +280,8 @@ describe('the hands: how they hang', () => {
       rig.arm = [easyArm(0), easyArm(1)];
       for (const p of rig.arm) { p.fwd += a; p.elbow += 0.7 * Math.max(0, a); }
       rig.update(skel);
-      const [cloth, trunk] = clear();
-      expect(cloth, `swung by ${a}`).toBeGreaterThan(0);
+      const [off, trunk] = clear();
+      expect(off, `swung by ${a}`).toBeGreaterThan(0);
       expect(trunk, `swung by ${a}`).toBeGreaterThan(-0.001);
     }
   });

@@ -71,14 +71,44 @@ export function lidTurn(x: number): number {
  * The axis it turns about runs from side to side at the depth of the middle of the eyeball, a
  * millimetre below it, and bends down toward the nose and a little over the outer third, so that
  * the edge of the lid comes to lie on that of the lower one all along (fitted to the two lines of
- * the mesh: they meet within 0.15 mm). Metres, the head's frame.
+ * the mesh as scripts/head/face.py leaves them: they meet within 0.16 mm). Metres, the head's frame.
  */
-export const LID_AXIS = { y: 0.10017, nose: { from: 0.03095, bend: 44.6 }, outer: { at: 0.04361, wide: 0.00235, deep: 0.00084 } };
+export const LID_AXIS = { y: 0.10027, nose: { from: 0.03003, bend: 52.66 }, outer: { at: 0.04361, wide: 0.00235, deep: 0.00084 } };
 /** its height at x */
 export const lidAxis = (x: number) => LID_AXIS.y - LID_AXIS.nose.bend * Math.max(0, LID_AXIS.nose.from - x) ** 2 - LID_AXIS.outer.deep * Math.exp(-(((x - LID_AXIS.outer.at) / LID_AXIS.outer.wide) ** 2));
 /** how much of that turn a place so far up from the edge of the lid still makes: none from `to` on, over the fold (metres) */
 export const LID_GIVES = { to: 0.0088, pow: 1.35 };
 const lidGives = (up: number) => (1 - Math.min(1, Math.max(0, up / LID_GIVES.to))) ** LID_GIVES.pow;
+/**
+ * Toward the outer corner the eye closes within four millimetres, and so that turn falls off as fast. The edge of the
+ * lid has to make it, to come down on the other one. The skin over the edge has not: turned like the edge under it,
+ * the shut lid ended in a wall before the corner, two millimetres high within one, and a fold ran up from there. So the
+ * skin takes the turn of another place, as if the fall were `by` times as long about its middle: less before that, more
+ * after it, running out over the skin past the corner (`past`: from where to where beyond it, metres). `up`: how far
+ * over the edge that begins, and from where on it is all of it. (Over the inner half of the eye nothing comes of it:
+ * the turn is all but the same there for a long way.)
+ */
+export const LID_SPREAD = { by: 2, up: [0.0005, 0.0035], past: [0.003, 0.008] };
+/** the turn of the edge at x as the lid makes it: none any more 4 mm beside the ends of the opening */
+const edgeTurn = (x: number) => { const l = lidEdges(); return lidTurn(x) * (1 - ss(0, 0.004, Math.max(0, l.from - x, x - l.to))); };
+let fallAt = 0;
+/** where, outward of the middle of the eye, that turn is down to half of what it is there (the head's frame) */
+function lidFall(): number {
+  if (!fallAt) {
+    let a = FACE.eye[0], b = lidEdges().to;
+    const half = lidTurn(a) / 2;
+    for (let i = 0; i < 30; i++) { const m = (a + b) / 2; if (lidTurn(m) > half) a = m; else b = m; }
+    fallAt = (a + b) / 2;
+  }
+  return fallAt;
+}
+/** the turn of the skin of the upper lid at x, so far up from its edge */
+export function skinTurn(x: number, up: number): number {
+  const s = LID_SPREAD, far = ss(s.up[0], s.up[1], up) * ss(0, 0.0025, x - FACE.eye[0]), own = edgeTurn(x);
+  if (far <= 0) return own;
+  const m = lidFall();
+  return own + (edgeTurn(m + (x - m) / s.by) * (1 - ss(s.past[0], s.past[1], x - lidEdges().to)) - own) * far;
+}
 
 /**
  * Who looks down at her sees the eyes otherwise: between these heights over the level of her eyes (as sines: 8 and
@@ -181,7 +211,7 @@ const atRim = (inside: number) => ss(-0.0012, 0.0037, inside);
 /** the light that is kept off the skin right under the nose: how much of it, how far to either side, how high over the chin, and how far up and down (metres) */
 export const UNDER_NOSE = { much: 0.36, wide: 0.0095, y: 0.0503, high: 0.0034 };
 /** how much of a hollow a place on the front of the face is that is none, but has the light kept off it: right under the nose, under the lower lip, under the eyes */
-const kept = (x: number, y: number) => UNDER_NOSE.much * bell(x / UNDER_NOSE.wide, (y - UNDER_NOSE.y) / UNDER_NOSE.high) + 0.12 * bell(x / 0.011, (y - 0.0210) / 0.0030) + 0.12 * bell((x - 0.031) / 0.013, (y - 0.0890) / 0.0055);
+const kept = (x: number, y: number) => UNDER_NOSE.much * bell(x / UNDER_NOSE.wide, (y - UNDER_NOSE.y) / UNDER_NOSE.high) + 0.12 * bell(x / 0.011, (y - 0.0192) / 0.0030) + 0.12 * bell((x - 0.031) / 0.013, (y - 0.0883) / 0.0055);
 
 export function paintFace(m: HeadMesh): FacePaint {
   const h = headHalf(), { pos, zone, line } = h, L = { ...line };
@@ -202,8 +232,7 @@ export function paintFace(m: HeadMesh): FacePaint {
       // the upper lid with its rim turns as its edge does, less and less up to the fold; what lies below the corners does not,
       // nor does the end of that rim, which at the inner corner runs round and a little way along the edge of the lower lid
       const above = k === ZONE.lidUp ? ss(-0.3, 0.3, Math.abs(edge[o + 3]) - Math.abs(edge[o + 2])) : k === ZONE.lidDown ? 0 : ss(-0.0004, 0.0008, y - (x < lids.from ? lids.up(lids.from).y : x > lids.to ? lids.up(lids.to).y : (lids.up(x).y + lids.down(x).y) / 2));
-      const aside = Math.max(0, lids.from - x, x - lids.to);
-      if (above > 0) turn[v] = above * lidTurn(x) * lidGives(k === ZONE.lidUp ? 0 : edge[o + 2] / 1000) * (1 - ss(0, 0.004, aside));
+      if (above > 0) turn[v] = above * (k === ZONE.lidUp ? edgeTurn(x) : skinTurn(x, edge[o + 2] / 1000) * lidGives(edge[o + 2] / 1000));
     }
     face[p] = hair[v];
     const front = ss(0.030, 0.050, z) * ss(0.165, 0.150, y) * ss(-0.004, 0.004, y);

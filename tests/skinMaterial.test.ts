@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { DataUtils, type Material, type Mesh, ShaderLib, type ShaderMaterial, type WebGLRenderer } from 'three';
 import { expect, it } from 'vitest';
 import { HEAD } from '../src/body/headShape';
+import { TOP } from '../src/body/upperMesh';
 import { Eyes } from '../src/render/eyes';
 import { ALONG, NOSTRIL_RIM, REACH } from '../src/render/faceSkin';
 import { makeHosieryMaterial } from '../src/render/hosieryMaterial';
@@ -126,11 +127,15 @@ it('gives every smoothstep its edges in order', () => {
   expect(turned('smoothstep(2.0, -1.0, x) + smoothstep( 0.1, 0.2, y )')).toEqual(['2.0, -1.0']);
   expect(turned('smoothstep(mix(0.8, 0.9, a), mix(0.3, 0.4, b), x) + smoothstep(vec2(0.1, 0.5), vec2(0.4), y) + smoothstep(mix(-2.0, -9.0, a), mix(6.0, -4.0, a), z)')).toEqual(['mix(0.8, 0.9, a), mix(0.3, 0.4, b)', 'vec2(0.1, 0.5), vec2(0.4)']);
   expect(untold('smoothstep(a, 1.0, x) + smoothstep(b ? 0.1 : 0.2, 1.0, y) + smoothstep(vec4(0.0), vec4(1.0), z)')).toEqual(['a, 1.0']);
+  /** a place so far past the lower end of the band of the dress, as its shader writes it */
+  const fold = (past: number) => (TOP.fold + past).toFixed(5);
   // Of these the text does not tell. They have been looked at one by one: the first edge lies under the second, whatever they are measured by comes to (a new one has to be looked at too).
-  const seen = new Set(['0.6 * R_KNEE, 1.4 * R_KNEE', 'cut - 0.003, cut + 0.003', 'toes - 0.004, toes + 0.004', '0.55 * r, r', '1.0 - soft, 1.0 + 0.4 * soft', '0.5 * len, len',
+  const seen = new Set(['0.6 * R_KNEE, 1.4 * R_KNEE', 'cut - 0.003, cut + 0.003', 'toes - 0.004, toes + 0.004', '0.55 * r, r', '1.0 - soft, 1.0 + 0.4 * soft', '1.0 - soft, 1.0 + soft', '0.035, 0.035 + max(0.035, fine)', '0.5 * len, len',
     '0.3 * px, 0.0012 + 1.5 * px', '0.0, 0.0015 + 2.0 * px', ...[0.878, 0.894, 0.91, 0.926, 0.942, 0.958].map((v) => `${v} - aa, ${v} + aa`),
     '0.5 * wide, 1.5 * wide', '-0.4, skInto', 'tip, tip + 4.5', '0.0, size', 'core - 0.6 - 0.4 * third, core + 0.8 + 0.4 * third', 'deep - 2.0, deep + 2.5',
-    'half_ - 1.2 * soft, half_ + 1.0 * soft', '-half_ - 1.4 * soft, 1.6 * soft - half_', '-0.7 * half_, 0.5 * half_', '5.3000 - 0.9 * flank, 6.9500 + 0.5 * flank']);
+    'half_ - 1.2 * soft, half_ + 1.0 * soft', '-half_ - 1.4 * soft, 1.6 * soft - half_', '-0.7 * half_, 0.5 * half_', '6.4600 - 0.9 * flank, 7.0800 + 0.5 * flank',
+    // (the dress: the shade under the band turned over at its upper edge, 78 mm below that edge, drawn softer by the breadth of a pixel, which is no less than nothing)
+    `${fold(-0.0025)} - px, ${fold(0.0005)} + px`, `${fold(0.001)}, ${fold(0.011)} + 2.0 * px`]);
   const at = new URL('../src/render/', import.meta.url);
   for (const file of readdirSync(at)) expect(turned(readFileSync(new URL(file, at), 'utf8')), file).toEqual([]);
   // and where an edge is a measure of the figure, once it stands there as a number (the hair's shader: hair.test.ts, the down's: follicles.test.ts)
@@ -174,7 +179,7 @@ it('takes a light along for whoever walks round her, in the place of that from b
   const along = uniforms.uFaceRound.value, before = uniforms.uFaceFill.value;
   for (const m of [material, head]) {
     const { fragmentShader } = shaderOf(m);
-    expect(fragmentShader).toMatch(/seenFrom\(\) { return normalize\(cameraPosition - vec3\([^)]*\)\)\.x [^]*turned = seenFrom\(\), aside = abs\(turned\)[^]*goes = aside \* aside \* \(1\.0 \+ uFaceRound\.w\) \/ \(aside \+ uFaceRound\.w\)/);
+    expect(fragmentShader).toMatch(/seenFrom\(\) { return normalize\(cameraPosition - uHeadOff - vec3\([^)]*\)\)\.x [^]*turned = seenFrom\(\), aside = abs\(turned\)[^]*goes = aside \* aside \* \(1\.0 \+ uFaceRound\.w\) \/ \(aside \+ uFaceRound\.w\)/);
     expect(fragmentShader).toMatch(/soft = mix\(soft, [^;]*uFaceRound\.rgb[^;]*, goes\);/);
     expect(fragmentShader).not.toContain('soft += ');
   }

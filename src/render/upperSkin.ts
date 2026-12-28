@@ -3,7 +3,7 @@ import type { HeadMesh } from '../body/headModel';
 import { FACE, HEAD } from '../body/headShape';
 import { UP } from '../body/figure';
 import { ARM_P, FINGERS, sdfUpper } from '../body/upperShape';
-import { TOP, outsideNeck, pastWrist } from '../body/upperMesh';
+import { TOP, belowEdge, pastWrist } from '../body/upperMesh';
 import { paintFace } from './facePaint';
 
 // The look of the skin above the waist from place to place: what skinRegions.ts says of the
@@ -81,9 +81,9 @@ export function upperRegions(s: Skinned): Float32Array {
       flush += 0.24 * kept + (0.12 + 0.18 * ss(-0.025, -0.012, hy)) * throat;
       pallor -= 0.9 * kept + 0.30 * lower + 0.55 * jaw + 0.20 * edge + (0.80 + 0.60 * ss(-0.025, -0.012, hy)) * throat + 0.34 * ss(-0.010, -0.05, hy) * ss(-0.125, -0.07, hy);
     }
-    // The collar and the cuffs lie on the skin with a round edge, and throw a soft shade on it for some 8 mm: darker, and redder.
+    // The upper edge of the dress and the ends of its sleeves lie on the skin with a round edge, and throw a soft shade on it for some 8 mm: darker, and redder.
     // (Under the cloth it is lost at once: that skin is seen when the top is off. What stays of it then is a trace, as a band leaves on the skin.)
-    const rim = w > -0.03 ? w - TOP.cuff : y < TOP.neckTop ? -outsideNeck(x, y, z) : 1, under = ss(0.008, 0, rim) * ss(-0.005, -0.001, rim);
+    const rim = w > -0.03 ? w - TOP.cuff : y < TOP.neckTop ? -belowEdge(x, y, z) : 1, under = ss(0.008, 0, rim) * ss(-0.005, -0.001, rim);
     flush += 0.25 * under; pallor -= 1.1 * under;
     // How open: what stands over the skin within a finger's breadth shuts the sky out (between
     // the fingers, under the chin, in the pit of the throat).

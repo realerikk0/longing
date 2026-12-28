@@ -8,13 +8,13 @@
 // their own two sides. What they keep from themselves is painted: render/facePaint.ts. Where they
 // stand on the head the mesh has a dent, as the skin goes in there behind and before their root.)
 
-import { UP } from './figure';
+import { ARCH_TOP, UP } from './figure';
 import { headDist, headHalf } from './headModel';
 import { HEAD } from './headShape';
 import { made } from './prebuilt';
 import { type NetMesh, surfaceNet } from './surfaceNets';
 import { Skinned, type UpperRig } from './upperBody';
-import { SLEEVE_X, TOP, WAIST_SEAM, join, outsideNeck, pastWrist, topCovers } from './upperMesh';
+import { SLEEVE_X, TOP, WAIST_SEAM, belowEdge, join, pastWrist, topCovers } from './upperMesh';
 import { ARM_A, FORE, JOINT, LEN, UPPER_ARM, sdfUpper } from './upperShape';
 
 /** how far inside the skin it lies, metres (a chord of its cells dips no further into a hollow than this), and how far out from it under the top */
@@ -53,19 +53,19 @@ export function occluderNet(top: boolean): NetMesh {
     const d = sdfUpper(x, y, z, 0, false) + INSIDE + earDent(x, y, z);
     if (!top) return d;
     // (the edge of the cloth is a slope here, not a step)
-    const in_ = y > TOP.neckTop ? 0 : Math.min(outsideNeck(x, y, z), TOP.cuff - pastWrist(x, y, z));
+    const in_ = y > TOP.neckTop ? 0 : Math.min(belowEdge(x, y, z), TOP.cuff - pastWrist(x, y, z));
     return d - (INSIDE + CLOTH) * Math.min(1, Math.max(0, in_ / 0.006));
   };
   const s = JOINT.shoulder, w = JOINT.wrist, far = s[0] + ARM_A[0] * (UPPER_ARM + FORE) + 0.06, reach = 0.21 * LEN;
   const chin = UP.chin - 0.025, low = top ? TOP.hem : WAIST_SEAM - 0.004;
   const trunk = surfaceNet(f, {
-    box: [0, w[1] - 0.06, -0.16, far, chin + 0.02, 0.16], h: COARSE, mirror: true,
+    box: [0, w[1] - 0.06, -0.16 - ARCH_TOP, far, chin + 0.02, 0.16], h: COARSE, mirror: true,
     keep: (x, y, z) => y < chin + COARSE && (y > low || Math.abs(x) > SLEEVE_X) && pastWrist(x, y, z) < COARSE - 0.02,
   });
   // (its cells go with the head, wherever that stands: between them it dips into lips and nostrils)
   const head = surfaceNet(f, { box: [0, chin - 0.01, HEAD.z0 - 0.152, 0.11, UP.vertex + 0.012, HEAD.z0 + 0.128], h: FINE, mirror: true, keep: (_x, y) => y > chin });
   const hands = surfaceNet(f, {
-    box: [w[0] - 0.06, w[1] + ARM_A[1] * reach - 0.02, -0.075, w[0] + ARM_A[0] * reach + 0.04, w[1] + 0.06, 0.095], h: FINE, mirror: true,
+    box: [w[0] - 0.06, w[1] + ARM_A[1] * reach - 0.02, w[2] - 0.063, w[0] + ARM_A[0] * reach + 0.04, w[1] + 0.06, w[2] + 0.107], h: FINE, mirror: true,
     keep: (x, y, z) => pastWrist(x, y, z) > -0.02,
   });
   return join(join(trunk, head), hands);

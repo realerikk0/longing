@@ -1,13 +1,17 @@
 import * as THREE from 'three';
-import { UP } from '../body/figure';
+import { SHOD, UP } from '../body/figure';
 
+/** as tall as she stands when the page opens: in her shoes */
+const TALL = UP.vertex + SHOD;
+/** the figure fills six sevenths of the height of the picture (the lens is 30 degrees) */
+const WHOLE = TALL / 0.86 / (2 * Math.tan((15 * Math.PI) / 180));
 /** the view the app opens with: the whole figure, from the top of the head to the toes */
 export const HOME = {
-  // (from the height of her neck: from lower down her face would be seen from below)
-  pol: 1.42,
-  /** the figure fills six sevenths of the height of the picture (the lens is 30 degrees) */
-  dist: UP.vertex / 0.86 / (2 * Math.tan((15 * Math.PI) / 180)),
-  y: UP.vertex * 0.5,
+  // (from the height of her neck, a quarter of the way up from the tips of her shoulders to her chin: from
+  // lower down her face would be seen from below. On the figure of the database that is 1.42)
+  pol: Math.acos((SHOD + UP.acromion + 0.25 * (UP.chin - UP.acromion) - TALL * 0.5) / WHOLE),
+  dist: WHOLE,
+  y: TALL * 0.5,
 };
 
 /** no nearer than the first, no further off than the second does it stand from what it looks at, metres */
@@ -17,7 +21,7 @@ const PORTRAIT = 1.9;
 /** the middle of her: what the opening view looks at */
 const MIDDLE = new THREE.Vector3(0, HOME.y, 0);
 /** how far from there she reaches as she stands: to her hands, to crown and floor, to her toes and the hair down her back, metres */
-const REACH = new THREE.Vector3(0.26, 0.86, 0.18);
+const REACH = new THREE.Vector3(0.26, 0.89, 0.18);
 /** what is pointed at is her skin or her clothes; what is looked at lies this far behind it, about in the middle of a limb or the head, so that one can go round that, metres */
 const INSIDE = 0.06;
 /**

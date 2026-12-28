@@ -11,16 +11,34 @@ export const SV = 30;
 /** the waistband sits on the hips, a little under the fullest point of the belly */
 export const Y_WAIST = H.abdomen - 0.012;
 /** the hem falls a hand's breadth below the crotch */
-const LEN = (Y_WAIST - (H.crotch - 0.065)) * 1.04;
+export const LEN = (Y_WAIST - (H.crotch - 0.065)) * 1.04;
 /** knife pleats around the skirt; each takes PER columns of the grid */
 export const PLEATS = 24;
 const PER = SU / PLEATS;
 /** columns of a pleat that run back under the pleat before it, from its outer fold to its inner one */
 const UNDER = 2;
-/** how much wider a pleat is pressed at the hem than at the waist: what makes the skirt flare */
-const TAPER = 0.45;
-/** cloth in a pleat, in widths of the pleat at the waist (3 would be a pleat folded all the way) */
-const CLOTH = 2.6;
+// The skirt of a fitted dress: cut to the body. From the seam down it widens as the hips do (FIT more at their fullest,
+// FIT_BY metres under the seam: the outline of the body is 6, 11, 15, 17 and 18 hundredths longer 20, 40, 60, 80 and
+// 100 mm under it), and from there it comes in again by NARROW to the hem, as a skirt does that is to lie on the thighs.
+const FIT = 0.19, FIT_BY = 0.115, NARROW = 0.08;
+/** how wide a row is cut, in widths of the seam: r rows under it, the rows `step` apart */
+const cut = (r: number, step: number): number => {
+  const t = Math.min(1, (r * step) / FIT_BY), d = Math.max(0, (r * step - FIT_BY) / ((SV - 1) * step - FIT_BY));
+  return 1 + FIT * (1 - (1 - t) * (1 - t)) - NARROW * d * d * (3 - 2 * d);
+};
+/**
+ * The skirt of the dress has no pleats: its cloth is drawn where it is simulated. (What draws knife pleats into the
+ * simulated surface is kept below: a pleated skirt is this one with FOLDED and another cut.)
+ */
+const FOLDED = false;
+/**
+ * How wide a stitch can get, in widths of it at the waist. The velvet gives: a row is drawn to the width it was cut
+ * to (softly, as a pleat is drawn shut) and can be stretched to STRETCH more than the widest row before it is cloth
+ * that gives no further. That is the room a thigh takes when it is lifted, which a skirt cut to the body has not got
+ * otherwise: with 3 hundredths, a thigh lifted level drove the cloth through itself.
+ */
+const STRETCH = 0.32;
+const CLOTH = 1 + FIT + STRETCH;
 /** metres between two layers of a pleat that lies closed */
 const PLY = 0.0014;
 /** how readily a pleat opens, and how readily cloth pressed closed gives further */
@@ -198,6 +216,9 @@ export class Skirt {
   private restH = this.f32(SV);
   private openH = 0;
   private restV = LEN / (SV - 1);
+  /** from one row of the cloth to the next, and from one column of a row to the next: as it is cut, metres */
+  get rowStep(): number { return this.restV; }
+  stepAcross(row: number): number { return this.restH[Math.min(SV - 1, Math.max(0, row))]; }
   /** width of a pleat pressed closed, by row; and the cloth in a pleat */
   private wide = new Float32Array(SV);
   private cloth = 0;
@@ -303,7 +324,8 @@ export class Skirt {
   /** Rise along the pelvis' up axis, shared by the sewn row and the visible waistband. */
   private rise = new Float32Array(SU);
   private riseNext = new Float32Array(SU);
-  private bandColumn = new Float32Array(SU);
+  /** the column of the cloth at each of SU even angles round the figure, from the middle of the front toward her left */
+  readonly bandColumn = new Float32Array(SU);
   readonly bandRise = new Float32Array(SU);
   /** per particle, for the step: 0 not looked yet, 1 the skin under it as a plane (skinPl), 2 none near */
   private skinAt = new Uint8Array(this.cap);
@@ -375,7 +397,7 @@ export class Skirt {
     this.cloth = CLOTH * w0;
     this.openH = this.cloth / PER;
     for (let r = 0; r < SV; r++) {
-      this.wide[r] = w0 * (1 + (TAPER * r) / (SV - 1));
+      this.wide[r] = w0 * cut(r, this.restV);
       this.restH[r] = this.wide[r] / PER;
     }
 
@@ -1880,6 +1902,17 @@ export class Skirt {
       const m0 = c % SU % PER, under = m0 < UNDER;
       for (let k = 0; k < 4; k++) {
         const p = cc[c * 4 + k], v = c * 4 + k, v3 = v * 3, m = m0 + (k & 1);
+        if (!FOLDED) {
+          // (plain cloth: the corner is its particle, and all of it lies on top, right side out)
+          const o3 = p * 3;
+          rPos[v3] = pos[o3]; rPos[v3 + 1] = pos[o3 + 1]; rPos[v3 + 2] = pos[o3 + 2];
+          rNrm[v3] = rOut[v3] = nrm[o3]; rNrm[v3 + 1] = rOut[v3 + 1] = nrm[o3 + 1]; rNrm[v3 + 2] = rOut[v3 + 2] = nrm[o3 + 2];
+          rFold[v * 4] = 1; rFold[v * 4 + 1] = 0; rFold[v * 4 + 2] = 1; rFold[v * 4 + 3] = 0;
+          rOver[v * 2] = 0; rOver[v * 2 + 1] = 0;
+          rTear[v] = tear[p];
+          rFade[v] = fade[p];
+          continue;
+        }
         const cut = this.ringCut[rowP[p]];
         const fold = cut ? p : c - m0 + (k >> 1) * SU + UNDER;
         const W = pW[fold], a = pA[fold], D = pD[fold];

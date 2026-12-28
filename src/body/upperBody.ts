@@ -225,6 +225,13 @@ function shareOf(x: number, y: number): number {
   return ss((PD[0] - PD[1] + b) / (2 * b));
 }
 
+/** how much of a point at rest is the arm's, not the trunk's (0..1): what weigh() returns, without the bones */
+export function armShare(px: number, y: number, z: number): number {
+  const x = Math.abs(px);
+  partDist(x, y, z, PD);
+  return shareOf(x, y);
+}
+
 /** how much of what lies so far past the wrist (before it: negative) is the hand's, not the forearm's */
 export const wristShare = (past: number): number => band(-0.020, 0.014, past);
 
@@ -243,12 +250,13 @@ export function weigh(px: number, y: number, z: number, idx: Uint8Array, val: Fl
     // lower in front (the pit of the throat, the chin) than behind
     const sp = band(H.top - 0.005, H.top + 0.065, y);
     const ch = band(UP.underbust - 0.035, UP.underbust + 0.055, y);
-    const yn = y + 0.5 * (z + 0.02), mid = (UP.suprasternale + UP.cervicale) / 2;
+    // (aslant about the middle of the neck, which stands 10 mm before its joint: further back on a figure who carries it so)
+    const yn = y + 0.5 * (z - JOINT.neck[2] - 0.010), mid = (UP.suprasternale + UP.cervicale) / 2;
     let nk = band(mid - 0.012, mid + 0.045, yn);
     // (not the tops of the shoulders, which are as high)
     nk *= 1 - band(0.050, 0.090, x) * (1 - band(UP.neckSide, UP.neckSide + 0.03, y));
     // (the head is one piece from the line of the jaw up: what bends lies below it, across the way the neck leans)
-    const hd = band(-0.024, 0.014, upNeck((y - HEAD.y0) / HEAD.s, (z - HEAD.z0) / HEAD.s));
+    const hd = band(-0.024, 0.014, upNeck((y - HEAD.y0) / HEAD.s, HEAD.deep(y, z)));
     // the girdle of the shoulder goes a little with its collarbone
     const cl = 0.6 * band(0.06, 0.15, x) * band(UP.axilla + 0.02, UP.axilla + 0.07, y);
     const t = 1 - wa;

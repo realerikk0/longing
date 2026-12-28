@@ -10,11 +10,18 @@
 //
 // Sizes: heights from the landmarks of figure.ts (UP), lengths in metres of the mean figure
 // times LEN, breadths, depths and radii times SLIM.
+//
+// A figure whose back is arched, or whose head is carried back (figure.ts, archAt and poiseAt: together
+// backAt), is written here as one that stands plumb and at ease: every number below is of that one,
+// "upright". She is set back where she is asked for (sdfUpper, partDist, neckDist, collar) and where
+// she is told (JOINT, FINGERS): the trunk and the neck at each height by what there is of it there, the
+// arm as a whole with the shoulder it hangs from. The head is headShape.ts's and stands where that has
+// it, as far back as the top of the neck; what it has of the throat goes with the neck.
 
-import { H, KNOBS, SLIM, UP, built } from './figure';
+import { H, KNOBS, SLIM, UP, backAt, built } from './figure';
 import { HAND_AXES, HAND_JOINTS } from './handCode';
 import { sdfRest } from './sdf';
-import { HEAD_BALL, headSay, sdfHead } from './headShape';
+import { HEAD, HEAD_BALL, headSay, sdfHead } from './headShape';
 import { type Loft, LS, type V3, add, cross, makeLoft, sdEllipsoid, sdLoft, sdRoundCone, smin, sub, turn, unit } from './shapeKit';
 
 export { type V3, turn };
@@ -22,6 +29,12 @@ export { type V3, turn };
 /** lengths of the mean figure (stature 1578 mm) on this one */
 export const LEN = KNOBS.stature / 1.578;
 const W = SLIM;
+/** the shoulders over the database's: breadth at their tips, and so much of that (0..1) elsewhere */
+const SH = (share = 1) => 1 + (KNOBS.shoulders - 1) * share;
+/** the head over the database's: the neck under the jaw is as much slighter, and stands as much nearer to where the head is hung */
+const HD = KNOBS.head;
+/** a size of the breasts: the database's and the slim build's as `built`, and so much of the way back to the database's as the knob `bust` says */
+const busted = (base: number, slim: number) => base + (slim - base) * (KNOBS.build - KNOBS.bust);
 /** from 0 to 1 while t goes from 0 to 1, level at both ends */
 export const ease = (t: number): number => { const u = Math.min(1, Math.max(0, t)); return u * u * (3 - 2 * u); };
 
@@ -35,10 +48,10 @@ export const ARM_F: V3 = [0, 0, 1];
 
 /** from the middle of the shoulder joint to that of the elbow, and on to that of the wrist */
 export const UPPER_ARM = 0.245 * LEN, FORE = 0.232 * LEN;
-/** the joints of the +X arm at rest */
-export const JOINT = (() => {
+/** the joints of the +X arm at rest, upright */
+const J0 = (() => {
   // the middle of the head of the humerus: in from the tip of the shoulder and below it
-  const shoulder: V3 = [0.150 * W, UP.acromion - 0.040 * LEN, -0.012];
+  const shoulder: V3 = [0.150 * W * SH(), UP.acromion - 0.040 * LEN, -0.012];
   const elbow = add(shoulder, ARM_A, UPPER_ARM);
   const wrist = add(elbow, ARM_A, FORE);
   return {
@@ -52,13 +65,21 @@ export const JOINT = (() => {
     shoulder, elbow, wrist,
   };
 })();
+/** how far back the arm stands, all of it, on a figure whose back is arched */
+const ARCH_ARM = backAt(J0.shoulder[1]);
+const setBack = (p: V3, by = backAt(p[1])): V3 => [p[0], p[1], p[2] - by];
+/** the joints of the +X arm at rest */
+export const JOINT = {
+  spine: setBack(J0.spine), chest: setBack(J0.chest), neck: setBack(J0.neck), head: setBack(J0.head), clav: setBack(J0.clav),
+  shoulder: setBack(J0.shoulder, ARCH_ARM), elbow: setBack(J0.elbow, ARCH_ARM), wrist: setBack(J0.wrist, ARCH_ARM),
+};
 
 // ---- the hand at rest ----------------------------------------------------------
 // In the frame of the hand: d toward the fingertips, t toward the thumb, n out of the palm.
 const HAND_D = ARM_A, HAND_T = ARM_F, HAND_N: V3 = [-ARM_P[0], -ARM_P[1], -ARM_P[2]];
 const HS = LEN;
 /** a point of the hand: so far toward the fingers, the thumb and out of the palm from the wrist */
-const hp = (d: number, t: number, n: number): V3 => add(add(add(JOINT.wrist, HAND_D, d * HS), HAND_T, t * HS), HAND_N, n * HS);
+const hp = (d: number, t: number, n: number): V3 => add(add(add(J0.wrist, HAND_D, d * HS), HAND_T, t * HS), HAND_N, n * HS);
 
 export interface Finger {
   /** the knuckle, the two joints of the finger and its tip (the middle of the ball it ends in) */
@@ -79,7 +100,7 @@ export interface Finger {
  * The fingers, thumb first: the radius of each at its four places, and how much nearer to the pads than
  * the joints its cones run.
  */
-export const FINGERS: Finger[] = [
+const F0: Finger[] = [
   { r: [0.0030, 0.0069, 0.0063, 0.0047], low: [0.0010, 0.0013, 0.0008, 0.0006] },
   { r: [0.0081, 0.0066, 0.0050, 0.0030], low: [0.0002, 0, 0.0009, 0.0006] },
   { r: [0.0072, 0.0067, 0.0050, 0.0035], low: [0.0010, -0.0003, 0.0006, 0.0011] },
@@ -93,6 +114,7 @@ export const FINGERS: Finger[] = [
   const line = at.map((p, k) => add(p, unit(cross(axis, add(way[Math.max(0, k - 1)], way[Math.min(2, k)]))), low[k] * HS));
   return { joint: at as Finger['joint'], line: line as Finger['line'], r: r.map((v) => v * HS) as Finger['r'], axis };
 });
+export const FINGERS: Finger[] = F0.map((f) => ({ ...f, joint: f.joint.map((p) => setBack(p, ARCH_ARM)) as Finger['joint'], line: f.line.map((p) => setBack(p, ARCH_ARM)) as Finger['line'] }));
 
 // ---- primitives ----------------------------------------------------------------
 interface Prim {
@@ -118,7 +140,7 @@ function evalPrim(p: Prim, x: number, y: number, z: number): number {
     }
     return sdEllipsoid(dx, dy, dz, p.b[0], p.b[1], p.b[2]);
   }
-  if (p.type === 3) return sdfHead(x, y, z);
+  if (p.type === 3) return sdfHead(x, y, z - backAt(y));
   if (p.type === 4) return sdBreast(p, x, y, z);
   return p === core[0] ? sdTrunk(p.loft!, x, y, z) : p === core[ARM0] ? sdArm(p.loft!, x, y, z) : sdLoft(p.loft!, x, y, z);
 }
@@ -156,7 +178,7 @@ function breastK(p: Prim, y: number, x: number): number {
   // (on the slim build less widely toward the breastbone as well, up to its fullest point:
   // small breasts leave the breastbone bare between them, and no fold runs across it)
   const u = Math.min(1, x / 0.055), v = Math.min(1, Math.max(0, (y - p.a[1] + 0.02 * LEN) / (0.05 * LEN)));
-  const mid = built(1, 1 - 0.5 * (1 - u * u * (3 - 2 * u)) * (1 - v * v * (3 - 2 * v)));
+  const mid = busted(1, 1 - 0.5 * (1 - u * u * (3 - 2 * u)) * (1 - v * v * (3 - 2 * v)));
   return BREAST.fold + (p.k * mid - BREAST.fold) * t * t * (3 - 2 * t);
 }
 function sdBreast(p: Prim, x: number, y: number, z: number): number {
@@ -215,6 +237,47 @@ const X: V3 = [1, 0, 0], Y: V3 = [0, 1, 0], Z: V3 = [0, 0, 1];
     }
     return [yy, 0, cz, hb, hb, zf - cz, cz - zb, 2.2, 2.3];
   };
+  // The shoulder girdle, from the armpits to the root of the neck. Its breadths belong to the slope of the
+  // shoulders, which the knob `square` lifts at its outer end; its depths, and how far back it stands, belong
+  // to the breastbone and the spine, which that leaves where they are (lifted with the breadths, the chest
+  // would fall away from the pit of the throat twice as steeply). So the depths are written against the
+  // heights of the database's shoulders, and read off there for wherever a section stands on hers.
+  const SQ = KNOBS.square, ax0 = y.axilla - 0.5 * SQ, ac0 = y.acromion - SQ;
+  // [height on the database's shoulders, centre in z, depth forward and back of it, how square the front and the back are]
+  const deep = [
+    [y.bust, -0.0060, built(0.0900, 0.0885) * W, built(0.0960, 0.0945) * W, 2.3, 2.3],
+    [ax0, -0.0120, built(0.0840, 0.0830) * W, built(0.0970, 0.0955) * W, 2.3, 2.3],
+    [ax0 + 0.045 * LEN, -0.0150, 0.0730 * W, 0.0900 * W, 2.2, 2.25],
+    [ac0 - 0.018 * LEN, -0.0175, 0.0622 * W, 0.0750 * W, 2.35, 2.15],
+    [ac0 - 0.006 * LEN, -0.0186, 0.0568 * W, 0.0693 * W, 2.4, 2.05],
+    [ac0, -0.0190, 0.0545 * W, 0.0670 * W, 2.4, 2],
+    [ac0 + 0.075 * (y.neckSide - ac0), -0.0194, 0.0528 * W, 0.0653 * W, 2.3, 2],
+    [ac0 + 0.15 * (y.neckSide - ac0), -0.0198, 0.0517 * W, 0.0640 * W, 2.2, 2],
+    [ac0 + 0.3 * (y.neckSide - ac0), -0.0205, 0.0510 * W, 0.0610 * W, 2, 2],
+    [ac0 + 0.55 * (y.neckSide - ac0), -0.0215, 0.0518 * W, 0.0570 * W, 2, 2],
+    [ac0 + 0.77 * (y.neckSide - ac0), -0.0215, 0.0540 * W, 0.0535 * W, 2, 2],
+    [y.neckSide, -0.0185, 0.0560 * W, 0.0535 * W, 2, 2],
+  ];
+  const deepAt = (h: number): number[] => {
+    let i = 1;
+    while (i < deep.length - 1 && deep[i][0] < h) i++;
+    const a = deep[i - 1], b = deep[i], t = Math.min(1, Math.max(0, (h - a[0]) / (b[0] - a[0])));
+    return a.slice(1).map((v, k) => (t === 1 ? b[k + 1] : v + (b[k + 1] - v) * t));
+  };
+  // [height on hers, half the breadth]
+  const girdle = [
+    [y.axilla, 0.1360 * W * SH(0.3)],
+    [y.axilla + 0.045 * LEN, 0.1480 * W * SH(0.7)],
+    [y.acromion - 0.018 * LEN, 0.1640 * W * SH()],
+    [y.acromion - 0.006 * LEN, 0.1625 * W * SH()],
+    [y.acromion, 0.1595 * W * SH()],
+    [y.acromion + 0.075 * (y.neckSide - y.acromion), 0.1550 * W * SH()],
+    [y.acromion + 0.15 * (y.neckSide - y.acromion), 0.1492 * W * SH()],
+    [y.acromion + 0.3 * (y.neckSide - y.acromion), 0.1370 * W * SH()],
+    [y.acromion + 0.55 * (y.neckSide - y.acromion), 0.1050 * W * SH(0.7)],
+    [y.acromion + 0.77 * (y.neckSide - y.acromion), 0.0730 * W * SH(0.3)],
+    [y.neckSide, 0.0528 * W],
+  ].map(([h, half]) => { const [cz, fore, aft, front, back] = deepAt(h); return [h, 0, cz, half, half, fore, aft, front, back]; });
   const waist = low(H.waist);
   const keys = [
     [H.waist - 0.03, ...waist.slice(1)],
@@ -224,28 +287,21 @@ const X: V3 = [1, 0, 0], Y: V3 = [0, 1, 0], Z: V3 = [0, 0, 1];
     // (the ribs of the slim build are as wide and a little shallower: figure.ts, BUILD)
     [y.underbust, 0, 0.0030, 0.1265 * W, 0.1265 * W, built(0.0920, 0.0905) * W, built(0.0890, 0.0880) * W, 2.25, 2.3],
     [y.bust, 0, -0.0060, 0.1310 * W, 0.1310 * W, built(0.0900, 0.0885) * W, built(0.0960, 0.0945) * W, 2.3, 2.3],
-    [y.axilla, 0, -0.0120, 0.1360 * W, 0.1360 * W, built(0.0840, 0.0830) * W, built(0.0970, 0.0955) * W, 2.3, 2.3],
-    [y.axilla + 0.045 * LEN, 0, -0.0150, 0.1480 * W, 0.1480 * W, 0.0730 * W, 0.0900 * W, 2.2, 2.25],
-    [y.acromion - 0.018 * LEN, 0, -0.0175, 0.1640 * W, 0.1640 * W, 0.0622 * W, 0.0750 * W, 2.35, 2.15],
-    [y.acromion - 0.006 * LEN, 0, -0.0186, 0.1625 * W, 0.1625 * W, 0.0568 * W, 0.0693 * W, 2.4, 2.05],
-    [y.acromion, 0, -0.0190, 0.1595 * W, 0.1595 * W, 0.0545 * W, 0.0670 * W, 2.4, 2],
-    [y.acromion + 0.075 * (y.neckSide - y.acromion), 0, -0.0194, 0.1550 * W, 0.1550 * W, 0.0528 * W, 0.0653 * W, 2.3, 2],
-    [y.acromion + 0.15 * (y.neckSide - y.acromion), 0, -0.0198, 0.1492 * W, 0.1492 * W, 0.0517 * W, 0.0640 * W, 2.2, 2],
-    [y.acromion + 0.3 * (y.neckSide - y.acromion), 0, -0.0205, 0.1370 * W, 0.1370 * W, 0.0510 * W, 0.0610 * W, 2, 2],
-    [y.acromion + 0.55 * (y.neckSide - y.acromion), 0, -0.0215, 0.1050 * W, 0.1050 * W, 0.0518 * W, 0.0570 * W, 2, 2],
-    [y.acromion + 0.77 * (y.neckSide - y.acromion), 0, -0.0215, 0.0730 * W, 0.0730 * W, 0.0540 * W, 0.0535 * W, 2, 2],
-    [y.neckSide, 0, -0.0185, 0.0528 * W, 0.0528 * W, 0.0560 * W, 0.0535 * W, 2, 2],
+    ...girdle,
     // the neck: it leans forward as it rises, and ends inside the head (headShape.ts takes over
     // under the jaw: see ontoNeck). Slender from the front, 85 mm across under the jaw, and deeper
     // than it is broad, so that it is as far round as measured. Its front runs up to the throat some
     // 42 mm behind the front of the chin; its back draws in under the skull before it goes out to
-    // the seventh vertebra.
-    [y.chin - 0.0105 * LEN, 0, -0.0125, 0.0440 * W, 0.0440 * W, 0.0550 * W, 0.0565 * W, 2.1, 2.1],
-    [y.chin + 0.0216 * LEN, 0, -0.0050, 0.0422 * W, 0.0422 * W, 0.0580 * W, 0.0585 * W, 2.15, 2.15],
-    [y.chin + 0.050 * LEN, 0, -0.0025, 0.0418 * W, 0.0418 * W, 0.0530 * W, 0.0580 * W, 2.1, 2.1],
-    [y.chin + 0.110 * LEN, 0, -0.0025, 0.0418 * W, 0.0418 * W, 0.0500 * W, 0.0560 * W, 2, 2],
+    // the seventh vertebra. (These four are of the head: with a smaller head they are as much smaller
+    // about the place the head is hung at, or its lower edge, which was fitted to them, would not meet them.)
+    ...[
+      [-0.0105, -0.0125, 0.0440, 0.0550, 0.0565, 2.1],
+      [0.0216, -0.0050, 0.0422, 0.0580, 0.0585, 2.15],
+      [0.050, -0.0025, 0.0418, 0.0530, 0.0580, 2.1],
+      [0.110, -0.0025, 0.0418, 0.0500, 0.0560, 2],
+    ].map(([up, z, half, fore, aft, sq]) => [y.chin + up * LEN * HD, 0, HEAD.ease + (z - HEAD.ease) * HD, half * W * HD, half * W * HD, fore * W * HD, aft * W * HD, sq, sq]),
   ];
-  const top = y.chin + 0.110 * LEN;
+  const top = y.chin + 0.110 * LEN * HD;
   const trunk = makeLoft([0, 0, 0], Y, X, Z, H.waist - 0.03, top, keys, 0, 0.02 * LEN);
   core.push(loft(trunk, 0));
 
@@ -259,9 +315,9 @@ const X: V3 = [1, 0, 0], Y: V3 = [0, 1, 0], Z: V3 = [0, 0, 1];
   // the shape has to know of the other one, or the two halves would meet in a crease)
   for (const m of [1, -1]) {
     // (smaller on the slim build: the bust is some 11 cm more than the underbust there, 14 on the other)
-    const c: V3 = [built(0.070, 0.074) * W, y.bust + built(0.005, 0.004) * LEN, built(0.060, 0.052) * W];
-    const r: V3 = [built(0.055, 0.056) * W, built(0.053, 0.046) * LEN, built(0.062, 0.052) * W];
-    core.push({ type: 4, k: 0.048, a: c, b: r, r1: built(0.095, 0.074) * LEN, r2: m, ball: [c[0] * m, c[1] + 0.02, c[2], 0.105 * LEN] });
+    const c: V3 = [busted(0.070, 0.074) * W, y.bust + busted(0.005, 0.004) * LEN, busted(0.060, 0.052) * W];
+    const r: V3 = [busted(0.055, 0.056) * W, busted(0.053, 0.046) * LEN, busted(0.062, 0.052) * W];
+    core.push({ type: 4, k: 0.048, a: c, b: r, r1: busted(0.095, 0.074) * LEN, r2: m, ball: [c[0] * m, c[1] + 0.02, c[2], 0.105 * LEN] });
   }
 }
 
@@ -269,9 +325,9 @@ const X: V3 = [1, 0, 0], Y: V3 = [0, 1, 0], Z: V3 = [0, 0, 1];
 // the breast to the arm, and the skin goes with it, so that chest and shoulder are one
 // surface in front and the hollow of the armpit lies behind it.
 {
-  const s = JOINT.shoulder;
+  const s = J0.shoulder;
   // (slighter on the slim build, and lying further back: there it is a strand under the skin, not a pad)
-  const a: V3 = [0.104 * W, UP.axilla + 0.034 * LEN, built(0.040, 0.034) * W];
+  const a: V3 = [0.104 * W * SH(0.6), UP.axilla + 0.034 * LEN, built(0.040, 0.034) * W];
   const b = add(add(s, ARM_A, 0.055 * LEN), ARM_F, built(0.014, 0.011) * W);
   core.push(cone(a, built(0.019, 0.016) * W, b, built(0.017, 0.015) * W, 0.035));
 }
@@ -287,7 +343,7 @@ const DOME = 0.0422 * LEN;
  * so it goes over into the arm without an edge in the light, and the deltoid is not a ball.
  */
 function sdArm(L: Loft, x: number, y: number, z: number): number {
-  const s = JOINT.shoulder, qx = x - s[0], qy = y - s[1], f = z - s[2], t = qx * ARM_A[0] + qy * ARM_A[1];
+  const s = J0.shoulder, qx = x - s[0], qy = y - s[1], f = z - s[2], t = qx * ARM_A[0] + qy * ARM_A[1];
   if (t >= 0) return sdLoft(L, x, y, z);
   const p = qx * ARM_P[0] + qy * ARM_P[1], rp = L.d[p > 0 ? 2 : 3], rf = L.d[f > 0 ? 4 : 5];
   const u = -t / DOME, v = Math.hypot(p / rp, f / rf) + 1e-9, u15 = Math.pow(u, 1.5), v15 = Math.pow(v, 1.5);
@@ -303,20 +359,20 @@ const ARM_FILL = [0.070, 0.038, 0.012];
  * r (1 - cos)). Along the top of the shoulder, where the one goes on as the other, it is no more
  * than 10 mm: there melting only heaps the shoulder up, by a quarter of its width.
  */
-function armK(x: number, y: number, z: number, bridge: number): number {
+function armK(x: number, y: number, z: number, za: number, bridge: number): number {
   const L = core[0].loft!, D = L.d, o = LS * Math.min(L.n - 1, Math.max(0, Math.round((y - L.t0) / L.dt)));
   // out of the trunk: as its section lies there, and as fast as it falls away upward
   const c = z - D[o + 1], b = c > 0 ? D[o + 4] : D[o + 5], tx = x / (D[o + 2] * D[o + 2]), tz = c / (b * b);
   const h = Math.hypot(tx, tz) || 1;
   // out of the arm: from its axis, and above the joint from that
-  const s = JOINT.shoulder, qx = x - s[0], qy = y - s[1], qz = z - s[2], t = Math.max(0, qx * ARM_A[0] + qy * ARM_A[1]);
+  const s = J0.shoulder, qx = x - s[0], qy = y - s[1], qz = za - s[2], t = Math.max(0, qx * ARM_A[0] + qy * ARM_A[1]);
   const ax = qx - t * ARM_A[0], ay = qy - t * ARM_A[1], l = Math.hypot(ax, ay, qz) || 1;
   const cos = ((tx * ax + tz * qz) / h + steep * ay) / (l * Math.sqrt(1 + steep * steep));
   const most = ARM_FILL[1] + bridge;
   return most * (1 - Math.exp(-(ARM_FILL[2] + (ARM_FILL[0] + 3 * bridge) * (1 - cos)) / most));
 }
 {
-  const s = JOINT.shoulder, e = JOINT.elbow;
+  const s = J0.shoulder, e = J0.elbow;
   // Sections down the arm, shoulder to wrist: centre (p, f); radius outward, inward, forward,
   // back. One shape for the whole of it: it is straight at rest, and what bends it is the
   // skinning. It begins as a dome about the shoulder joint, the head of the humerus under the
@@ -362,7 +418,7 @@ function armK(x: number, y: number, z: number, bridge: number): number {
   // the point of the elbow, and the knob of the ulna at the back of the wrist (it swells the wrist by two
   // millimetres on the side of the little finger, no more: the cuff ends right on it, and would stand out there)
   core.push(ball(add(add(e, ARM_F, -0.027 * W), ARM_A, 0.004), [0.013, 0.013, 0.011], 0.014));
-  core.push(ball(add(add(add(JOINT.wrist, ARM_P, 0.0085 * W), ARM_F, -0.0090 * W), ARM_A, -0.004), [0.009, 0.009, 0.0085], 0.012));
+  core.push(ball(add(add(add(J0.wrist, ARM_P, 0.0085 * W), ARM_F, -0.0090 * W), ARM_A, -0.004), [0.009, 0.009, 0.0085], 0.012));
 
   // the ball of the thumb and the heel of the hand: each turned so far toward the thumb, and so far out of the palm
   const lies = (a: number, c: number): V3[] => {
@@ -374,9 +430,9 @@ function armK(x: number, y: number, z: number, bridge: number): number {
 }
 
 /** each finger: its three bones, as round cones end to end */
-const fingerPrims: Prim[][] = FINGERS.map((f) => [0, 1, 2].map((k) => cone(f.line[k], f.r[k], f.line[k + 1], f.r[k + 1], 0)));
+const fingerPrims: Prim[][] = F0.map((f) => [0, 1, 2].map((k) => cone(f.line[k], f.r[k], f.line[k + 1], f.r[k + 1], 0)));
 /** a ball each finger lies within */
-const fingerBall = FINGERS.map((f) => {
+const fingerBall = F0.map((f) => {
   const p = f.line, c: V3 = [(p[0][0] + p[3][0]) / 2, (p[0][1] + p[3][1]) / 2, (p[0][2] + p[3][2]) / 2];
   let r = 0;
   for (let k = 0; k < 4; k++) r = Math.max(r, Math.hypot(p[k][0] - c[0], p[k][1] - c[1], p[k][2] - c[2]) + f.r[k]);
@@ -400,12 +456,13 @@ const JOINT_K = 0.0016 * HS;
  * of the bone lies the hollow between it, the neck and the trapezius.
  */
 const CLAV = {
-  x0: 0.020 * W, x1: 0.128 * W, y0: UP.suprasternale + 0.004, y1: UP.acromion + 0.011, bow: 0.0065,
+  x0: 0.020 * W, x1: 0.128 * W * SH(), y0: UP.suprasternale + 0.004, y1: UP.acromion + 0.011, bow: 0.0065,
   rise: 0.0042, above: 0.0070, below: 0.0130, inner: 0.022,
-  hollow: { at: [0.055 * W, UP.acromion + 0.0365], r: [0.025 * W, 0.0105], deep: 0.0030 },
+  // (the hollow lies over the inner third of the bone, and goes up with it by as much as that end does when the shoulders are squarer)
+  hollow: { at: [0.055 * W, UP.acromion + 0.0365 - 0.68 * KNOBS.square], r: [0.025 * W, 0.0105], deep: 0.0030 },
   pit: { at: UP.suprasternale + 0.003, r: [0.0125, 0.0125, 0.0130], deep: 0.0028 },
 };
-export function collar(x: number, y: number, z: number): number {
+function collar0(x: number, y: number, z: number): number {
   if (y < CLAV.y0 - 0.045 || y > CLAV.y0 + 0.055 || z < -0.018 || x > CLAV.x1 + 0.02) return 0;
   const front = ease((z + 0.018) / 0.024);
   const u = Math.min(1, Math.max(0, (x - CLAV.x0) / (CLAV.x1 - CLAV.x0)));
@@ -433,6 +490,8 @@ const TENDON = {
   at: 0.0118 * W, out: 0.36, high: 0.0026, half: [0.0075, 0.0095], from: UP.suprasternale - 0.003, to: UP.suprasternale + 0.050,
   notch: { at: [0.024 * W, UP.suprasternale + 0.012], half: [0.0120, 0.0055], way: [Math.cos((52 * Math.PI) / 180), Math.sin((52 * Math.PI) / 180)], deep: 0.0022 },
 };
+/** the collarbones, the hollows over them and the pit of the throat: how far the skin stands out for them at a place of the figure as she stands */
+export const collar = (x: number, y: number, z: number): number => collar0(x, y, z + backAt(y));
 function tendon(x: number, y: number, z: number): number {
   if (y < TENDON.from || y > TENDON.to || z < 0) return 0;
   const off = x - TENDON.at - TENDON.out * Math.max(0, y - UP.suprasternale), q = off / TENDON.half[off < 0 ? 0 : 1];
@@ -458,7 +517,7 @@ function back(x: number, y: number, z: number): number {
 }
 
 /** nothing of the pelvis and legs at rest reaches out past the first of these; from the second on they are not asked */
-const HIP_X = 0.180 * W, FAR_X = HIP_X + 0.085;
+const HIP_X = 0.180 * W * KNOBS.hips, FAR_X = HIP_X + 0.085;
 /** the trunk passes from sdf.ts to this between these two heights */
 export const JOIN0 = H.top - 0.030, JOIN1 = H.top + 0.004;
 
@@ -471,7 +530,7 @@ export const JOIN0 = H.top - 0.030, JOIN1 = H.top + 0.004;
 const ontoNeck = (d: number, h: number, y: number, z: number): number => (h < d ? d + (h - d) * headSay(y, z) : d);
 
 /** distance to the trunk with the neck alone, going on up into where the head is, with the relief of its skin: what the head's lower edge is fitted to (scripts/head) */
-export const neckDist = (x: number, y: number, z: number): number => evalPrim(core[0], x, y, z) - collar(x, y, z) - back(x, y, z);
+export const neckDist = (x: number, y: number, zw: number): number => { const z = zw + backAt(y); return evalPrim(core[0], x, y, z) - collar0(x, y, z) - back(x, y, z); };
 
 /** whether a place is further than r from a ball (its middle, its radius). Every part of the figure is asked this at every place, some millions of times at a start: so no root is taken */
 function beyond(b: number[], x: number, y: number, z: number, r: number): boolean {
@@ -485,17 +544,23 @@ function beyond(b: number[], x: number, y: number, z: number, r: number): boolea
  * down into what is narrow, and it spans the fold under the breast).
  * `head`: with it, or only the neck, which then goes on up into where it is.
  */
-export function sdfUpper(x: number, y: number, z: number, bridge = 0, ears = true, head = true): number {
+export function sdfUpper(x: number, y: number, zw: number, bridge = 0, ears = true, head = true): number {
+  // (upright: the trunk at this height, and the arm)
+  const z = zw + backAt(y), za = zw + ARCH_ARM;
   let d = 1e9;
   for (let i = 0; i < ARM0; i++) {
     const p = core[i], b = p.ball;
-    if (p.type === 3 && !head) continue;
+    if (p.type === 3) {
+      // (the head stands where headShape.ts has it)
+      if (head && !beyond(b, x, y, zw, d + p.k + bridge)) d = ontoNeck(d, sdfHead(x, y, zw, ears), y, zw);
+      continue;
+    }
     // (nothing of it within reach of what is there already)
     let k = p.k + bridge;
     if (beyond(b, x, y, z, d + k)) continue;
     // (a breast melts no more widely than its k says, and mostly less)
     if (p.type === 4 && bridge === 0) { k = breastK(p, y, x); if (beyond(b, x, y, z, d + k)) continue; }
-    d = i === 0 ? evalPrim(p, x, y, z) : p.type === 3 ? ontoNeck(d, sdfHead(x, y, z, ears), y, z) : smin(d, evalPrim(p, x, y, z), k);
+    d = i === 0 ? evalPrim(p, x, y, z) : smin(d, evalPrim(p, x, y, z), k);
   }
   // below its top edge the trunk is the one sdf.ts has; the arms hang down past it
   if (y < JOIN1) {
@@ -511,18 +576,18 @@ export function sdfUpper(x: number, y: number, z: number, bridge = 0, ears = tru
   let a = 1e9;
   for (let i = ARM0; i < core.length; i++) {
     const p = core[i], k = p.k + bridge;
-    if (beyond(p.ball, x, y, z, Math.min(a + k, d + most))) continue;
-    a = a > 1e8 ? evalPrim(p, x, y, z) : smin(a, evalPrim(p, x, y, z), k);
+    if (beyond(p.ball, x, y, za, Math.min(a + k, d + most))) continue;
+    a = a > 1e8 ? evalPrim(p, x, y, za) : smin(a, evalPrim(p, x, y, za), k);
   }
-  d = Math.abs(a - d) < most ? smin(d, a, armK(x, y, z, bridge)) : Math.min(d, a);
-  d -= collar(x, y, z) + tendon(x, y, z) + back(x, y, z);
+  d = Math.abs(a - d) < most ? smin(d, a, armK(x, y, z, za, bridge)) : Math.min(d, a);
+  d -= collar0(x, y, z) + tendon(x, y, z) + back(x, y, z);
   // the fingers melt into the hand each on its own, not into one another
   let out = d;
-  if (beyond(handBall, x, y, z, d + WEB_THUMB)) return out;
+  if (beyond(handBall, x, y, za, d + WEB_THUMB)) return out;
   for (let f = 0; f < fingerPrims.length; f++) {
-    if (beyond(fingerBall[f], x, y, z, d + WEB_THUMB)) continue;
+    if (beyond(fingerBall[f], x, y, za, d + WEB_THUMB)) continue;
     let df = 1e9;
-    for (const p of fingerPrims[f]) df = smin(df, evalPrim(p, x, y, z), JOINT_K);
+    for (const p of fingerPrims[f]) df = smin(df, evalPrim(p, x, y, za), JOINT_K);
     out = Math.min(out, smin(d, df, (f === 0 ? WEB_THUMB : WEB) + bridge));
   }
   return out;
@@ -533,17 +598,18 @@ export function sdfUpper(x: number, y: number, z: number, bridge = 0, ears = tru
  * out[0] the trunk with neck and head, out[1] the arm with the palm, out[2..6] the fingers,
  * thumb first (far off: a large number, not measured).
  */
-export function partDist(x: number, y: number, z: number, out: Float64Array) {
+export function partDist(x: number, y: number, zw: number, out: Float64Array) {
+  const zt = zw + backAt(y), za = zw + ARCH_ARM;
   let dt = 1e9, da = 1e9;
   for (let i = 0; i < core.length; i++) {
-    const p = core[i], b = p.ball;
+    const p = core[i], b = p.ball, z = p.type === 3 ? zw : i < ARM0 ? zt : za;
     const far = Math.hypot(x - b[0], y - b[1], z - b[2]) - b[3];
     if (i < ARM0) { if (far < dt + p.k) dt = i === 0 ? evalPrim(p, x, y, z) : p.type === 3 ? ontoNeck(dt, sdfHead(x, y, z), y, z) : smin(dt, evalPrim(p, x, y, z), p.k); }
     else if (far < da + p.k) da = da > 1e8 ? evalPrim(p, x, y, z) : smin(da, evalPrim(p, x, y, z), p.k);
   }
   out[0] = dt; out[1] = da;
   for (let f = 0; f < fingerPrims.length; f++) {
-    const b = fingerBall[f];
+    const b = fingerBall[f], z = za;
     let df = 1e9;
     if (Math.hypot(x - b[0], y - b[1], z - b[2]) - b[3] < 0.03) for (const p of fingerPrims[f]) df = Math.min(df, evalPrim(p, x, y, z));
     out[2 + f] = df;

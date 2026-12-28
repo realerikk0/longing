@@ -2,11 +2,11 @@
 // Rest pose: Y up, metres, model faces +Z, floor at y = 0.
 // Side 0 ("L") is the +X leg, side 1 ("R") is the -X leg.
 //
-// The shape tables below are written for the default figure of figure.ts. Their heights go
+// The shape tables below are written for the figure figure.ts calls DRAWN (the preset `slim`). Their heights go
 // through ry() and their widths through the figure's scale factors, so another set of knobs
 // gives another body without touching the tables.
 
-import { FOOT, H, H0, SLIM, STANCE, WAIST, buildAt, leanAt, ry, waistShare } from './figure';
+import { FOOT, H, H0, KNOBS, SLIM, STANCE, WAIST, buildAt, leanAt, ry, waistShare } from './figure';
 
 export const B = {
   PELVIS: 0,
@@ -260,10 +260,10 @@ const LEG_K = LEG.map((r) => {
   // the build first (figure.ts): narrower about a line of its own across the leg, shallower about the widest point
   const b = buildAt(r[0]), pin = r[1] + b.pin * (r[2] - r[1]);
   const xi = pin + (r[1] - pin) * b.x, xo = pin + (r[2] - pin) * b.x;
-  const c = (xi + xo) / 2, m = r[3] + r[5] * (r[4] - r[3]), wz = w * b.z;
+  const c = (xi + xo) / 2, m = r[3] + r[5] * (r[4] - r[3]);
   // the table is drawn on a plumb line; the leg leans back from the hip (figure.ts)
   const y = ry(r[0]), dz = leanAt(y);
-  return [y, c + (xi - c) * w, c + (xo - c) * w, m + (r[3] - m) * wz + dz, m + (r[4] - m) * wz + dz, r[5], r[6] ?? 2, r[7] ?? 2];
+  return [y, c + (xi - c) * w, c + (xo - c) * w, m + (r[3] - m) * w * b.back + dz, m + (r[4] - m) * w * b.z + dz, r[5], r[6] ?? 2, r[7] ?? 2];
 });
 const LEG_TOP = LEG_K[LEG_K.length - 1][0];
 const KNEE_DOME = 0.05, ANKLE_DOME = 0.04, ANKLE_TOP = H.ankleJoint - 0.009 * FOOT;
@@ -380,7 +380,7 @@ const BUTT: number[][] = [
     return [
       // below its fullest point the buttock keeps its own height, whatever the legs do
       r[0] < 0.834 ? yb - (0.834 - r[0]) * ((H.buttock - H.furrow) / (H0.buttock - H0.furrow)) : ry(r[0]),
-      r[1] * SLIM, r[2] * SLIM * b.x, r[3] * SLIM * b.x, r[4] * SLIM * b.z,
+      r[1] * SLIM, r[2] * SLIM * b.x, r[3] * SLIM * b.x, r[4] * SLIM * b.back,
     ];
   });
   const loft = makeLoft(0, K[0][0], K[K.length - 1][0], (y) => {
@@ -404,7 +404,8 @@ let LEFT_OUT = -1;
   const zf = curve(LEG_K, H.patella)[3];
   // (set a little high: with the hollow under the knee, the proudest point comes out lower than the plate's middle)
   // Its blend is the soft kind: the hollow under the knee runs out into the shin with no line.
-  E('thigh', [STANCE.knee + 0.001, H.patella + 0.005, zf - 0.0095], [0.0235, 0.027, 0.0125], 0.021, false, true);
+  // (a knee with more over it has the plate as much deeper in the leg: the knob `knee`)
+  E('thigh', [STANCE.knee + 0.001, H.patella + 0.005, zf - 0.0095 - 0.012 * (1 - KNOBS.knee)], [0.0235, 0.027, 0.0125], 0.021, false, true);
 }
 const AXK = DIM.ANKLE[0], AZK = DIM.ANKLE[2];
 // the outer ankle bone sits lower and further back than the inner one

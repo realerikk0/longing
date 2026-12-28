@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { HAIR, LOCK_POINTS, hairFree, hairNet, hairOnHead, makeHair, type Locks, type Veil } from '../body/hairStrands';
+import { HAIR, LOCK_POINTS, hairFree, hairNet, hairOnHead, makeHair, strays, type Locks, type Veil } from '../body/hairStrands';
 import { made } from '../body/prebuilt';
 import { UP } from '../body/figure';
 import { HEAD } from '../body/headShape';
@@ -90,6 +90,19 @@ const POINTS = { over: 28, tip: 7, under: 19, end: 4, front: 28, point: 6, thin:
  * points, but for those of the first kind. (The dark locks, which fill up under the rest, never get more.)
  */
 const LONE = 0.00055, NEAR = 0.00036, CLOSE = 0.00025, FAR = 0.0006;
+/**
+ * The parting as it is seen: between the roots of the one side and of the other lies the scalp, a pale line under a
+ * millimetre wide, and without it the parting is a dark furrow. The hairs that grow within so far of the line, metres, are
+ * drawn in the colour of the scalp over so much of their length from the root: what such skin gives back of the lamps
+ * and of the room, as far as those get to the bottom of the furrow, and of that seven tenths, since the hair beside it
+ * stands over it (in the pictures she is made after the line is some seven times as light as the hair by it; in the
+ * full colour of lit skin it was twice that, and a seam). (Not all of them, and each over a length of its own: `few` of
+ * them keep their own colour, or the line is a stripe of paint; and toward the crown, where the hair closes over it,
+ * it is half as plain.)
+ */
+const SCALP = { near: [0.0002, 0.0010], long: [0.0005, 0.0022], tint: [0.21, 0.155, 0.125], few: 0.45 };
+/** how far aside the parting goes (hairStrands.ts: strays) by how far forward: at so many places from the first of these to the last, metres in the head's frame */
+const PARTING = { from: -0.03, to: 0.09, n: 64 };
 /** a thin lock shorter than this is one of the bangs, metres; and a single hair shorter than this one of the hairline, or one that stands up by the parting, if it has its root where it begins (at the temples there are short ones that come out of the bangs: begun at once in full, a bundle of those is a black wedge on the thin hair behind it) */
 const SHORT = 0.33, DOWN = 0.08;
 /** single hairs through which less light comes than this are small locks as dark as the mass, that fill up under it and between it */
@@ -109,7 +122,7 @@ const PUSH = 6;
 /** what lies on the head stirs too where it hangs loose, most the single hairs, so far from its root: of the swing of the ends, and metres from the root */
 const STIRS = { single: 0.35, bangs: 0.20, from: 0.02, to: 0.18 };
 /** the middle of the head, from which its hair is lit as one round: how high, and how far forward, metres in the world at rest */
-const MIDDLE = { y: UP.chin + 0.12, z: 0.0035 };
+const MIDDLE = { y: UP.chin + 0.12, z: HEAD.z0 - 0.006 };
 /** the boxes in which the way of the hair and the light on it are evened: how large, metres, how many across, up and forward, and from which corner on (three more to the sides, before, behind and above than the hair fills, one and a half below) */
 export const BOX = 0.015, BOXES = [32, 53, 26], CORNER = [-0.24, UP.chin - 0.500, -0.207];
 /**
@@ -272,6 +285,8 @@ varying vec4 vSoft;     // which side of the hair it is; how wide the hair is an
 varying vec3 vBand;     // of a band: on which of the hairs it stands for the place is, and how far along them; and how far on its way out (of a hair 0)
 #else
 varying vec4 vSide;     // which side of the hair it is, -1 to 1; and of a band: how many hairs it stands for (of a hair 0), how far along it the place is, and a number of its own
+varying vec4 vScalp;    // the scalp where this hair grows, as it is lit; and whether that is in the line of the parting (at the root: from there it goes out toward the next point)
+const float PARTING[${PARTING.n}] = float[${PARTING.n}](${Array.from({ length: PARTING.n }, (_, i) => strays(PARTING.from + ((PARTING.to - PARTING.from) * i) / (PARTING.n - 1)).toFixed(6)).join(', ')});
 #endif
 float h1(float n) { return fract(sin(n * 78.233 + 1.7) * 43758.5453); }
 void main() {
@@ -464,7 +479,8 @@ void main() {
   // (Past the neck one looks at the inner side of what hangs behind it: of the light there a third is missing.)
   float inner = smoothstep(0.0, 0.35, -dot(outward, V)) * behind * (1.0 - smoothstep(${f(UP.chin + 0.06)}, ${f(UP.chin + 0.10)}, p.y)) * smoothstep(${f(UP.chin - 0.12)}, ${f(UP.chin - 0.07)}, p.y);
   takes *= 1.0 - 0.3 * inner;
-  vec4 lamp = (beside + (1.0 - beside) * mix(mix(0.15, 0.03, front), 1.0, smoothstep(0.05, 0.55, clearAbove)) * textureLod(uReach, box, 0.0)) * takes;
+  vec4 comes = textureLod(uReach, box, 0.0);
+  vec4 lamp = (beside + (1.0 - beside) * mix(mix(0.15, 0.03, front), 1.0, smoothstep(0.05, 0.55, clearAbove)) * comes) * takes;
   // A lamp that strikes the round of the hair aslant goes through more of it on its way to what is
   // seen than one that stands square over it: the grid is too coarse for that, it lets it through or
   // it does not, and the head would be as light on the one side as on the other. (1.65: over the whole
@@ -498,7 +514,7 @@ void main() {
   // there between the eye and the forehead. She turns her head by 20 degrees at the most, too
   // little to turn the egg with it.)
   const vec3 EGG = vec3(0.072, 0.145, 0.065);
-  vec3 past = cross((vec3(0.0, ${f(UP.chin + 0.045)}, 0.030) - p) / EGG, normalize(V / EGG));
+  vec3 past = cross((vec3(0.0, ${f(UP.chin + 0.045)}, ${f(HEAD.z0 + 0.0205)}) - p) / EGG, normalize(V / EGG));
   past *= past;
   float skin = (1.0 - smoothstep(0.40, 1.15, dot(past, past))) * smoothstep(-0.03, 0.01, p.z) * mix(1.0, smoothstep(0.1, 0.7, V.z), smoothstep(${f(UP.chin + 0.085)}, ${f(UP.chin + 0.125)}, p.y));
   float facing = dot(N, V), edge = 1.0 - smoothstep(0.15, 0.60, abs(facing));
@@ -536,6 +552,16 @@ void main() {
   // seen against the skin and the light cloth, it turns so a little sooner, and a* is 4 and b* 1 to 2: more
   // of either and the hair is brown.)
   vGiven *= mix(vec3(1.0, 1.0, 1.0 - 0.03 * low * behind), mix(vec3(1.08, 0.985, 1.02), mix(vec3(1.13, 0.973, 0.93), vec3(1.10, 0.980, 0.96), before), low), smoothstep(mix(0.045, mix(0.030, 0.022, before), low), mix(0.090, 0.070, low), vGiven.g) * (1.0 - 0.7 * skin));
+#ifndef SOFT
+  // the scalp in the parting (SCALP): lit as skin that faces out of the hair there
+  float hz = (p.z - ${f(HEAD.z0)}) / ${f(HEAD.s)}, gx = clamp((hz - ${f(PARTING.from)}) * ${f((PARTING.n - 1) / (PARTING.to - PARTING.from))}, 0.0, ${f(PARTING.n - 1.001)});
+  int gi = int(gx);
+  float lineX = (${f(HAIR.part)} + mix(PARTING[gi], PARTING[gi + 1], gx - float(gi))) * ${f(HEAD.s)};
+  float inLine = t > 0.0 || single ? 0.0 : (1.0 - smoothstep(${f(SCALP.near[0])}, ${f(SCALP.near[1])}, abs(p.x - lineX))) * smoothstep(${f(UP.chin + 0.150)}, ${f(UP.chin + 0.175)}, p.y) * smoothstep(${f(HAIR.crown - 0.010)}, ${f(HAIR.crown + 0.006)}, hz);
+  inLine *= step(${f(SCALP.few)}, h1(seed + 43.0)) * mix(0.5, 1.0, h1(seed + 41.0)) * mix(0.6, 1.0, smoothstep(0.015, 0.065, hz));
+  vec4 gets = comes * max(vec4(0.0), vec4(dot(outward, uLampDir[0]), dot(outward, uLampDir[1]), dot(outward, uLampDir[2]), dot(outward, uLampDir[3])));
+  vScalp = vec4(${v3(SCALP.tint)} * (0.318 * (uLampColor[0] * gets.x + uLampColor[1] * gets.y + uLampColor[2] * gets.z + uLampColor[3] * gets.w) + 0.46 * (0.15 + 0.85 * (1.0 - exp(-2.5 * clearAbove)))), inLine);
+#endif
 }`;
 
 const FRAG = /* glsl */ `
@@ -546,6 +572,7 @@ varying vec4 vSoft;
 varying vec3 vBand;
 #else
 varying vec4 vSide;
+varying vec4 vScalp;
 #endif
 float h2(vec2 n) { return fract(sin(dot(n, vec2(12.9898, 78.233))) * 43758.5453); }
 float lines(vec2 at) {
@@ -576,7 +603,9 @@ void main() {
   if (vSide.y > 0.5) {
     light *= 1.0 + 1.4 * shown * (lines(at) - 0.5) - 0.15 * smoothstep(0.6, 1.0, abs(vSide.x));
   }
-  gl_FragColor = vec4(vGiven * light, 1.0);
+  // (the scalp in the parting, over the first millimetres of a hair that grows in its line)
+  float scalp = smoothstep(0.35, 0.60, vScalp.w) * (1.0 - smoothstep(${f(SCALP.long[0])}, ${f(SCALP.long[1])}, vSide.z));
+  gl_FragColor = vec4(mix(vGiven * light, vScalp.rgb, scalp), 1.0);
 #endif
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -621,13 +650,13 @@ export class HeadHair {
   private stood = '';
   private hangs = [0, 0];
 
-  /** `lamps`: the lamps of the room, the one with a shadow first */
-  constructor(rig: Stand, private readonly lamps: THREE.DirectionalLight[] = []) {
+  /** `lamps`: the lamps of the room, the one with a shadow first; `given`: the hair of a hairstyle as a worker made it (else that of the one she wears from the start) */
+  constructor(rig: Stand, private readonly lamps: THREE.DirectionalLight[] = [], given?: ReturnType<typeof makeHair>) {
     const toward = lamps.slice(0, 4).map((l) => new THREE.Vector3().subVectors(l.position, l.target.position).normalize());
     const dirs = toward.map((d) => d.toArray());
-    let hair = made('hair', () => makeHair(dirs, FACE_LIGHT));
+    let hair = given ?? made('hair', () => makeHair(dirs, FACE_LIGHT));
     // (made for other lamps than those that are there: made again)
-    if (hair.lamps.length !== dirs.length || hair.lamps.some((d, i) => d.some((v, k) => Math.abs(v - dirs[i][k]) > 1e-6))) hair = makeHair(dirs, FACE_LIGHT);
+    if (!given && (hair.lamps.length !== dirs.length || hair.lamps.some((d, i) => d.some((v, k) => Math.abs(v - dirs[i][k]) > 1e-6)))) hair = makeHair(dirs, FACE_LIGHT);
     const L = this.locks = hair.locks, net = hair.net ?? made('hair.net', () => hairNet(L));
     this.veil = hair.veil;
     this.n = net.n; this.rest = net.pos; this.indices = net.indices;
@@ -657,11 +686,11 @@ export class HeadHair {
       uHead: { value: new THREE.Matrix4() }, uChest: { value: new THREE.Matrix4() }, uSwayX: { value: new THREE.Vector4() }, uSwayZ: { value: new THREE.Vector4() }, uLateX: { value: new THREE.Vector4() }, uLateZ: { value: new THREE.Vector4() }, uPixel: { value: 0.001 },
       uLampDir: { value: [0, 1, 2, 3].map((i) => toward[i] ?? new THREE.Vector3(0, 1, 0)) }, uLampColor: { value: [0, 1, 2, 3].map(() => new THREE.Color(0, 0, 0)) },
       // its own colour, what its surface gives back, and the light of the room as it is mirrored: that of the ceiling on the head, and what comes back from the figure and the floor further down, which is warmer
-      uTint: { value: new THREE.Color(0.0073, 0.0070, 0.0073) }, uShine: { value: new THREE.Color(0.0355, 0.0340, 0.0362) }, uRoom: { value: new THREE.Color(0.0345, 0.0370, 0.0432) }, uLow: { value: new THREE.Color(0.0368, 0.0389, 0.0392) },
+      uTint: { value: new THREE.Color(0.00765, 0.0070, 0.0070) }, uShine: { value: new THREE.Color(0.03635, 0.0340, 0.0349) }, uRoom: { value: new THREE.Color(0.03535, 0.0369, 0.0421) }, uLow: { value: new THREE.Color(0.0376, 0.0387, 0.0382) },
       // how strong the highlight of each lamp is, and how broad (radians; handed over as one over twice its square): all of them are spread, the fill, a wide white card, most. (The locks of a head lie some 0.15 one from another: with lights narrower than that each lights a few of them, and they stand out as stripes)
-      uGloss: { value: new THREE.Vector4(0.56, 1.10, 2.10, 1.30) }, uLobe: { value: new THREE.Vector4().fromArray([0.19, 0.35, 0.26, 0.26].map((b) => 1 / (2 * b * b))) },
+      uGloss: { value: new THREE.Vector4(0.49, 0.97, 1.85, 1.14) }, uLobe: { value: new THREE.Vector4().fromArray([0.19, 0.35, 0.26, 0.26].map((b) => 1 / (2 * b * b))) },
       // the second highlight, of light that has been inside; the brown of thin hair with the light behind it, that of the room and that of a lamp
-      uBrown: { value: new THREE.Color(0.0068, 0.0046, 0.0041) }, uGlow: { value: new THREE.Color(0.0245, 0.0168, 0.0142) }, uThrough: { value: new THREE.Color(0.0437, 0.0429, 0.0437) },
+      uBrown: { value: new THREE.Color(0.0085, 0.0055, 0.00455) }, uGlow: { value: new THREE.Color(0.0245, 0.0168, 0.0142) }, uThrough: { value: new THREE.Color(0.04435, 0.0429, 0.04275) },
     };
     // the hairs of each kind: which lock, its place in it (across, out), a number of its own, how thick it is, how much light comes through it, and its rank
     const lists: Record<'over' | 'under' | 'front' | 'thin' | 'veil' | 'dark' | 'loose' | 'down', number[][]> = { over: [], under: [], front: [], thin: [], veil: [], dark: [], loose: [], down: [] };
@@ -746,6 +775,12 @@ export class HeadHair {
     this.mesh.add(strands(lists.over, TIP, 1, POINTS.tip, true), strands(lists.under, TIP, 1, POINTS.end, true), strands(lists.front, TIP, 1, POINTS.point, true));
     this.mesh.add(strands(lists.thin, 0, 1, POINTS.thin, true, LONE), strands(lists.veil, 0, 1, POINTS.veil, true), strands(lists.dark, 0, 1, POINTS.loose, true, 0), strands(lists.loose, 0, 1, POINTS.loose, true, LONE), strands(lists.down, 0, 1, POINTS.down, true), this.caster);
     this.update(rig, 0, false);
+  }
+
+  /** it is shown no more (another hairstyle takes its place): what the graphics card holds of it is given back */
+  dispose() {
+    for (const m of this.mesh.children as THREE.Mesh[]) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); }
+    for (const u of Object.values(this.uniforms)) if (u.value instanceof THREE.Texture) u.value.dispose();
   }
 
   /**
