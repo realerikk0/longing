@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs';
 import { BufferAttribute, BufferGeometry, Vector3 } from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 import { describe, expect, it } from 'vitest';
 import { BodyMesh, J_FAN, NU } from '../src/body/bodyMesh';
 import { Skeleton } from '../src/body/skeleton';
+import { KNIT_PARS } from '../src/render/shade';
 import { Hosiery, KNIT_EDGE } from '../src/sim/hosiery';
 
 const body = new BodyMesh();
@@ -205,5 +207,119 @@ describe('mending the tights', () => {
     let most = 0;
     for (let u = 0; u < h.n; u++) most = Math.max(most, Math.hypot(h.pos[3 * u] - lay[3 * u], h.pos[3 * u + 1] - lay[3 * u + 1], h.pos[3 * u + 2] - lay[3 * u + 2]));
     expect(most).toBeLessThan(0.001);
+  });
+
+  // The page looked at its buttons again 1.1 s after the mend began, by the clock: on a slow machine, or while nobody was looking at
+  // the page, the holes were not closed by then, and there was something to mend for good.
+  it('says when it is over, for the page to look at its buttons', () => {
+    const h = new Hosiery(body), told: boolean[] = [];
+    h.punch(0, 20, 110, 3);
+    rest(h);
+    expect(h.evMended).toBe(false);
+    h.mend();
+    while (h['mendT'] > 0) {
+      expect(h.damaged).toBe(true);
+      h.step(STEP, false);
+      told.push(h.evMended);
+    }
+    expect(h.damaged).toBe(false);
+    expect(told.indexOf(true)).toBe(told.length - 1);
+    h.step(STEP, false);
+    expect(h.evMended).toBe(false);
+    // (the page itself cannot be loaded without a browser: its words are looked at)
+    const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
+    expect(main).toMatch(/\n  if \(hos\.evMended\) refreshButtons\(\);/);
+    expect(main).not.toMatch(/setTimeout\(refreshButtons/);
+  });
+
+  // The skirt can be taken hold of while the tights are still closing, and what is kept then is what an undo brings back.
+  it('is not taken back by an undo of what is done while the holes close', () => {
+    const h = new Hosiery(body);
+    h.step(STEP, false);
+    const whole = seen(h);
+    h.punch(0, 20, 110, 3);
+    rest(h);
+    h.mend();
+    for (let i = 0; i < 20; i++) h.step(STEP, false);
+    // undone when they are closed, they stay closed
+    const kept = h.snapshot();
+    rest(h);
+    h.restore(kept);
+    rest(h);
+    expect(h.damaged).toBe(false);
+    expect(seen(h)).toEqual(whole);
+    // and undone at once, they go on closing: they are not closed all at once
+    h.punch(1, 12, 120, 2);
+    rest(h);
+    h.mend();
+    for (let i = 0; i < 20; i++) h.step(STEP, false);
+    h.restore(h.snapshot());
+    for (let i = 0; i < 20; i++) h.step(STEP, false);
+    expect(h.damaged).toBe(true);
+    rest(h);
+    expect(seen(h)).toEqual(whole);
+    // Nor by what was kept for a hand that had hold of the cloth when the mend was asked for (from the keyboard).
+    const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
+    expect(main).toMatch(/\n    undoStack\.length = 0;\n(?: +\/\/.*\n)* +pending = null;\n/);
+  });
+});
+
+describe('a hole seen from afar', () => {
+  /** How much of a pixel the knit covers that is `level` whole (the outline of a hole is at 0.5), where the pixel takes in so many wales and courses: by the words of the shader (knitAt in render/shade.ts). */
+  const covers = (() => {
+    const says = (name: string) => new RegExp(`[ ,]${name} = (.+?)(?:;|, \\w+ = )`).exec(KNIT_PARS.slice(KNIT_PARS.indexOf('float level = dmg.r')))![1];
+    const work = new Function('level', 'fw', 'dmg', 'clamp', 'max', 'min', `const slope = ${says('slope')}, whole = ${says('whole')}; return ${says('edge')};`);
+    return (level: number, wales: number, courses: number): number => work(level, { x: wales, y: courses }, { a: 0 }, (x: number, a: number, b: number) => Math.min(b, Math.max(a, x)), Math.max, Math.min);
+  })();
+
+  // A pixel that takes in several stitches was reckoned to stand on the outline wherever it was: a third of the knit
+  // was drawn all over a hole, and a fifth was missing from the whole knit beside it.
+  it('has nothing of the knit left in it, and none missing beside it', () => {
+    // (from the cell next to a hole, or gone, on: the unevenness of the outline is 0.07 either way)
+    for (const [wales, courses] of [[0.1, 0.05], [0.6, 0.4], [1.5, 1], [3, 2], [6, 4]]) {
+      const where = `${wales} wales and ${courses} courses to a pixel`;
+      expect(covers(1.5 - KNIT_EDGE, wales, courses), where).toBe(1);
+      expect(covers(0.57, wales, courses), where).toBeGreaterThan(0.9);
+      expect(covers(0.5, wales, courses), where).toBeCloseTo(0.5, 5);
+      expect(covers(0.4, wales, courses), where).toBe(0);
+      expect(covers(0.5 - KNIT_EDGE, wales, courses), where).toBe(0);
+    }
+  });
+});
+
+describe('a ladder seen from afar', () => {
+  // By the words of the shader (knitAt in render/shade.ts), as above.
+  const from = KNIT_PARS.indexOf('float wide = '), to = KNIT_PARS.indexOf('lad = max(lad, run', from);
+  /** how much of a pixel is ladder whose middle lies `at` wales around the leg and that is so many wales wide, where the wale numbered 10 has run */
+  const share = (() => {
+    const code = KNIT_PARS.slice(from, to).replace('vec4(0.0)', 'null').replace(/\b(?:float|int|vec4) (?=\w+ =)/g, 'let ').replace(/\bfloat\(/g, 'Number(');
+    const work = new Function('kf', 'fw', 'own', 'knitLadder', 'side', 'g', 'clamp', 'floor', 'min', 'max', `${code} return run / wide;`);
+    return (at: number, wales: number): number => work({ x: at }, { x: wales }, { x: Math.floor(at) }, (wale: number) => ({ x: wale === 10 ? 1 : 0 }), 0, { y: 0 },
+      (x: number, a: number, b: number) => Math.min(b, Math.max(a, x)), Math.floor, Math.min, Math.max);
+  })();
+
+  // It was looked for at three places across the pixel: it came and went by thirds as the view turned, and stood there as a row of dots.
+  it('takes up as much of a pixel as it is wide, wherever in the pixel it lies', () => {
+    expect(from).toBeGreaterThan(0);
+    expect(to).toBeGreaterThan(from);
+    const STEP = 1 / 64;
+    for (const wales of [0.1, 0.7, 1.4, 2.6, 4]) {
+      let all = 0, jump = 0;
+      for (let at = 5; at < 16; at += STEP) {
+        all += share(at, wales) * STEP;
+        jump = Math.max(jump, Math.abs(share(at + STEP, wales) - share(at, wales)));
+      }
+      expect(all, `${wales} wales to a pixel`).toBeCloseTo(1, 3);
+      expect(jump, `${wales} wales to a pixel`).toBeLessThan(STEP / wales + 1e-6);
+      expect(share(10.5, wales), `${wales} wales to a pixel`).toBeCloseTo(Math.min(1, 1 / wales), 6);
+    }
+  });
+
+  // (Their optical depths were mixed: beside a knit that lets nothing through nothing was left of it.)
+  it('lets its share of the light through, however dense the knit beside it is', () => {
+    const says = /if \(lad > 0\.0\) tau = (.+);/.exec(KNIT_PARS)![1].replace(/knitRungs\(.+?\)/, 'rungs');
+    const work = new Function('tau', 'rungs', 'lad', 'log', 'exp', 'mix', `return ${says};`);
+    const passes = (tau: number, rungs: number, lad: number): number => Math.exp(-work(tau, rungs, lad, Math.log, Math.exp, (a: number, b: number, t: number) => a + (b - a) * t));
+    for (const tau of [0.3, 1.2, 5]) for (const lad of [0.2, 0.5, 1]) expect(passes(tau, 0.1, lad)).toBeCloseTo(lad * Math.exp(-0.1) + (1 - lad) * Math.exp(-tau), 6);
   });
 });

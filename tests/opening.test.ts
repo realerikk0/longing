@@ -121,6 +121,14 @@ describe('the page while it opens', () => {
     expect(main).toMatch(/'webglcontextrestored', \(\) => \{[^}]*\bstage\.appear\(\);/);
   });
 
+  it('is not enlarged by two fingers before the script is there', () => {
+    // (what a touch may do goes by all that lies around the place it falls on; with the script every touch is its own, and an enlarged page would stay so)
+    expect(rule('html, body')).toMatch(/\btouch-action: none;/);
+    // (what a browser paints beside the page is as dark from the start)
+    expect(rule('html, body')).toMatch(/\bbackground: #22313b;/);
+    expect(rule(':root')).toBe('color-scheme: dark;');
+  });
+
   it('has it from the first moment on, and all other styles before the stage is made', () => {
     // (nothing is painted before every style sheet that the page names is there, nor before a script that is not a module has run)
     expect(page).not.toMatch(/<link\b[^>]*\bstylesheet\b|@import|<script(?![^>]*\btype="module")/);
