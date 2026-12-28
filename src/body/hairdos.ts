@@ -291,8 +291,9 @@ const WISPS: Wisps[] = [
   { a: [[50, 146, 86], [54.5, 130, 83], [57, 114, 78], [58, 99, 73], [56.5, 84, 71], [53.5, 70, 70], [50.5, 57, 68], [49, 46, 65]], b: [[57, 143, 77], [61, 126, 72], [63.5, 110, 66], [64, 95, 62], [62.5, 80, 61], [59, 66, 62], [55.5, 53, 61], [53.5, 42, 59]], count: 3, hairs: [6, 12], cut: 0.8, astray: 3, wave: 2, tight: 0.4, open: 1.6, even: true },
   // close behind the edge of the mass beside the neck, a little further in: between its first locks one would look onto the skin, and it would shine there as bright as beside them
   { a: [[88.5, 92, -9], [88.5, 80, -12.5], [85.5, 70, -15.5], [76, 60, -17.5], [65.5, 50, -17.5], [58.5, 40, -16], [53.5, 28, -14.5], [51.5, 15, -12.5], [49.5, 2, -6], [47, -10, 2]], b: [[89, 92, -18], [89, 80, -21.5], [86.5, 70, -24.5], [78, 60, -26.5], [69, 50, -26.5], [63, 40, -25], [58.5, 28, -23.5], [56, 15, -21.5], [53.5, 2, -15], [51, -10, -7]], count: 9, hairs: [34, 44], cut: 0.92, astray: 1, dark: true, even: true, within: true, open: 1 },
-  // (and the same from the collarbone down to the chest, where those end)
-  { a: [[52, 16, -11], [50, 3, -4], [49.5, -10, 3], [48, -20, 10], [46, -30, 15], [43.3, -41, 18.5], [41, -52, 22.5], [39, -64, 26.5], [38.5, -77, 31], [39.5, -90, 37]], b: [[56, 16, -21], [53.5, 3, -14], [52.5, -10, -6], [51.5, -20, 2], [50, -30, 8], [48, -41, 13], [46, -52, 17], [44, -64, 22], [43.5, -77, 27], [44.5, -90, 33]], count: 8, hairs: [30, 40], cut: 0.92, astray: 1, dark: true, even: true, within: true, open: 1 },
+  // (and the same from the collarbone down to the chest, where those end: eleven of them, for with eight they hung 0.4 mm apart as one looks along
+  // them from 60 degrees on her left, and 20 mm under the chin two thirds of the neck came through between the edge and the first of them)
+  { a: [[52, 16, -11], [50, 3, -4], [49.5, -10, 3], [48, -20, 10], [46, -30, 15], [43.3, -41, 18.5], [41, -52, 22.5], [39, -64, 26.5], [38.5, -77, 31], [39.5, -90, 37]], b: [[56, 16, -21], [53.5, 3, -14], [52.5, -10, -6], [51.5, -20, 2], [50, -30, 8], [48, -41, 13], [46, -52, 17], [44, -64, 22], [43.5, -77, 27], [44.5, -90, 33]], count: 11, hairs: [30, 40], cut: 0.92, astray: 1, dark: true, even: true, within: true, open: 1 },
 ];
 const CURTAIN: Hairdo = {
   long: [1, -1].map(() => [{ style: FRONT, rows: ROWS.front }, { style: BACK, rows: ROWS.back }]),

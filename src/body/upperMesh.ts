@@ -25,8 +25,13 @@ const EDGE = UP.acromion - 0.068;
 export const TOP = {
   /** how far off the skin the cloth lies, metres */
   thick: 0.0024,
-  /** how much more widely the cloth spans what is hollow than the skin does (see sdfUpper) */
-  bridge: 0.018,
+  /**
+   * How much more widely the cloth spans what is hollow than the skin does (see sdfUpper). Between the breasts
+   * that lifts it into a low ridge, which is highest some 20 mm over the fold under them: with 18 mm the cloth
+   * turned by 3.8 degrees within 16 mm on the upper slope of that ridge, with 12 by as much on the lower; 15 is
+   * the least of it, 3.3 on either (tests/upper.test.ts: no level line across it).
+   */
+  bridge: 0.015,
   /**
    * The upper edge. Across the trunk it lies at one height, `edge`, but for the middle of the front,
    * where it dips by `dip` between the breasts (half as wide as `dipHalf` to either side). Round an arm
