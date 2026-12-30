@@ -4,6 +4,10 @@ import { BodyMesh } from '../src/body/bodyMesh';
 import { Carriage } from '../src/body/carriage';
 import { PoseController } from '../src/body/ik';
 import { LP, Loose } from '../src/body/loose';
+import { BodyCollider } from '../src/body/sdf';
+import { Sash } from '../src/render/sash';
+import { makeWaistband, poseBand } from '../src/render/skirtMaterial';
+import { CLOTH_FLOOR, LEN, SKIRT_SUPPORT, SU, Skirt, TRIM_FLOOR, Y_WAIST } from '../src/sim/skirt';
 import { LIMITS, Skeleton, qrot } from '../src/body/skeleton';
 import { ARM_BONES, UB, UpperRig } from '../src/body/upperBody';
 
@@ -573,5 +577,57 @@ describe('let go wholly', () => {
   it('the same every time', () => {
     const once = () => { const f = lain(); return Array.from(f.doll.x).concat(Array.from(f.doll.q)); };
     expect(once()).toEqual(once());
+  });
+});
+
+describe('falling in the fitted dress', () => {
+  // A shove in either direction lands her on a hip, one side with the bow under it.
+  it.each([36, -32])('keeps the cloth, waistband and ribbons above the floor throughout a %i N s shove and recovery', (push) => {
+    const { skel, body, loose, step } = figure();
+    const col = new BodyCollider(), skirt = new Skirt();
+    col.bind(skel.o, skel.R, skel.restO);
+    loose.skirt(SKIRT_SUPPORT, Y_WAIST - LEN);
+    step(30);
+    body.skin(skel);
+    skirt.skin = body;
+    skirt.settle(col, skel, 60);
+    const sash = new Sash(skirt), g = makeWaistband().geometry;
+    const pos = g.attributes.position.array as Float32Array, nrm = g.attributes.normal.array as Float32Array;
+    const rest = { pos: pos.slice(), nrm: nrm.slice() };
+    function low(P: ArrayLike<number>, from = 0, end = P.length / 3) {
+      let y = Infinity;
+      for (let i = from * 3 + 1; i < end * 3; i += 3) y = Math.min(y, P[i]);
+      return y;
+    }
+    loose.set('full');
+    const c = LP.CHEST * 3;
+    loose.knock(LP.CHEST, Array.from(loose.doll.x.subarray(c, c + 3)), [push, 0, 0], STEP);
+    let seam = Infinity, cloth = Infinity, trims = Infinity, surface = Infinity;
+    for (let i = 0; i < 180; i++) {
+      if (i === 120) loose.set('off');
+      step();
+      body.skin(skel);
+      let move = 0;
+      for (let k = 0; k < body.n * 3; k += 15) {
+        const p = body.pos, q = body.prevPos;
+        move = Math.max(move, Math.abs(p[k] - q[k]) + Math.abs(p[k + 1] - q[k + 1]) + Math.abs(p[k + 2] - q[k + 2]));
+      }
+      skirt.step(STEP, col, skel, move);
+      skirt.updateNormals();
+      skirt.updatePleats();
+      poseBand(skel, skirt.bandRise, rest, pos, nrm);
+      sash.seat(skel.o, skel.R, skel.restO);
+      sash.show(1);
+      sash.ride(skirt);
+      seam = Math.min(seam, low(skirt.pos, 0, SU));
+      cloth = Math.min(cloth, low(skirt.pos, SU, skirt.n));
+      surface = Math.min(surface, low(skirt.rPos));
+      trims = Math.min(trims, low(pos), low(sash.mesh.geometry.attributes.position.array), low(sash.ends.geometry.attributes.position.array));
+    }
+    expect(seam).toBeGreaterThanOrEqual(CLOTH_FLOOR - 1e-7);
+    expect(cloth).toBeCloseTo(CLOTH_FLOOR, 6);
+    expect(surface).toBeCloseTo(CLOTH_FLOOR, 6);
+    expect(trims).toBeGreaterThanOrEqual(TRIM_FLOOR - 1e-7);
+    expect(low(skirt.pos, 0, SU)).toBeGreaterThan(seam + 0.1);
   });
 });

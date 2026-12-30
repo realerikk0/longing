@@ -137,6 +137,9 @@ export class Ragdoll {
 
   private soleAt: Int32Array;
   private sole: Float64Array;
+  /** extra space at each floor contact under a layer of cloth, and the most on each part */
+  private padding: Float64Array;
+  private thick: Float64Array;
   /** where on the floor each of those points came down (x, z), and whether it is down */
   private stuck: Float64Array;
   private grips: Uint8Array;
@@ -199,6 +202,7 @@ export class Ragdoll {
     }
     this.ballAt[n] = balls.length / 4; this.soleAt[n] = soles.length / 3;
     this.ball = new Float64Array(balls); this.sole = new Float64Array(soles);
+    this.padding = new Float64Array(soles.length / 3); this.thick = new Float64Array(n);
     this.stuck = new Float64Array(soles.length / 3 * 2); this.grips = new Uint8Array(soles.length / 3);
     this.at = new Int32Array(soles.length / 3);
     this.bw = new Float64Array(balls.length / 4 * 3); this.bwp = new Float64Array(balls.length / 4 * 3);
@@ -214,6 +218,17 @@ export class Ragdoll {
     this.pairs = Int32Array.from(pairs.flat());
     this.allow = pairs.map(() => null);
     this.spare();
+  }
+
+  /** Support a layer of cloth between this part and the floor. Below its hem (in the
+   * part's frame) the skin still meets the floor itself, e.g. at a bent knee. */
+  pad(i: number, thickness: number, hem = -Infinity) {
+    this.thick[i] = thickness;
+    for (let s = this.soleAt[i]; s < this.soleAt[i + 1]; s++) {
+      this.padding[s] = this.sole[s * 3 + 1] >= hem ? thickness : 0;
+    }
+    this.still = false;
+    this.slow = this.calm = 0;
   }
 
   /** a part is held (it goes where it is put: see place), or let go */
@@ -506,7 +521,7 @@ export class Ragdoll {
       this.onFloor[i] = 0;
       if (this.held[i] || soleAt[i] === soleAt[i + 1]) continue;
       // (a part all of which is clear of the floor is not looked at point by point)
-      if (x[i * 3 + 1] - this.floor > this.reach[i] + CLEAR) {
+      if (x[i * 3 + 1] - this.floor > this.reach[i] + this.thick[i] + CLEAR) {
         if (this.down[i]) { grips.fill(0, soleAt[i], soleAt[i + 1]); this.down[i] = 0; }
         continue;
       }
@@ -518,9 +533,10 @@ export class Ragdoll {
       for (let s = soleAt[i]; s < soleAt[i + 1]; s++) {
         const lx = sole[s * 3], ly = sole[s * 3 + 1], lz = sole[s * 3 + 2];
         const y = x[i * 3 + 1] + ux * lx + uy * ly + uz * lz;
-        if (y >= this.floor) {
+        const floor = this.floor + this.padding[s];
+        if (y >= floor) {
           // (clear of the floor it is let go; a hair's breadth over it, it has only been lifted there by its neighbours)
-          if (y > this.floor + CLEAR) grips[s] = 0;
+          if (y > floor + CLEAR) grips[s] = 0;
           continue;
         }
         const r = turned(q[i * 4], q[i * 4 + 1], q[i * 4 + 2], q[i * 4 + 3], lx, ly, lz);
@@ -529,7 +545,7 @@ export class Ragdoll {
         this.onFloor[i] = 1;
         if (!grips[s]) { grips[s] = 1; stuck[s * 2] = xp[i * 3] + was[0]; stuck[s * 2 + 1] = xp[i * 3 + 2] + was[2]; }
         this.at[on++] = s;
-        const up = Math.min(this.floor, wy + EASE_OUT) - y;
+        const up = Math.min(floor, wy + EASE_OUT) - y;
         if (up <= 0) continue;
         borne += this.apart(i, r, -1, r, 0, 1, 0, up, 0, h);
         up_ = turned(-q[i * 4], -q[i * 4 + 1], -q[i * 4 + 2], q[i * 4 + 3], 0, 1, 0); ux = up_[0]; uy = up_[1]; uz = up_[2];

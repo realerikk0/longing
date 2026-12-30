@@ -107,6 +107,10 @@ const TOUCH = 0.0004, NEAR = 0.002;
 const AHEAD = 0.002;
 /** particles lower than this (metres) are looked at for the floor */
 const FLOOR_NEAR = 0.03;
+/** Floor contact of the cloth and the height of the skin it supports (metres). */
+export const CLOTH_FLOOR = 0.004, SKIRT_SUPPORT = CLOTH_FLOOR + MARGIN;
+/** The thinner outer trims can be pressed into the gap under the cloth. */
+export const TRIM_FLOOR = 0.001;
 // Asleep: the cloth has not moved on the pelvis by more than REST_MOVE a step (metres) for
 // REST_STEPS steps. It wakes when a leg has moved from where it stood to the pelvis by more
 // than WAKE_THIGH or WAKE_SHIN (metres, at an arm of WAKE_ARM for its turning), or when the
@@ -597,7 +601,7 @@ export class Skirt {
         if (this.invM[i] !== 0) continue;
         const x = S[k] - r[0], y = S[k + 1] - r[1] + this.rise[i], z = S[k + 2] - r[2];
         P[k] = o[0] + R[0] * x + R[1] * y + R[2] * z;
-        P[k + 1] = o[1] + R[3] * x + R[4] * y + R[5] * z;
+        P[k + 1] = Math.max(CLOTH_FLOOR, o[1] + R[3] * x + R[4] * y + R[5] * z);
         P[k + 2] = o[2] + R[6] * x + R[7] * y + R[8] * z;
       }
     }
@@ -669,6 +673,9 @@ export class Skirt {
       if (folds) this.contact.solve(this.pos, this.prev, this.invM, s);
       if (this.sewing > 0) this.slowly(h);
       this.collide(col, skel, s);
+      // A moving thigh can push cloth through the floor even if it was clear before
+      // the body projection. Resolve the support last, also on the impact substep.
+      if (this.lowY < FLOOR_NEAR || s === SUB - 1) this.floor();
       if (this.nCand > 0 && s % 3 === 0) this.applyTears();
     }
     this.sewing = Math.max(0, this.sewing - dt);
@@ -904,7 +911,7 @@ export class Skirt {
     for (let p = 0, o = 0; p < n; p++, o += 3) {
       const x = lie[o], y = lie[o + 1], z = lie[o + 2];
       prev[o] = pos[o] = O[0] + R[0] * x + R[1] * y + R[2] * z;
-      prev[o + 1] = pos[o + 1] = O[1] + R[3] * x + R[4] * y + R[5] * z;
+      prev[o + 1] = pos[o + 1] = Math.max(CLOTH_FLOOR, O[1] + R[3] * x + R[4] * y + R[5] * z);
       prev[o + 2] = pos[o + 2] = O[2] + R[6] * x + R[7] * y + R[8] * z;
     }
     this.attrDirty = true;
@@ -1374,8 +1381,8 @@ export class Skirt {
     const { pos, prev, nInc, n } = this;
     for (let p = SU; p < n; p++) {
       const o = p * 3;
-      if (pos[o + 1] >= 0.004 || nInc[p] === 0) continue;
-      pos[o + 1] = 0.004;
+      if (pos[o + 1] >= CLOTH_FLOOR || nInc[p] === 0) continue;
+      pos[o + 1] = CLOTH_FLOOR;
       pos[o] = prev[o] + (pos[o] - prev[o]) * 0.2;
       pos[o + 2] = prev[o + 2] + (pos[o + 2] - prev[o + 2]) * 0.2;
     }
@@ -1390,7 +1397,6 @@ export class Skirt {
    */
   private collide(col: BodyCollider, skel: Skeleton, s: number) {
     const { pos, prev, nInc, slack, seen, plane, planeBone, bodyGo, con, looked, depth, n, skinHead, skinList, skinAt, skinPl, skinNear } = this;
-    if (this.lowY < FLOOR_NEAR) this.floor();
     if ((s & 1) === 0) {
       const skin = this.skinOn ? this.skin : null, SP = skin ? skin.pos : pos, SN = skin ? skin.nrm : pos, inv = 1 / SKIN_CELL, io = 1 / OUT_CELL;
       const R = skel.R, Rp = skel.prevR, O = skel.o, Op = skel.prevO, turn = this.turn;

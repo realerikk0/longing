@@ -26,7 +26,7 @@ import { Top } from './render/topMaterial';
 import { Sash } from './render/sash';
 import { Shoes } from './render/shoes';
 import { Jewels } from './render/jewels';
-import { SU, Skirt, type SkirtSnapshot } from './sim/skirt';
+import { LEN, SKIRT_SUPPORT, SU, Skirt, Y_WAIST, type SkirtSnapshot } from './sim/skirt';
 import { Hosiery, type HosSnapshot } from './sim/hosiery';
 import { Studio } from './render/studio';
 import { Early } from './render/early';
@@ -36,7 +36,7 @@ import { skinOpenness, skinRegions, skinTissue, toRender } from './render/skinRe
 import { makeSkinMaterial } from './render/skinMaterial';
 import { placeHands } from './render/nails';
 import { makeScatterLUT } from './render/skinScatter';
-import { makeSkirtMaterial, makeWaistband, updateBandNormals } from './render/skirtMaterial';
+import { makeSkirtMaterial, makeWaistband, poseBand, updateBandNormals } from './render/skirtMaterial';
 import { SkirtFringe } from './render/skirtFringe';
 import { FABRIC_COLORS, makeHosieryMaterial, tauForDenier } from './render/hosieryMaterial';
 import { KnitBuffer } from './render/knitBuffer';
@@ -105,6 +105,7 @@ const rig = new UpperRig(skel);
 const carriage = new Carriage(rig);
 // let go, her limbs hang on her as their weight has them (loose.ts)
 const loose = new Loose(skel, rig, body, balance, pose);
+loose.skirt(SKIRT_SUPPORT, Y_WAIST - LEN);
 /** she is let go, or stands by herself; whoever asks for the one has asked the other to end */
 function setLoose(mode: Slack) {
   if (mode !== 'off') pose.marching = false;
@@ -452,16 +453,10 @@ function seatWaistband() {
   let same = true;
   for (let k = 0; k < 3; k++) if (at[k] !== o[k]) same = false;
   for (let k = 0; k < 9; k++) if (at[3 + k] !== R[k]) same = false;
-  let lifted = false;
-  for (let i = 0; i < SU; i++) {
-    if (bandRest.rise[i] !== skirt.bandRise[i]) same = false;
-    if (skirt.bandRise[i] > 0) lifted = true;
-  }
+
   // (the sash is worn on the pelvis as the band is, a hand's breadth higher: what a thigh lifts of the band does not reach it)
-  let stood = true;
-  for (let k = 0; k < 3; k++) if (at[k] !== o[k]) stood = false;
-  for (let k = 0; k < 9; k++) if (at[3 + k] !== R[k]) stood = false;
-  if (stood) sash.hold(); else sash.seat(o, R, r);
+  if (same) sash.hold(); else sash.seat(o, R, r);
+  for (let i = 0; i < SU; i++) if (bandRest.rise[i] !== skirt.bandRise[i]) same = false;
   if (same) {
     if (shown.bandMoved) { shown.bandWas.set(shown.band); shown.bandMoved = false; }
     return;
@@ -472,21 +467,8 @@ function seatWaistband() {
   const t = shown.bandWas;
   shown.bandWas = shown.band;
   shown.band = t;
-  const P = shown.band, N = bandNrm.array as Float32Array, P0 = bandRest.pos, N0 = bandRest.nrm;
-  for (let k = 0; k < P.length; k += 3) {
-    const i = (k / 3) % (SU + 1);
-    const x = P0[k] - r[0], y = P0[k + 1] - r[1] + skirt.bandRise[i % SU], z = P0[k + 2] - r[2];
-    P[k] = o[0] + R[0] * x + R[1] * y + R[2] * z;
-    P[k + 1] = o[1] + R[3] * x + R[4] * y + R[5] * z;
-    P[k + 2] = o[2] + R[6] * x + R[7] * y + R[8] * z;
-    if (lifted) continue;
-    const nx = N0[k], ny = N0[k + 1], nz = N0[k + 2];
-    N[k] = R[0] * nx + R[1] * ny + R[2] * nz;
-    N[k + 1] = R[3] * nx + R[4] * ny + R[5] * nz;
-    N[k + 2] = R[6] * nx + R[7] * ny + R[8] * nz;
-  }
   shown.bandMoved = shown.bandNew = true;
-  shown.bandBent = lifted;
+  shown.bandBent = poseBand(skel, skirt.bandRise, bandRest, shown.band, bandNrm.array as Float32Array);
   bandNrm.needsUpdate = true;
 }
 
@@ -630,6 +612,7 @@ function refreshButtons() {
 let worn = true;
 function setWorn(on: boolean) {
   worn = pointer.worn = on;
+  loose.skirt(on ? SKIRT_SUPPORT : 0, Y_WAIST - LEN);
   hosMesh.visible = skirtMesh.visible = waistband.visible = fringe.mesh.visible = on;
   sash.ends.visible = on && topOn;
   SHARED.uHosOn.value = SHARED.uSkirtOn.value = on ? 1 : 0;

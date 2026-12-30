@@ -427,6 +427,14 @@ export class Loose {
     this.doll.spare();
   }
 
+  /** The hips and the covered part of each thigh bear weight through the skirt.
+   * `clearance` is measured from world zero, the bare sole plane can differ slightly. */
+  skirt(clearance: number, hem: number) {
+    const pad = clearance > 0 ? Math.max(0, clearance - this.balance.floor) : 0;
+    this.doll.pad(LP.PELVIS, pad);
+    for (const thigh of [LP.LEG, LP.LEG + 3]) this.doll.pad(thigh, pad, hem - this.parts[thigh].com[1]);
+  }
+
   /** she is let go and held up, or stands by herself */
   get held(): boolean {
     return this.phase === 'in';

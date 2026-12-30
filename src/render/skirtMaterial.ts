@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { CUT_PARS, GLSL_NOISE, cutLast, swap } from './shade';
 import { bodyRing } from '../body/bodyMesh';
-import { LEN, SU, Y_WAIST } from '../sim/skirt';
+import type { Skeleton } from '../body/skeleton';
+import { LEN, SU, TRIM_FLOOR, Y_WAIST } from '../sim/skirt';
 import { DRAPE_PARS, seamAngleGLSL } from './drape';
 import { VELVET_PARS, velvetBase } from './topMaterial';
 
@@ -278,6 +279,28 @@ export function makeWaistband(): THREE.Mesh {
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   return mesh;
+}
+
+/** Carry the whole band with the sewn edge. Its lower lip or a corner of the
+ * roll can touch the floor first. Recompute normals after interpolation if bent. */
+export function poseBand(skel: Skeleton, rise: Float32Array, rest: { pos: Float32Array; nrm: Float32Array }, P: Float32Array, N: Float32Array): boolean {
+  const o = skel.o, R = skel.R, r = skel.restO, P0 = rest.pos, N0 = rest.nrm;
+  let bent = false;
+  for (let k = 0; k < P.length; k += 3) {
+    const i = (k / 3) % (SU + 1);
+    const x = P0[k] - r[0], y = P0[k + 1] - r[1] + rise[i % SU], z = P0[k + 2] - r[2];
+    P[k] = o[0] + R[0] * x + R[1] * y + R[2] * z;
+    P[k + 1] = o[1] + R[3] * x + R[4] * y + R[5] * z;
+    P[k + 2] = o[2] + R[6] * x + R[7] * y + R[8] * z;
+    if (P[k + 1] < TRIM_FLOOR) { P[k + 1] = TRIM_FLOOR; bent = true; }
+    if (rise[i % SU] > 0) bent = true;
+    if (bent) continue;
+    const nx = N0[k], ny = N0[k + 1], nz = N0[k + 2];
+    N[k] = R[0] * nx + R[1] * ny + R[2] * nz;
+    N[k + 1] = R[3] * nx + R[4] * ny + R[5] * nz;
+    N[k + 2] = R[6] * nx + R[7] * ny + R[8] * nz;
+  }
+  return bent;
 }
 
 /** The band can bend along its length when a thigh lifts it. */

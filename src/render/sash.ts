@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { made } from '../body/prebuilt';
 import { Ribbons, SASH, SASH_SEAM, makeSash, sashEnd } from '../body/sash';
-import { SU, SV, type Skirt } from '../sim/skirt';
+import { SU, SV, TRIM_FLOOR, type Skirt } from '../sim/skirt';
 
 // The sash of the dress as it is drawn: black satin.
 //
@@ -120,7 +120,7 @@ export class Sash {
     for (let k = 0; k < P.length; k += 3) {
       const x = P0[k] - r[0], y = P0[k + 1] - r[1], z = P0[k + 2] - r[2];
       P[k] = o[0] + R[0] * x + R[1] * y + R[2] * z;
-      P[k + 1] = o[1] + R[3] * x + R[4] * y + R[5] * z;
+      P[k + 1] = Math.max(TRIM_FLOOR, o[1] + R[3] * x + R[4] * y + R[5] * z);
       P[k + 2] = o[2] + R[6] * x + R[7] * y + R[8] * z;
       const nx = N0[k], ny = N0[k + 1], nz = N0[k + 2];
       N[k] = R[0] * nx + R[1] * ny + R[2] * nz;
@@ -155,7 +155,7 @@ export class Sash {
       ny = N[c + 1] * w0 + N[c + 4] * w1 + N[c + 7] * w2 + N[c + 10] * w3;
       nz = N[c + 2] * w0 + N[c + 5] * w1 + N[c + 8] * w2 + N[c + 11] * w3;
       const l = off / (Math.hypot(nx, ny, nz) || 1);
-      out[v * 3] += nx * l; out[v * 3 + 1] += ny * l; out[v * 3 + 2] += nz * l;
+      out[v * 3] += nx * l; out[v * 3 + 1] = Math.max(TRIM_FLOOR, out[v * 3 + 1] + ny * l); out[v * 3 + 2] += nz * l;
     }
     this.endPos.needsUpdate = true;
     this.ends.geometry.computeVertexNormals();
