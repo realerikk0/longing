@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { legsIntersect } from './legSkin';
 import { Balance } from '../src/body/balance';
 import { BodyMesh } from '../src/body/bodyMesh';
 import { Carriage } from '../src/body/carriage';
@@ -65,6 +66,10 @@ it('keeps both rigid shoes above the floor through a fall and lets bare feet han
   loose.set('full');
   const shod = loose.doll;
   step(150);
+  for (let i = 0; i < 1200 && !loose.still; i++) step();
+  expect(loose.still).toBe(true);
+  body.skin(skel);
+  expect(legsIntersect(body)).toBe(false);
   expect(skel.pelvis.y).toBeLessThan(-0.25);
   loose.set('off');
   for (let i = 0; i < 360 && loose.phase !== 'off'; i++) step();

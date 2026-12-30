@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { legsIntersect } from './legSkin';
 import { Balance } from '../src/body/balance';
 import { BodyMesh } from '../src/body/bodyMesh';
 import { Carriage } from '../src/body/carriage';
@@ -368,6 +369,17 @@ function lain(first: (f: ReturnType<typeof figure>) => void = () => {}) {
   return { ...f, stood, doll: f.loose.doll, worst, watch };
 }
 
+// A shove at the chest or hips, from any side, up to 40 newton seconds.
+function pushed(n: number, skirt = false) {
+  const rnd = dice(100 + n), a = 6.2832 * rnd(), by = 15 + 25 * rnd();
+  return lain(({ loose }) => {
+    if (skirt) loose.skirt(SKIRT_SUPPORT, Y_WAIST - LEN);
+    loose.set('full');
+    const part = n % 2 ? LP.CHEST : LP.PELVIS, i = part * 3;
+    loose.knock(part, Array.from(loose.doll.x.subarray(i, i + 3)), [by * Math.cos(a), 5 * (rnd() - 0.5), by * Math.sin(a)], STEP);
+  });
+}
+
 describe('let go wholly', () => {
   it('she sinks at the knees, comes down, and lies still on the floor', () => {
     const f = figure(), d = f.loose.doll;
@@ -422,6 +434,8 @@ describe('let go wholly', () => {
     expect(deep(f)).toBeLessThan(0.004);
     expect(inOther(f).most).toBeLessThan(0.005);
     expect(inOther(f, true).most).toBeLessThan(0.005);
+    f.body.skin(f.skel);
+    expect(legsIntersect(f.body)).toBe(false);
     // every bone as long as it is
     for (let s = 0; s < 2; s++) {
       const o = f.skel.o, c = (1 + s * 3) * 3, r0 = f.skel.restO;
@@ -435,13 +449,7 @@ describe('let go wholly', () => {
 
   it('however she is pushed as she is let go, she comes to rest, and as one body', () => {
     for (let n = 0; n < 8; n++) {
-      const rnd = dice(100 + n);
-      const f = lain((g) => {
-        // a push at her chest or her hips, from any side: up to 40 newton seconds, as hard as a shove
-        const d = g.loose.doll, part = n % 2 ? LP.CHEST : LP.PELVIS, a = 6.2832 * rnd(), by = 15 + 25 * rnd();
-        g.loose.set('full');
-        g.loose.knock(part, [d.x[part * 3], d.x[part * 3 + 1], d.x[part * 3 + 2]], [by * Math.cos(a), 5 * (rnd() - 0.5), by * Math.sin(a)], STEP);
-      });
+      const f = pushed(n);
       expect(f.loose.still).toBe(true);
       expect(f.worst.rest).toBeLessThan(20);
       expect(f.worst.wrenched).toBeLessThan(0.4);
@@ -449,6 +457,8 @@ describe('let go wholly', () => {
       expect(f.worst.deep).toBeLessThan(0.05);
       expect(wrenched(f)).toBeLessThan(0.03);
       expect(deep(f)).toBeLessThan(0.004);
+      f.body.skin(f.skel);
+      expect(legsIntersect(f.body), `shove ${n}`).toBe(false);
       for (const contact of [inOther(f), inOther(f, true)]) {
         expect(contact.most).toBeLessThan(0.008);
         expect(contact.handOrFoot).toBeLessThan(0.005);
@@ -601,6 +611,13 @@ describe('let go wholly', () => {
 });
 
 describe('falling in the fitted dress', () => {
+  it.each([2, 6])('separates the lower legs and feet when a fall leaves them crossed (shove %i)', (n) => {
+    const f = pushed(n, true);
+    expect(f.loose.still).toBe(true);
+    f.body.skin(f.skel);
+    expect(legsIntersect(f.body)).toBe(false);
+  });
+
   // A shove in either direction lands her on a hip, one side with the bow under it.
   it.each([36, -32])('keeps the cloth, waistband and ribbons above the floor throughout a %i N s shove and recovery', (push) => {
     const { skel, body, loose, step } = figure();

@@ -195,6 +195,31 @@ function build(body: BodyMesh) {
     }
   }
   for (const toe of TOES) foot.push(toe.mx, toe.my, toe.mz, toe.rm, toe.tx, toe.ty, toe.tz, toe.rt);
+  // Fit each inscribed ball to the skin it missed. The calf is deeper than
+  // it is wide, and the toes can reach past the last sample. For a point
+  // outside the union, move the nearest centre half the gap towards it
+  // and add the same to its radius. This keeps all previous points covered
+  // without adding the whole gap on the opposite side of the limb.
+  for (const [bone, balls] of [[B.SHIN_L, shin], [B.FOOT_L, foot], [B.THIGH_L, thigh]] as const) {
+    const p = body.rest;
+    for (let v = 0; v < body.n; v++) {
+      const k = v * 3;
+      if (body.sideOf[v] || p[k + 1] > H.midThigh || body.boneOf(v) !== bone) continue;
+      let best = Infinity, at = 0;
+      for (let a = 0; a < balls.length; a += 4) {
+        const dx = p[k] - balls[a], dy = p[k + 1] - balls[a + 1], dz = p[k + 2] - balls[a + 2];
+        const gap = Math.sqrt(dx * dx + dy * dy + dz * dz) - balls[a + 3];
+        if (gap < best) { best = gap; at = a; }
+        if (best <= 0) break;
+      }
+      if (best <= 0) continue;
+      const t = 0.5 * best / (balls[at + 3] + best);
+      for (let c = 0; c < 3; c++) balls[at + c] += (p[k + c] - balls[at + c]) * t;
+      balls[at + 3] += 0.5 * best;
+    }
+    // Leave 2 mm for tissue motion and compression between the skin and bone.
+    for (let a = 3; a < balls.length; a += 4) if (balls[a - 2] <= H.midThigh) balls[a] += 0.002;
+  }
   along(inArm, add(shoulder, ARM_A, 0.05), add(elbow, ARM_A, -0.02), 0.03, upper);
   along(inArm, elbow, add(wrist, ARM_A, -0.01), 0.03, fore);
   for (const d of [0, 0.025, 0.055, 0.085]) for (const t of [-0.018, 0, 0.018]) {

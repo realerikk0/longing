@@ -575,6 +575,21 @@ export class Ragdoll {
         r = turned(q[i * 4], q[i * 4 + 1], q[i * 4 + 2], q[i * 4 + 3], sole[s * 3], sole[s * 3 + 1], sole[s * 3 + 2]);
         stuck[s * 2] = x[i * 3] + r[0]; stuck[s * 2 + 1] = x[i * 3 + 2] + r[2];
       }
+      // The last friction impulse can turn a long foot about the heel and
+      // drive the other end through the floor. Recheck the entire support
+      // after rotation and translate the residual so no other point sinks.
+      if (on) {
+        const u = turned(-q[i * 4], -q[i * 4 + 1], -q[i * 4 + 2], q[i * 4 + 3], 0, 1, 0);
+        let lift = 0;
+        for (let s = soleAt[i]; s < soleAt[i + 1]; s++) {
+          const a = s * 3, y = x[i * 3 + 1] + u[0] * sole[a] + u[1] * sole[a + 1] + u[2] * sole[a + 2];
+          const floor = this.floor + this.padding[s];
+          if (y >= floor - CLEAR) continue;
+          const old = turned(qp[i * 4], qp[i * 4 + 1], qp[i * 4 + 2], qp[i * 4 + 3], sole[a], sole[a + 1], sole[a + 2]);
+          lift = Math.max(lift, Math.min(floor, xp[i * 3 + 1] + old[1] + EASE_OUT) - y - CLEAR);
+        }
+        x[i * 3 + 1] += lift;
+      }
     }
   }
 
