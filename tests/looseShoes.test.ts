@@ -6,6 +6,7 @@ import { PoseController } from '../src/body/ik';
 import { Loose } from '../src/body/loose';
 import { B } from '../src/body/sdf';
 import { SHOE, makeShoe } from '../src/body/shoe';
+import { LEN, SKIRT_SUPPORT, Y_WAIST } from '../src/sim/skirt';
 import { Skeleton } from '../src/body/skeleton';
 import { UpperRig } from '../src/body/upperBody';
 
@@ -22,6 +23,8 @@ it('keeps both rigid shoes above the floor through a fall and lets bare feet han
   skel.update();
   const rig = new UpperRig(skel), carriage = new Carriage(rig), eye = { x: 0, y: 1.3, z: 3 };
   const loose = new Loose(skel, rig, body, balance, pose, { low: shoe.low, pitch: SHOE.pitch, shod: () => balance.shod });
+
+  loose.skirt(SKIRT_SUPPORT, Y_WAIST - LEN);
 
   // Use every vertex as rendered, independently of the reduced contacts in shoe.low.
   function clearance(b: number) {

@@ -487,8 +487,11 @@ export class Loose {
    * `clearance` is measured from world zero, the bare sole plane can differ slightly. */
   skirt(clearance: number, hem: number) {
     const pad = clearance > 0 ? Math.max(0, clearance - this.balance.floor) : 0;
-    this.doll.pad(LP.PELVIS, pad);
-    for (const thigh of [LP.LEG, LP.LEG + 3]) this.doll.pad(thigh, pad, hem - this.parts[thigh].com[1]);
+    for (const model of [this.bare, this.dressed]) {
+      if (!model) continue;
+      model.doll.pad(LP.PELVIS, pad);
+      for (const thigh of [LP.LEG, LP.LEG + 3]) model.doll.pad(thigh, pad, hem - model.parts[thigh].com[1]);
+    }
   }
 
   /** she is let go and held up, or stands by herself */

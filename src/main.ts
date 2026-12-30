@@ -24,6 +24,7 @@ import { makeHair, veilAt } from './body/hairStrands';
 import { HAIRDOS, isHairdo, pickHairdo } from './body/hairdos';
 import { Top } from './render/topMaterial';
 import { Sash } from './render/sash';
+import { SHOE } from './body/shoe';
 import { Shoes } from './render/shoes';
 import { Jewels } from './render/jewels';
 import { LEN, SKIRT_SUPPORT, SU, Skirt, Y_WAIST, type SkirtSnapshot } from './sim/skirt';
@@ -104,7 +105,7 @@ let pressed = -1;
 const rig = new UpperRig(skel);
 const carriage = new Carriage(rig);
 // let go, her limbs hang on her as their weight has them (loose.ts)
-const loose = new Loose(skel, rig, body, balance, pose);
+const loose = new Loose(skel, rig, body, balance, pose, { low: shoes.low, pitch: SHOE.pitch, shod: () => balance.shod });
 loose.skirt(SKIRT_SUPPORT, Y_WAIST - LEN);
 // The foot cannot be made rigid halfway through a change of shoes.
 let pendingLoose: Slack = 'off';
