@@ -488,8 +488,9 @@ export const isHairdo = (id: string): boolean => Object.prototype.hasOwnProperty
 
 /** the name of the hairstyle she wears: as the address of the page says (?hair=), or as a worker is told (partWorker.ts) */
 export function pickHairdo(): string {
-  const g = globalThis as { __LONGING_HAIR__?: string; location?: { search?: string } };
-  const named = g.__LONGING_HAIR__ ?? (g.location?.search ? new URLSearchParams(g.location.search).get('hair') : null);
+  const g = globalThis as { __LONGING_HAIR__?: string; document?: unknown; name?: string; location?: { search?: string } };
+  const search = g.document ? g.location?.search : g.name ?? g.location?.search;
+  const named = g.__LONGING_HAIR__ ?? (search ? new URLSearchParams(search).get('hair') : null);
   // (one of those that are kept, by a name of its own: an address may say anything)
   return named && isHairdo(named) ? named : Object.keys(HAIRDOS)[0];
 }
