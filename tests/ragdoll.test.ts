@@ -169,6 +169,26 @@ describe('stiff parts hung on joints', () => {
     expect(Math.abs(c.doll.x[3])).toBeLessThan(0.003);
   });
 
+  it('keeps a light part pressed between a heavy part and the floor from sinking into either', () => {
+    const part = (mass: number, r: number, y: number): PartDef => ({
+      name: 'ball', mass, com: [0, y, 0], axis: [1, 0, 0], long: 2 * r, thick: r,
+      balls: [0, y, 0, r], soles: [0, y - r, 0],
+    });
+    // The weight of part of the trunk falls four centimetres onto a hand already flat on the floor.
+    const doll = new Ragdoll([part(0.3, 0.015, 0.015), part(15, 0.10, 0.17)], [], [[1, 0]]);
+    const overlap = () => 0.115 - (doll.x[4] - doll.x[1]);
+    let most = 0, under = 0;
+    run(doll, 180, () => {
+      most = Math.max(most, overlap());
+      under = Math.max(under, 0.015 - doll.x[1]);
+    });
+    expect(most).toBeLessThan(0.008);
+    expect(under).toBeLessThan(0.001);
+    expect(doll.still).toBe(true);
+    expect(overlap()).toBeGreaterThan(0);
+    expect(overlap()).toBeLessThan(0.004);
+  });
+
   it('stay on the floor they fall on, and lie still there', () => {
     for (const spin of [0, 1.5]) {
       // a rod that can come down on any of its eight corners, dropped going sideways (and turning)

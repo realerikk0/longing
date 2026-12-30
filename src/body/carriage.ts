@@ -120,7 +120,9 @@ export class Carriage {
     this.were = legs.map(({ flex, abd }) => ({ flex, abd }));
     const hips = Number.isNaN(this.hips) ? 0 : Math.abs(skel.o[0] - this.hips) / dt;
     this.hips = skel.o[0];
-    const up = this.limp ? 0 : Math.max(ss(0.05, 0.35, Math.max(...legs.map((l) => Math.max(l.flex, l.abd)))), ss(WEIGHT_GOES[0], WEIGHT_GOES[1], hips));
+    // Lowered onto her feet, the legs are interpolated from wherever they hung.
+    // That motion is already carried by the rig and does not lift her arms anew.
+    const up = this.limp || rig.limp ? 0 : Math.max(ss(0.05, 0.35, Math.max(...legs.map((l) => Math.max(l.flex, l.abd)))), ss(WEIGHT_GOES[0], WEIGHT_GOES[1], hips));
     this.carried = Math.max(up, this.carried * Math.exp(-dt / CARRIED_FOR));
     if (this.carried < 1e-3) this.carried = 0;
     if (this.carried > up) still = false;

@@ -29,10 +29,10 @@ import type { BodyMesh } from './bodyMesh';
 import { FOOT, H, UP } from './figure';
 import type { PoseController } from './ik';
 import { Ragdoll, type JointDef, type PartDef } from './ragdoll';
-import { B, DIM, KNUCKLES, aheadOfKnuckles, legAxis, sdfFoot, sdfRest } from './sdf';
+import { B, DIM, KNUCKLES, TOES, aheadOfKnuckles, legAxis, sdfFoot, sdfRest } from './sdf';
 import { LIMITS, clampPose, hipQuat, legBones, pelvisQuat, qconj, qmul, qrot, qslerp, qx, qy, qz, type LegPose, type PelvisPose, type Q, type Skeleton } from './skeleton';
 import { ARM_BONES, NUB, UB, easyArm, type UpperRig } from './upperBody';
-import { ARM_A, ARM_F, ARM_P, ARM_REST, FORE, JOINT, LEN, UPPER_ARM, partDist } from './upperShape';
+import { ARM_A, ARM_F, ARM_P, ARM_REST, FINGERS, FORE, JOINT, LEN, UPPER_ARM, partDist } from './upperShape';
 
 /** how she is let go: not at all, her limbs (her trunk held up), or all of her */
 export type Slack = 'off' | 'half' | 'full';
@@ -172,23 +172,37 @@ function build(body: BodyMesh) {
   for (let y = H.top + 0.01; y < UP.vertex - 0.03; y += 0.035) {
     cut(inTrunk, y, trunk[y < JOINT.chest[1] ? 1 : y < JOINT.neck[1] ? 2 : y < JOINT.head[1] ? 3 : 4]);
   }
+  if (!trunk[LP.NECK].length) along(inTrunk, JOINT.neck, JOINT.head, 0.035, trunk[LP.NECK]);
   const inLeg = (x: number, y: number, z: number) => -sdfRest(x, y, z, 1);
   const axis = (y: number) => { const [x, z] = legAxis(y); return [x, y, z]; };
   const thigh: number[] = [], shin: number[] = [], foot: number[] = [], upper: number[] = [], fore: number[] = [], hand: number[] = [];
   for (let y = H.crotch - 0.01; y > knee[1]; y -= 0.03) { const p = axis(y); thigh.push(...p, inLeg(p[0], p[1], p[2])); }
-  for (let y = knee[1]; y > ankle[1] + 0.03; y -= 0.03) { const p = axis(y); shin.push(...p, inLeg(p[0], p[1], p[2])); }
-  for (let z = ankle[2] - 0.03 * FOOT; z < ankle[2] + 0.17 * FOOT; z += 0.025 * FOOT) {
-    // (as high in the foot as it is deepest in)
-    let best = 0, at = 0;
-    for (let y = 0.008; y < 0.08; y += 0.004) { const d = -sdfFoot(ankle[0], y, z); if (d > best) { best = d; at = y; } }
-    if (best > 0.006) foot.push(ankle[0], at, z, best);
+  for (let y = knee[1]; y > ankle[1]; y -= 0.03) { const p = axis(y); shin.push(...p, inLeg(p[0], p[1], p[2])); }
+  // The ball of the foot is much wider than it is high. A row down the middle
+  // leaves both edges and the toes free to pass through the other shin.
+  for (const offset of [0, -0.024, 0.030]) {
+    const x = ankle[0] + offset * FOOT;
+    for (let z = ankle[2] - 0.03 * FOOT; z < ankle[2] + 0.14 * FOOT; z += 0.025 * FOOT) {
+      // In a low, wide section the distance on the axis can be as large as
+      // the half-width. Fit the ball between the sole and the instep too.
+      let lo = Infinity, hi = -Infinity;
+      for (let y = 0.001; y < 0.08; y += 0.002) {
+        if (sdfFoot(x, y, z) < 0) { lo = Math.min(y, lo); hi = y; }
+      }
+      if (hi - lo < 0.01) continue;
+      const y = (lo + hi) / 2, r = Math.min(-sdfFoot(x, y, z), (hi - lo) / 2 + 0.001);
+      if (r > 0.005) foot.push(x, y, z, r);
+    }
   }
+  for (const toe of TOES) foot.push(toe.mx, toe.my, toe.mz, toe.rm, toe.tx, toe.ty, toe.tz, toe.rt);
   along(inArm, add(shoulder, ARM_A, 0.05), add(elbow, ARM_A, -0.02), 0.03, upper);
   along(inArm, elbow, add(wrist, ARM_A, -0.01), 0.03, fore);
-  for (const d of [0.025, 0.055, 0.085, 0.115, 0.145]) for (const t of [-0.022, 0, 0.022]) {
-    const p = add(add(wrist, ARM_A, d * LEN), ARM_F, t * LEN), r = inArm(p[0], p[1], p[2]);
+  for (const d of [0, 0.025, 0.055, 0.085]) for (const t of [-0.018, 0, 0.018]) {
+    const p = add(add(add(wrist, ARM_A, d * LEN), ARM_F, t * LEN), ARM_P, -0.005 * LEN), r = inArm(p[0], p[1], p[2]);
     if (r > 0.004) hand.push(...p, r);
   }
+  // Beyond the palm the fingers curl away from the line of the arm.
+  for (const finger of FINGERS) for (let i = 0; i < finger.line.length; i++) hand.push(...finger.line[i], finger.r[i]);
   // ---- what of a foot can come to the floor: the lowest of it, whichever way it is turned
   const sole: number[] = [];
   for (let v = 0; v < body.n; v++) {

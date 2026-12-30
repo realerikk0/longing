@@ -320,18 +320,35 @@ function wrenched(f: ReturnType<typeof figure>): number {
   return most;
 }
 /** how far any part lies in another it can run into, beyond how they lie in each other as she stands */
-function inOther(f: ReturnType<typeof figure>): number {
+function inOther(f: ReturnType<typeof figure>, onBones = false) {
   const d = f.loose.doll as any, bw = new Float64Array(d.bw.length);
-  d.balls(bw);
-  let most = 0;
+  if (onBones) {
+    // The visible limbs are rebuilt from the joint angles. Measure the contact there too,
+    // including the small difference from the parts at the end of a loaded chain.
+    const parts = (f.loose as any).parts;
+    for (let i = 0; i < LP.N; i++) {
+      const at = boneOf(f, i);
+      if (!at) continue;
+      const { o, rest, b } = at, balls = parts[i].balls as number[];
+      const q = Array.from(at.q.subarray(b * 4, b * 4 + 4)) as [number, number, number, number];
+      for (let k = 0; k < balls.length; k += 4) {
+        const r = qrot(q, [balls[k] - rest[b * 3], balls[k + 1] - rest[b * 3 + 1], balls[k + 2] - rest[b * 3 + 2]]);
+        for (let c = 0; c < 3; c++) bw[(d.ballAt[i] + k / 4) * 3 + c] = o[b * 3 + c] + r[c];
+      }
+    }
+  } else d.balls(bw);
+  const end = (part: number) => part >= LP.ARM && (part - LP.ARM) % 3 === 2;
+  let most = 0, handOrFoot = 0;
   for (let p = 0; p < d.pairs.length; p += 2) {
     const a = d.pairs[p], b = d.pairs[p + 1], a0 = d.ballAt[a], a1 = d.ballAt[a + 1], b0 = d.ballAt[b], b1 = d.ballAt[b + 1], spare = d.allow[p / 2];
     for (let i = a0; i < a1; i++) for (let j = b0; j < b1; j++) {
       const r = d.ball[i * 4 + 3] + d.ball[j * 4 + 3] - (spare ? spare[(i - a0) * (b1 - b0) + j - b0] : 0);
-      most = Math.max(most, r - Math.hypot(bw[i * 3] - bw[j * 3], bw[i * 3 + 1] - bw[j * 3 + 1], bw[i * 3 + 2] - bw[j * 3 + 2]));
+      const depth = r - Math.hypot(bw[i * 3] - bw[j * 3], bw[i * 3 + 1] - bw[j * 3 + 1], bw[i * 3 + 2] - bw[j * 3 + 2]);
+      most = Math.max(most, depth);
+      if (end(a) || end(b)) handOrFoot = Math.max(handOrFoot, depth);
     }
   }
-  return most;
+  return { most, handOrFoot };
 }
 
 /**
@@ -403,7 +420,8 @@ describe('let go wholly', () => {
     expect(wrenched(f)).toBeLessThan(0.03);
     expect(astray(f)).toBeLessThan(0.008);
     expect(deep(f)).toBeLessThan(0.004);
-    expect(inOther(f)).toBeLessThan(0.03);
+    expect(inOther(f).most).toBeLessThan(0.005);
+    expect(inOther(f, true).most).toBeLessThan(0.005);
     // every bone as long as it is
     for (let s = 0; s < 2; s++) {
       const o = f.skel.o, c = (1 + s * 3) * 3, r0 = f.skel.restO;
@@ -431,8 +449,10 @@ describe('let go wholly', () => {
       expect(f.worst.deep).toBeLessThan(0.05);
       expect(wrenched(f)).toBeLessThan(0.03);
       expect(deep(f)).toBeLessThan(0.004);
-      // (a hand or a foot she has come to lie on may be a finger's breadth in her: see Ragdoll.touch)
-      expect(inOther(f)).toBeLessThan(0.03);
+      for (const contact of [inOther(f), inOther(f, true)]) {
+        expect(contact.most).toBeLessThan(0.008);
+        expect(contact.handOrFoot).toBeLessThan(0.005);
+      }
       for (const i of [LP.PELVIS, LP.HEAD]) expect(f.doll.x[i * 3 + 1]).toBeLessThan(0.45);
       for (let i = 0; i < f.doll.n * 3; i++) expect(Number.isFinite(f.doll.x[i])).toBe(true);
     }

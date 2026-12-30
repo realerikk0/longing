@@ -61,6 +61,8 @@ export interface JointDef {
 const GRAVITY = 9.81;
 /** how far a part gives where another lies against it, metres a newton: flesh, not bone */
 const SOFT = 2e-5;
+/** how far the soft surface can compress before the tissue below it stiffens the contact, metres */
+const COMPRESSION = 0.001;
 /** what is found in the floor or in another part to begin with comes out of it no faster than this, metres a short step; or, of another part, than this share of how deep it lies in it */
 const EASE_OUT = 0.0004, EASE_DEEP = 0.05;
 /** no turn put right at once is more than this, radians */
@@ -129,8 +131,8 @@ export class Ragdoll {
   private ball: Float64Array;
   private bw: Float64Array;
   private bwp: Float64Array;
-  /** a ball round all the balls of a part: its middle from the weight, and how large */
-  private round: Float64Array;
+  /** extents of the balls on each part after it has turned, for discarding distant pairs */
+  private bounds: Float64Array;
   /** the pairs of parts that can run into each other, and for each how far every pair of their balls may lie in each other (none: not at all) */
   private pairs: Int32Array;
   private allow: (Float32Array | null)[];
@@ -172,7 +174,7 @@ export class Ragdoll {
     this.force = new Float64Array(n * 3); this.torque = new Float64Array(n * 3);
     const balls: number[] = [], soles: number[] = [];
     this.ballAt = new Int32Array(n + 1); this.soleAt = new Int32Array(n + 1);
-    this.round = new Float64Array(n * 4);
+    this.bounds = new Float64Array(n * 6);
     this.reach = new Float64Array(n); this.down = new Uint8Array(n); this.onFloor = new Uint8Array(n);
     for (let i = 0; i < n; i++) {
       const p = parts[i], c = p.com;
@@ -186,13 +188,10 @@ export class Ragdoll {
         this.in0[i * 9 + r * 3 + k] = (r === k ? 1 / across : 0) + (1 / about - 1 / across) * a[r] * a[k];
       }
       this.ballAt[i] = balls.length / 4;
-      const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
       for (let b = 0; b < (p.balls?.length ?? 0); b += 4) {
         const B = p.balls!;
         balls.push(B[b] - c[0], B[b + 1] - c[1], B[b + 2] - c[2], B[b + 3]);
-        for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], B[b + k] - c[k] - B[b + 3]); hi[k] = Math.max(hi[k], B[b + k] - c[k] + B[b + 3]); }
       }
-      if (p.balls?.length) this.round.set([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2], i * 4);
       this.soleAt[i] = soles.length / 3;
       for (let s = 0; s < (p.soles?.length ?? 0); s += 3) {
         soles.push(p.soles![s] - c[0], p.soles![s + 1] - c[1], p.soles![s + 2] - c[2]);
@@ -315,14 +314,20 @@ export class Ragdoll {
 
   /** where the balls are */
   private balls(out: Float64Array) {
-    const { ball, ballAt, x, q } = this;
+    const { ball, ballAt, x, q, bounds } = this;
     for (let i = 0; i < this.n; i++) {
       const qx = q[i * 4], qy = q[i * 4 + 1], qz = q[i * 4 + 2], qw = q[i * 4 + 3], px = x[i * 3], py = x[i * 3 + 1], pz = x[i * 3 + 2];
+      let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
       for (let b = ballAt[i]; b < ballAt[i + 1]; b++) {
         const lx = ball[b * 4], ly = ball[b * 4 + 1], lz = ball[b * 4 + 2];
         const tx = qy * lz - qz * ly + qw * lx, ty = qz * lx - qx * lz + qw * ly, tz = qx * ly - qy * lx + qw * lz;
-        out[b * 3] = px + lx + 2 * (qy * tz - qz * ty); out[b * 3 + 1] = py + ly + 2 * (qz * tx - qx * tz); out[b * 3 + 2] = pz + lz + 2 * (qx * ty - qy * tx);
+        const bx = px + lx + 2 * (qy * tz - qz * ty), by = py + ly + 2 * (qz * tx - qx * tz), bz = pz + lz + 2 * (qx * ty - qy * tx), r = ball[b * 4 + 3];
+        out[b * 3] = bx; out[b * 3 + 1] = by; out[b * 3 + 2] = bz;
+        x0 = Math.min(x0, bx - r); y0 = Math.min(y0, by - r); z0 = Math.min(z0, bz - r);
+        x1 = Math.max(x1, bx + r); y1 = Math.max(y1, by + r); z1 = Math.max(z1, bz + r);
       }
+      bounds[i * 6] = x0; bounds[i * 6 + 1] = y0; bounds[i * 6 + 2] = z0;
+      bounds[i * 6 + 3] = x1; bounds[i * 6 + 4] = y1; bounds[i * 6 + 5] = z1;
     }
   }
 
@@ -467,13 +472,14 @@ export class Ragdoll {
     const t = this.bwp;
     this.bwp = this.bw; this.bw = t;
     this.balls(this.bw);
-    const { pairs, ballAt, ball, bw, bwp, round, x, q } = this;
+    const { pairs, ballAt, ball, bw, bwp, bounds, x } = this;
     for (let p = 0; p < pairs.length; p += 2) {
       const a = pairs[p], b = pairs[p + 1];
       if (this.held[a] && this.held[b]) continue;
-      const ca = turned(q[a * 4], q[a * 4 + 1], q[a * 4 + 2], q[a * 4 + 3], round[a * 4], round[a * 4 + 1], round[a * 4 + 2]);
-      const cb = turned(q[b * 4], q[b * 4 + 1], q[b * 4 + 2], q[b * 4 + 3], round[b * 4], round[b * 4 + 1], round[b * 4 + 2]);
-      if (sq(x[a * 3] + ca[0] - x[b * 3] - cb[0]) + sq(x[a * 3 + 1] + ca[1] - x[b * 3 + 1] - cb[1]) + sq(x[a * 3 + 2] + ca[2] - x[b * 3 + 2] - cb[2]) > sq(round[a * 4 + 3] + round[b * 4 + 3])) continue;
+      const u = a * 6, v = b * 6;
+      if (bounds[u] > bounds[v + 3] || bounds[v] > bounds[u + 3] ||
+          bounds[u + 1] > bounds[v + 4] || bounds[v + 1] > bounds[u + 4] ||
+          bounds[u + 2] > bounds[v + 5] || bounds[v + 2] > bounds[u + 5]) continue;
       // the pair of their balls that lies deepest in each other
       const a0 = ballAt[a], a1 = ballAt[a + 1], b0 = ballAt[b], b1 = ballAt[b + 1], nb = b1 - b0, spare = this.allow[p / 2];
       let deep = 0, bi = -1, bj = -1;
@@ -499,13 +505,17 @@ export class Ragdoll {
       const ra = ball[bi * 4 + 3] / d, rb = ball[bj * 4 + 3] / d;
       R1[0] = bw[bi * 3] - nx * ra - x[a * 3]; R1[1] = bw[bi * 3 + 1] - ny * ra - x[a * 3 + 1]; R1[2] = bw[bi * 3 + 2] - nz * ra - x[a * 3 + 2];
       R2[0] = bw[bj * 3] + nx * rb - x[b * 3]; R2[1] = bw[bj * 3 + 1] + ny * rb - x[b * 3 + 1]; R2[2] = bw[bj * 3 + 2] + nz * rb - x[b * 3 + 2];
+      // The recovery speed above is capped, so constant compliance would also cap the load
+      // the contact can bear. With a hand pinned under a hip the bones could pass through it.
+      // Stiffen progressively after the first millimetre without throwing the parts apart.
+      const soft = SOFT * sq(COMPRESSION / Math.max(COMPRESSION, deep));
       // (What lies on the floor under another is held up by the floor: it is the upper one that gives way. Shared
       // out by their weights, a forearm under her hips would be pushed into the floor, put back by the floor, and
       // her hips would sink through it.)
       const up = ny / d;
-      if (this.onFloor[b] && up > BORNE && !this.held[a]) this.apart(a, R1, -1, R1, nx / d, ny / d, nz / d, far, SOFT, h);
-      else if (this.onFloor[a] && up < -BORNE && !this.held[b]) this.apart(b, R2, -1, R2, -nx / d, -ny / d, -nz / d, far, SOFT, h);
-      else this.apart(a, R1, b, R2, nx / d, ny / d, nz / d, far, SOFT, h);
+      if (this.onFloor[b] && up > BORNE && !this.held[a]) this.apart(a, R1, -1, R1, nx / d, ny / d, nz / d, far, soft, h);
+      else if (this.onFloor[a] && up < -BORNE && !this.held[b]) this.apart(b, R2, -1, R2, -nx / d, -ny / d, -nz / d, far, soft, h);
+      else this.apart(a, R1, b, R2, nx / d, ny / d, nz / d, far, soft, h);
     }
   }
 
@@ -641,6 +651,22 @@ export class Ragdoll {
       this.lead(h);
       this.touch(h);
       this.ground(h);
+      // A hand trapped under the trunk can be turned past its wrist stop by
+      // the floor itself, after the joints have had their last turn.
+      if (wrenched > WRENCHED) {
+        let pressed = false;
+        for (let j = 0; j < this.joints.length; j++) {
+          const joint = this.joints[j];
+          if (!this.onFloor[joint.child]) continue;
+          this.angles(j);
+          const to = [E[0], E[1], E[2]];
+          joint.limit(to, this.ang);
+          if (Math.max(Math.abs(to[0] - E[0]), Math.abs(to[1] - E[1]), Math.abs(to[2] - E[2])) <= TURN_MOST) continue;
+          this.joint(j, h, true);
+          pressed = true;
+        }
+        if (pressed) this.ground(h);
+      }
       // how fast everything goes is what it has done in the short step
       for (let i = 0; i < n; i++) {
         const o = i * 3, k = i * 4;
