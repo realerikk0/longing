@@ -1,5 +1,10 @@
+import { HAIRDO_NAMES, pickHairdo } from '../body/hairdos';
+import { EYE_COLORS, type EyeColor } from '../render/eyes';
 import { FABRIC_COLORS } from '../render/hosieryMaterial';
 import type { Tool } from '../interact/pointer';
+
+/** the tights she has on when the page opens: their colour, and how thick they are (denier) */
+export const WEARS = { color: 'black', denier: 50 };
 
 export interface UIHooks {
   setTool(t: Tool): void;
@@ -9,6 +14,8 @@ export interface UIHooks {
   setDenier(d: number): void;
   resetPose(): void;
   setMarch(on: boolean): void;
+  /** she is let go (her trunk held up, her limbs hanging), or stands by herself */
+  setLoose(mode: 'off' | 'half' | 'full'): void;
   resetView(): void;
   screenshot(): void;
   setVolume(v: number): void;
@@ -24,6 +31,12 @@ export interface UIHooks {
   setWorn(on: boolean): void;
   /** the top: on the figure, or off it */
   setTop(on: boolean): void;
+  /** the shoes: on her feet, or off them */
+  setShoes(on: boolean): void;
+  /** the colour of her eyes (render/eyes.ts: EYE_COLORS) */
+  setEyeColor(id: EyeColor): void;
+  /** her hairstyle (body/hairdos.ts: HAIRDO_NAMES): done when she wears it */
+  setHairdo(id: string): Promise<void>;
   setDebug(on: boolean): void;
   click(): void;
 }
@@ -58,8 +71,8 @@ export class UI {
   private hint: HTMLElement;
   private debug: HTMLElement;
   private popovers: HTMLElement[] = [];
-  private colorId = 'black';
-  private denier = 20;
+  private colorId = WEARS.color;
+  private denier = WEARS.denier;
 
   constructor(private hooks: UIHooks) {
     this.root = document.getElementById('ui')!;
@@ -83,8 +96,16 @@ export class UI {
       menu.append(b);
       return b;
     };
-    item('复位姿势', () => { marchItem.classList.remove('on'); hooks.resetPose(); });
-    const marchItem = item('原地踏步', () => hooks.setMarch(marchItem.classList.contains('on')), true);
+    item('复位姿势', () => { marchItem.classList.remove('on'); looseItem.classList.remove('on'); limpItem.classList.remove('on'); hooks.resetPose(); });
+    const marchItem = item('原地踏步', () => { if (marchItem.classList.contains('on')) { looseItem.classList.remove('on'); limpItem.classList.remove('on'); } hooks.setMarch(marchItem.classList.contains('on')); }, true);
+    // (let go she cannot march, and marching she is not let go: either ends the other; and she is let go by half or wholly, not both)
+    const slack = (mine: HTMLElement, other: HTMLElement, mode: 'half' | 'full') => () => {
+      const on = mine.classList.contains('on');
+      if (on) { marchItem.classList.remove('on'); other.classList.remove('on'); }
+      hooks.setLoose(on ? mode : 'off');
+    };
+    const looseItem: HTMLElement = item('半松骨架', () => slack(looseItem, limpItem, 'half')(), true);
+    const limpItem: HTMLElement = item('全松骨架', () => slack(limpItem, looseItem, 'full')(), true);
     item('复位视角', () => hooks.resetView());
     item('保存截图', () => hooks.screenshot());
     this.root.append(more, menu);
@@ -115,7 +136,7 @@ export class UI {
     }
     matPop.append(sw);
     matPop.append(el('div', 'pop-title', '厚度（旦数）'));
-    const den = this.slider(5, 80, 1, 20, (v) => {
+    const den = this.slider(5, 80, 1, WEARS.denier, (v) => {
       this.denier = v;
       hooks.setDenier(v);
       this.refreshMaterial();
@@ -167,7 +188,40 @@ export class UI {
       if (!on && this.toolBtns.tear.classList.contains('on')) { this.setTool('pose'); hooks.setTool('pose'); }
     }));
     setPop.append(this.toggle('上衣', true, (on) => hooks.setTop(on)));
+    setPop.append(this.toggle('高跟鞋', true, (on) => hooks.setShoes(on)));
     setPop.append(this.toggle('性能读数', false, (on) => hooks.setDebug(on)));
+    // (what she looks like: more of it is to come, and each gets a row of its own)
+    setPop.append(el('div', 'pop-title', '人物'));
+    const eyeRow = el('div', 'row'), eyes = el('div', 'picks');
+    eyeRow.append(el('span', 'row-label wide', '眼睛'), eyes);
+    for (const c of EYE_COLORS) {
+      const b = el('button', 'sw' + (c.id === EYE_COLORS[0].id ? ' on' : ''));
+      b.style.setProperty('--c', c.swatch);
+      b.title = c.name;
+      b.dataset.eye = c.id;
+      b.onclick = () => {
+        hooks.click();
+        hooks.setEyeColor(c.id);
+        eyes.querySelectorAll<HTMLElement>('.sw').forEach((o) => o.classList.toggle('on', o === b));
+      };
+      eyes.append(b);
+    }
+    setPop.append(eyeRow);
+    const hairRow = el('div', 'row'), hairs = el('div', 'picks');
+    hairRow.append(el('span', 'row-label wide', '发型'), hairs);
+    for (const h of HAIRDO_NAMES) {
+      const b = el('button', 'pick' + (h.id === pickHairdo() ? ' on' : ''), h.name);
+      b.dataset.hair = h.id;
+      b.onclick = () => {
+        hooks.click();
+        // (the one asked for is marked at once, and the row waits while it is made)
+        hairs.querySelectorAll<HTMLElement>('.pick').forEach((o) => o.classList.toggle('on', o === b));
+        hairs.classList.add('busy');
+        void hooks.setHairdo(h.id).then(() => hairs.classList.remove('busy'));
+      };
+      hairs.append(b);
+    }
+    setPop.append(hairRow);
     this.root.append(bar, setPop);
     this.bindPopover(gear, setPop);
 
@@ -245,7 +299,7 @@ export class UI {
     const c = FABRIC_COLORS.find((x) => x.id === this.colorId)!;
     this.matLabel.textContent = `${c.name} · ${this.denier} D`;
     this.matSwatch.style.setProperty('--c', c.swatch);
-    this.root.querySelectorAll<HTMLElement>('.sw').forEach((b) => b.classList.toggle('on', b.dataset.id === this.colorId));
+    this.root.querySelectorAll<HTMLElement>('.material .sw').forEach((b) => b.classList.toggle('on', b.dataset.id === this.colorId));
   }
 
   setTool(t: Tool) {

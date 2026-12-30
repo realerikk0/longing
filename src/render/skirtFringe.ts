@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SU, SV, type Skirt } from '../sim/skirt';
+import { SU, SV, TRIM_FLOOR, type Skirt } from '../sim/skirt';
 
 /** yarn ends drawn at the most */
 const MOST = 9000;
@@ -173,7 +173,7 @@ export class SkirtFringe {
       for (let c = 0; c < 4; c++) {
         const o = (k * 4 + c) * 3;
         R[o] = rx; R[o + 1] = ry; R[o + 2] = rz;
-        T[o] = x + dx; T[o + 1] = y + dy; T[o + 2] = z + dz;
+        T[o] = x + dx; T[o + 1] = Math.max(TRIM_FLOOR, y + dy); T[o + 2] = z + dz;
         A[k * 4 + c] = f;
       }
     }

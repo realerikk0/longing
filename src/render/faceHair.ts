@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { faceFront } from '../body/headModel';
-import { BROW_ENDS, FACE, HEAD, browAt, lidEdges } from '../body/headShape';
+import { BROW_ENDS, FACE, HEAD, browAt, lidEdges, lowerLashRoot } from '../body/headShape';
 import { BROW_LIFTS, fromAbove, lidAxis, lidTurn } from './facePaint';
 import { DISPLAY_COLOR } from './renderer';
 
@@ -173,17 +173,18 @@ const chance = (n: number) => { const s = Math.sin(n * 127.1 + 11.7) * 43758.545
 const ss = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 /**
- * The hairs of both eyebrows, on the figure at rest: short and fine, combed along the brow. They
- * are the lesser part of it: most of its tone is the powder they lie in (eyeSkin.ts).
+ * The hairs of both eyebrows, on the figure at rest: short, dark and close, combed along the brow. They
+ * are most of it: the powder they lie in (eyeSkin.ts) only fills it, so that between them the skin is not bare.
  */
 export function browHairs(): Hair[] {
-  const out: Hair[] = [], N = 860, K = 5, [from, to] = BROW_ENDS;
+  const out: Hair[] = [], N = 1700, K = 5, [from, to] = BROW_ENDS;
   const slope = (x: number, of: 'y' | 'half') => (browAt(x + 0.001)[of] - browAt(x - 0.001)[of]) / 0.002;
   for (const sg of [1, -1]) for (let i = 0; i < N; i++) {
     const roll = (k: number) => chance(i * 7 + k + (sg < 0 ? 9000 : 0));
     // anywhere on the brow, and a little before it begins, but fewer there and toward its tail
+    // (it begins faintly: only a third of its length out do they stand as close as further on)
     const t = 1.05 * roll(1) - 0.05, w = roll(3);
-    if (w > 0.26 + 3.2 * t || roll(6) < 0.75 * ss(0.68, 1, t)) continue;
+    if (w > 0.16 + 2.9 * t || roll(6) < 0.70 * ss(0.80, 1, t)) continue;
     let x = from + (to - from) * t, v = 1.85 * roll(2) - 0.98;
     const long = (4.2 + 2.0 * roll(4)) * mm * (0.72 + 0.28 * ss(0, 0.3, t)) * (1 - 0.45 * ss(0.7, 1, t));
     let y = browAt(x).y + v * browAt(x).half;
@@ -199,7 +200,7 @@ export function browHairs(): Hair[] {
       const l = Math.hypot(1, m), step = long / (K - 1);
       x += step / l; y += (step * m) / l;
     }
-    out.push({ p, wide: (0.030 + 0.040 * w * w) * mm * S, light: Math.max(roll(0), 1 - ss(0.05, 0.34, t), 0.8 * ss(0.6, 0.95, t)) });
+    out.push({ p, wide: (0.036 + 0.050 * w * w) * mm * S, light: Math.max(0.9 * roll(0), 1 - ss(0.0, 0.20, t), 0.7 * ss(0.7, 1.0, t)) });
   }
   return out;
 }
@@ -211,7 +212,7 @@ export function browHairs(): Hair[] {
  */
 function lashLine(lower: boolean) {
   const l = lidEdges(), edge = lower ? l.down : l.up, N = 200, run: number[] = [0];
-  const x0 = l.from + (lower ? 13.0 : 3.6) * mm, x1 = l.to - (lower ? 1.6 : 0.9) * mm, X = (i: number) => x0 + ((x1 - x0) * i) / N;
+  const x0 = l.from + (lower ? 4.5 : 3.6) * mm, x1 = l.to - (lower ? 1.6 : 0.9) * mm, X = (i: number) => x0 + ((x1 - x0) * i) / N;
   for (let i = 1; i <= N; i++) { const a = edge(X(i - 1)), b = edge(X(i)); run.push(run[i - 1] + Math.hypot((x1 - x0) / N, b.y - a.y, b.z - a.z)); }
   const at = (u: number) => { const w = Math.min(1, Math.max(0, u)) * run[N]; let i = 0; while (i < N - 1 && run[i + 1] < w) i++; return X(i + (w - run[i]) / (run[i + 1] - run[i])); };
   const faces = (x: number) => { const a = Math.max(l.from, x - 2.5 * mm), b = Math.min(l.to, x + 2.5 * mm), s = Math.atan2(edge(a).z - edge(b).z, b - a); return s < 0 ? 0.55 * s : s; };
@@ -229,7 +230,10 @@ function lashLine(lower: boolean) {
  * to them, and between their tips the lid is seen. From the front they reach some 3 mm over the edge
  * of the lid, over the dark line that is painted where they stand (eyeSkin.ts); from the side they are
  * a soft fan. Among them stand fine short hairs, each by itself, in which that line goes out.
- * Those of the lower lid are short, fair and few, and only its outer half has any that are seen.
+ * Those of the lower lid are fine and two thirds as long, 1.2 to 3.2 mm, one by one and here and there two together, and
+ * stand from 4.5 mm outward of the inner corner on: on the pictures she is made after they are seen all along the lid,
+ * with mascara on them. They stand on the rim of the lid, half a millimetre under the eye (headShape.ts: lowerLashRoot),
+ * and hang down over what is left of that rim and over the lid.
  */
 export function lashHairs(lower: boolean): Hair[] {
   const { edge, way, at, faces } = lashLine(lower), [cx, cy, cz] = FACE.eye, K = 7, out: Hair[] = [];
@@ -238,34 +242,51 @@ export function lashHairs(lower: boolean): Hair[] {
    * points, how steeply at its root and at its tip, and to which place of the lid it leans (0..1) and how much
    */
   const grow = (u: number, back: number, long: number, side: number, a0: number, a1: number, wide: number, light: number, to = u, lean = 0) => {
-    const x = at(u), e = edge(x), x2 = at(to), e2 = edge(x2), step = long / (K - 1);
-    let p = [x - cx, e.y - cy + (lower ? -0.1 : 0.25 * back) * mm, e.z - cz + (lower ? 0.05 : 0.12 - 0.30 * back) * mm];
+    const x = at(u), e = edge(x), x2 = at(to), e2 = edge(x2), step = long / (K - 1), r = lower ? lowerLashRoot(x) : null;
+    let p = r ? [x - cx, r.y - cy + 0.03 * mm * r.ny, r.z - cz + 0.03 * mm * r.nz] : [x - cx, e.y - cy + 0.25 * back * mm, e.z - cz + (0.12 - 0.30 * back) * mm];
     const pts = [p.map((v) => v * S)];
     for (let k = 1; k < K; k++) {
       const up = a0 + (a1 - a0) * ((k - 0.5) / (K - 1)) ** 0.9, t = (k / (K - 1)) ** 1.4;
       if (!lower) side += 0.025 * ss(0.3, 1, u);
       p = [p[0] + step * Math.cos(up) * Math.sin(side), p[1] + step * Math.sin(up), p[2] + step * Math.cos(up) * Math.cos(side)];
-      pts.push([p[0] + (x2 - x) * lean * t, p[1] + (e2.y - e.y) * lean * t, p[2] + (e2.z - e.z) * lean * t].map((v) => v * S));
+      const q = [p[0] + (x2 - x) * lean * t, p[1] + (e2.y - e.y) * lean * t, p[2] + (e2.z - e.z) * lean * t];
+      // (one that hangs lies before the lid all its way down, not in it: the fullness under the lid comes forward to meet it)
+      if (lower) { const skin = faceFront(q[0] + cx, q[1] + cy) + (0.10 + 0.5 * t) * mm - cz; if (q[2] < skin) q[2] = skin; }
+      pts.push(q.map((v) => v * S));
     }
     // (Seen from the side the longest over the middle of the lid reach 8.6 mm before their roots, and half
     // of them 4.5; from before it is 4.4 and 2.6. Some rise and some sink on the way, or all of them would
     // run together in one point. At the outer end, where they point at who looks from beside her, they
     // would lie across the white: hardly any more there.)
-    const far = (lower ? 0.4 : (0.35 + 0.45 * chance(out.length + 70000)) * (1 - 0.8 * ss(0.55, 0.95, u))) * long * S;
+    // (Those of the lower lid reach no further for who stands beside her: they hang by the lid. Drawn out forward, all
+    // of them together were a dark thorn under the eye.)
+    const far = (lower ? 0 : (0.35 + 0.45 * chance(out.length + 70000)) * (1 - 0.8 * ss(0.55, 0.95, u))) * long * S;
     out.push({ p: pts, wide: wide * mm * S, light, lid: lower ? undefined : [lidTurn(x), (lidAxis(x) - cy) * S], ahead: [far, far * (lower ? 0 : 1.5 * (chance(out.length + 80000) - 0.4))] });
   };
   if (lower) {
-    const many = 26;
-    for (let i = 0; i < many; i++) {
-      const roll = (k: number) => chance(i * 13 + k + 40000), u = (i + roll(0)) / many, rise = roll(3) - 0.5;
-      grow(u, 0, (0.5 + 0.5 * roll(4)) * (1.4 + 1.0 * u) * mm, faces(at(u)) + 0.5 * (roll(2) - 0.5) + 0.10 + 0.25 * u, -0.35 + 0.15 * rise, -1.10 + 0.36 * rise, 0.034 * (0.75 + 0.5 * roll(7)), roll(8));
+    // (They hang: from before they are seen 1 to 3 mm long under their roots, the longest under the outer half of the lid,
+    // no two of them as far from the next, and here and there two that stand together. They fan: toward the inner
+    // corner their tips hang a little inward of their roots, toward the outer one more and more outward, each a little
+    // its own way, but not so much that every other one crossed the next: 60 of them 0.4 mm apart, each as much aside
+    // as it liked, were a row of stitches under the lid. And standing out toward who looks, they were a row of dots.)
+    for (let j = 0, w = 0.15 * mm; w < way; j++) {
+      const roll = (k: number) => chance(j * 13 + k + 40000), u = w / way, rise = roll(3) - 0.5, two = roll(1) < 0.12 + 0.22 * u;
+      for (let i = 0; i < (two ? 2 : 1); i++) {
+        const r = (k: number) => chance(j * 131 + i * 17 + k + 41000), v = Math.min(1, u + (i * (0.22 + 0.16 * r(0)) * mm) / way);
+        const long = (0.45 + 0.55 * (i ? r(4) : roll(4)) ** 0.8) * (2.8 + 0.6 * ss(0, 0.6, u)) * (i ? 0.8 : 1) * mm;
+        // how far along the lid its tip hangs from its root
+        const aside = long * (-0.15 + 0.45 * u + 0.24 * (roll(2) - 0.5) + (i ? 0.10 * (r(2) - 0.5) : 0));
+        grow(v, 0, long, faces(at(v)) + 0.2 * (roll(5) - 0.5) + 0.05 + 0.30 * u, -0.50 + 0.25 * rise, -1.10 + 0.25 * rise, 0.075 * (0.75 + 0.5 * r(7)), 0.55 * r(8), Math.min(1, Math.max(0, v + aside / way)), 1);
+      }
+      // (the next stands 0.4 to 0.95 mm further on)
+      w += (0.40 + 0.55 * roll(6)) * mm;
     }
     return out;
   }
   /** as long as the longest are there; how steep they are at their roots and at their tips; how far aside they point beyond the way the lid faces */
-  const most = (u: number) => (2.9 + 4.7 * ss(0, 0.72, u) - 2.6 * ss(0.78, 1, u)) * mm, end = (u: number) => ss(0.48, 0.96, u);
+  const most = (u: number) => (3.3 + 4.3 * ss(0, 0.66, u) - 2.6 * ss(0.78, 1, u)) * mm, end = (u: number) => ss(0.48, 0.96, u);
   const root = 0.08, tip = (u: number) => 1.06 - 0.62 * end(u), aside = (u: number) => 0.30 * u * u - 0.05;
-  const fair = (u: number, r: number) => (1 - ss(0.04, 0.50, u)) * (0.7 + 0.3 * r), thick = (u: number) => 0.046 + 0.022 * ss(0, 0.4, u) - 0.014 * end(u);
+  const fair = (u: number, r: number) => (1 - ss(0.02, 0.30, u)) * (0.6 + 0.3 * r), thick = (u: number) => 0.046 + 0.022 * ss(0, 0.4, u) - 0.014 * end(u);
   for (let j = 0, w = 0.2 * mm; w < way; j++) {
     const roll = (k: number) => chance(j * 31 + k), u = w / way, n = Math.round((3 + 5.5 * ss(0.0, 0.35, u) - 3.2 * ss(0.45, 0.85, u)) * (0.7 + 0.6 * roll(1)));
     const size = 0.58 + 0.44 * roll(2), lean = 0.55 * (roll(3) - 0.5), rise = 0.45 * (roll(4) - 0.5), long = size * most(u), side = faces(at(u)) + aside(u) + lean, meet = 0.55 + 0.45 * roll(6);

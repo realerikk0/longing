@@ -1,15 +1,16 @@
 import * as THREE from 'three';
-import { makeParts } from './body/makeParts';
+import { makeHairdo, makeParts } from './body/makeParts';
 import { made } from './body/prebuilt';
 import { Stage } from './render/renderer';
 import { HOME, OrbitCam } from './interact/camera';
 import { BodyMesh, J_TOES, NU } from './body/bodyMesh';
 import { Skeleton } from './body/skeleton';
-import { Balance } from './body/balance';
+import { Balance, type Pull } from './body/balance';
 import { Flesh } from './body/flesh';
 import { BodyCollider, DIM } from './body/sdf';
 import { PoseController } from './body/ik';
-import { Skinned, UpperRig } from './body/upperBody';
+import { LP, Loose, partOfLeg, partOfUpper, type Slack } from './body/loose';
+import { ARM_BONES, Skinned, UB, UpperRig } from './body/upperBody';
 import { Carriage } from './body/carriage';
 import { Occluder } from './body/occluder';
 import { skinNet, underNet } from './body/upperMesh';
@@ -18,9 +19,15 @@ import { paintHead, upperRegions, upperTissue } from './render/upperSkin';
 import { Eyes } from './render/eyes';
 import { HeadSplat, loadHeadSplatConfig } from './render/headSplat';
 import { HeadHair } from './render/headHair';
-import { veilAt } from './body/hairStrands';
+import { FACE_LIGHT } from './render/lamps';
+import { makeHair, veilAt } from './body/hairStrands';
+import { HAIRDOS, isHairdo, pickHairdo } from './body/hairdos';
 import { Top } from './render/topMaterial';
-import { SU, Skirt, type SkirtSnapshot } from './sim/skirt';
+import { Sash } from './render/sash';
+import { SHOE } from './body/shoe';
+import { Shoes } from './render/shoes';
+import { Jewels } from './render/jewels';
+import { LEN, SKIRT_SUPPORT, SU, Skirt, Y_WAIST, type SkirtSnapshot } from './sim/skirt';
 import { Hosiery, type HosSnapshot } from './sim/hosiery';
 import { Studio } from './render/studio';
 import { Early } from './render/early';
@@ -30,7 +37,7 @@ import { skinOpenness, skinRegions, skinTissue, toRender } from './render/skinRe
 import { makeSkinMaterial } from './render/skinMaterial';
 import { placeHands } from './render/nails';
 import { makeScatterLUT } from './render/skinScatter';
-import { makeSkirtMaterial, makeWaistband, updateBandNormals } from './render/skirtMaterial';
+import { makeSkirtMaterial, makeWaistband, poseBand, updateBandNormals } from './render/skirtMaterial';
 import { SkirtFringe } from './render/skirtFringe';
 import { FABRIC_COLORS, makeHosieryMaterial, tauForDenier } from './render/hosieryMaterial';
 import { KnitBuffer } from './render/knitBuffer';
@@ -38,9 +45,9 @@ import { Rays, rayFloor } from './render/rays';
 import type { RayPart } from './render/rayTree';
 import { KnitMesh } from './render/knitMesh';
 import { BodyHair } from './render/bodyHair';
-import { Pointer } from './interact/pointer';
+import { Pointer, type Poser } from './interact/pointer';
 import { AudioEngine } from './audio/audio';
-import { UI } from './ui/ui';
+import { UI, WEARS } from './ui/ui';
 import css from './ui/ui.css?inline';
 
 // (the page itself has only what it shows until there is a picture: index.html)
@@ -55,6 +62,9 @@ const canvas = document.getElementById('stage') as HTMLCanvasElement;
 const stage = new Stage(canvas);
 const studio = new Studio(stage);
 const early = new Early(stage, studio);
+// (on a first visit the driver has all the shaders to compile, and the picture waits longer for those than for the
+// parts. Both at once would share the processors: so the workers let it go ahead)
+void early.half().finally(parts.work);
 // (the workers start only while the page stands still: from here on it is busy, and they would wait for a second)
 await parts.begun;
 await early.turn();
@@ -70,6 +80,14 @@ collider.bind(skel.o, skel.R, skel.restO);
 const pose = new PoseController(skel);
 const balance = new Balance(skel, body);
 balance.aim = pose.target;
+// her shoes: she stands in them from the first, so that what is hung on her next hangs from where she stands
+const shoes = new Shoes(body, skel);
+let shoesOn = true;
+balance.shoes(shoes.low);
+balance.wear(true, true);
+balance.update(STEP);
+skel.update();
+stage.scene.add(shoes.group);
 const flesh = body.flesh = new Flesh(body);
 /** the leg a bone belongs to (-1: the pelvis, which is neither's) */
 const legOf = (bone: number) => (bone === 0 ? -1 : bone >= 4 ? 1 : 0);
@@ -86,6 +104,18 @@ let pressed = -1;
 // after those of the legs in everything the renderer is given.
 const rig = new UpperRig(skel);
 const carriage = new Carriage(rig);
+// let go, her limbs hang on her as their weight has them (loose.ts)
+const loose = new Loose(skel, rig, body, balance, pose, { low: shoes.low, pitch: SHOE.pitch, shod: () => balance.shod });
+loose.skirt(SKIRT_SUPPORT, Y_WAIST - LEN);
+// The foot cannot be made rigid halfway through a change of shoes.
+let pendingLoose: Slack = 'off';
+/** she is let go, or stands by herself; whoever asks for the one has asked the other to end */
+function setLoose(mode: Slack) {
+  if (mode !== 'off') pose.marching = false;
+  pendingLoose = balance.changingShoes ? mode : 'off';
+  if (pendingLoose === 'off') loose.set(mode);
+  wake();
+}
 // (what needs none of the parts from the workers is set up while the page would only wait for them)
 const skirt = new Skirt();
 skirt.skin = body;
@@ -130,6 +160,7 @@ function skinUpper() {
   if (same) { if (upperStill++ > 0) return; } else upperStill = 0;
   rigWas.set(rig.dq);
   upper.skin(rig);
+  jewels.skin(rig);
   if (topOn) top.sk.skin(rig); else covered.skin(rig);
   occluder().sk.skin(rig);
   upperNew = true;
@@ -225,6 +256,7 @@ const hosGeo = knit.geometry;
 SHARED.uTex0.value = hos.tex[0];
 SHARED.uTex1.value = hos.tex[1];
 SHARED.uTrack.value = hos.ladderTex;
+hos.denier = WEARS.denier;
 SHARED.uTau.value = tauForDenier(hos.denier);
 const hosMat = makeHosieryMaterial();
 hosMat.uniforms.uPinch.value = hos.pinch.at;
@@ -245,6 +277,7 @@ function draw() {
   eyes.update(now, stage.camera.position, eyeClock.dt, eyeClock.lively);
   headSplat?.update(now);
   if (headHair.update(now, Math.min(eyeClock.dt, 0.05), eyeClock.lively)) stage.renderer.shadowMap.needsUpdate = true;
+  jewels.update(now, eyeClock.dt);
   eyeClock.dt = 0;
   if (hair) hair.range = cam.away;
   headHair.range = cam.away;
@@ -313,22 +346,67 @@ rayFloor(stage.floor.material, rays);
 // These take the workers longest, so they come last. While the page waits for them, the graphics
 // card puts together the programs of what is there already.
 stage.prepare();
-await parts('top', 'occluder');
+await parts('top', 'sash', 'occluder');
 const top = new Top(rig);
 stage.scene.add(top.mesh);
+/** the sash of the dress and its bow: worn on the pelvis, its ends on the skirt */
+const sash = new Sash(skirt);
+stage.scene.add(sash.mesh, sash.ends);
+// her jewellery: a chain round the neck, and what hangs at her ears
+const jewels = new Jewels(rig);
+stage.scene.add(jewels.group);
 /** what the rays run into above the waist: with the top on, and (made when it is first wanted) without */
 const inWay: { on: Occluder; off: Occluder | null } = { on: new Occluder(rig, true, [upper.rest], [N_LEGS]), off: null };
 const occluder = () => (topOn ? inWay.on : (inWay.off ??= new Occluder(rig, false, [upper.rest, covered.rest], [N_LEGS, N_BARE])));
 stage.prepare();
 await parts('hair', 'hair.net');
 // (the hair goes with the head and the back, and what hangs swings a little)
-const headHair = new HeadHair(rig, rays.lamps);
+let headHair = new HeadHair(rig, rays.lamps);
 stage.scene.add(headHair.mesh);
-// (.w: how much of the soft light before the face the hair lets through to the skin, 2 mm over it, as she stands: at rest the arms are held out, and would reach out of the shade of the hair)
-for (const [m, from] of [[upper, N_LEGS], [covered, N_BARE]] as const) for (let v = 0, o = 0; v < m.n; v++, o += 3) {
-  rFace[(from + v) * 4 + 3] = veilAt(headHair.veil, m.pos[o] + 0.002 * m.nrm[o], m.pos[o + 1] + 0.002 * m.nrm[o + 1], m.pos[o + 2] + 0.002 * m.nrm[o + 2]);
+/** what the hair keeps of the light from the skin under it and from the top about the neck */
+function shadeOfHair() {
+  // (.w: how much of the soft light before the face the hair lets through to the skin, 2 mm over it, as she stands: at rest the arms are held out, and would reach out of the shade of the hair)
+  // (the hair is laid about her as she stands barefoot: in her shoes all of this stands so much higher, and is looked up that much lower)
+  const up = balance.raised;
+  for (const [m, from] of [[upper, N_LEGS], [covered, N_BARE]] as const) for (let v = 0, o = 0; v < m.n; v++, o += 3) {
+    rFace[(from + v) * 4 + 3] = veilAt(headHair.veil, m.pos[o] + 0.002 * m.nrm[o], m.pos[o + 1] - up + 0.002 * m.nrm[o + 1], m.pos[o + 2] + 0.002 * m.nrm[o + 2]);
+  }
+  skinGeo.getAttribute('aFace').needsUpdate = true;
+  top.under(headHair.veil);
 }
-top.under(headHair.veil);
+shadeOfHair();
+/** the hairstyle she wears, and the one that is being made for her, if any */
+let hairdo = pickHairdo(), hairdoNext: Promise<void> | null = null;
+/**
+ * Another hairstyle. Its hair is made away from the page (a second or two), and takes the place of
+ * the one she wears between two pictures: the shade on the skin and the top, the shadow and what
+ * the rays run into go with it. While one is being made a second wish waits for it.
+ */
+function setHairdo(id: string): Promise<void> {
+  const wish = (hairdoNext ?? Promise.resolve()).then(async () => {
+    if (id === hairdo || !isHairdo(id)) return;
+    const dirs = rays.lamps.slice(0, 4).map((l) => new THREE.Vector3().subVectors(l.position, l.target.position).normalize().toArray());
+    const part = (await makeHairdo(id)) as ReturnType<typeof makeHair> | undefined;
+    // (made here where there is no worker for it, or where that one made it for other lamps than those that are there)
+    const lit = part && part.lamps.length === dirs.length && part.lamps.every((d, i) => d.every((v, k) => Math.abs(v - dirs[i][k]) < 1e-6));
+    const next = new HeadHair(rig, rays.lamps, lit ? part : makeHair(dirs, FACE_LIGHT, HAIRDOS[id]));
+    next.mesh.visible = headHair.mesh.visible;
+    next.range = headHair.range;
+    stage.scene.add(next.mesh);
+    // (its programs are those of the hair she wore: asked for before that one gives them back, they need not be put together a second time)
+    stage.prepare();
+    stage.scene.remove(headHair.mesh);
+    headHair.dispose();
+    headHair = next;
+    hairdo = id;
+    shadeOfHair();
+    rays.forget();
+    stage.renderer.shadowMap.needsUpdate = true;
+    wake();
+  });
+  hairdoNext = wish.catch((e) => { console.error('hairstyle:', e); });
+  return hairdoNext;
+}
 // The head as a picture taken of a head, where a file for one is named (public/head-splat.json):
 // the head, hair and eyes made by rule are then left out.
 let headSplat: HeadSplat | null = null;
@@ -379,11 +457,10 @@ function seatWaistband() {
   let same = true;
   for (let k = 0; k < 3; k++) if (at[k] !== o[k]) same = false;
   for (let k = 0; k < 9; k++) if (at[3 + k] !== R[k]) same = false;
-  let lifted = false;
-  for (let i = 0; i < SU; i++) {
-    if (bandRest.rise[i] !== skirt.bandRise[i]) same = false;
-    if (skirt.bandRise[i] > 0) lifted = true;
-  }
+
+  // (the sash is worn on the pelvis as the band is, a hand's breadth higher: what a thigh lifts of the band does not reach it)
+  if (same) sash.hold(); else sash.seat(o, R, r);
+  for (let i = 0; i < SU; i++) if (bandRest.rise[i] !== skirt.bandRise[i]) same = false;
   if (same) {
     if (shown.bandMoved) { shown.bandWas.set(shown.band); shown.bandMoved = false; }
     return;
@@ -394,27 +471,18 @@ function seatWaistband() {
   const t = shown.bandWas;
   shown.bandWas = shown.band;
   shown.band = t;
-  const P = shown.band, N = bandNrm.array as Float32Array, P0 = bandRest.pos, N0 = bandRest.nrm;
-  for (let k = 0; k < P.length; k += 3) {
-    const i = (k / 3) % (SU + 1);
-    const x = P0[k] - r[0], y = P0[k + 1] - r[1] + skirt.bandRise[i % SU], z = P0[k + 2] - r[2];
-    P[k] = o[0] + R[0] * x + R[1] * y + R[2] * z;
-    P[k + 1] = o[1] + R[3] * x + R[4] * y + R[5] * z;
-    P[k + 2] = o[2] + R[6] * x + R[7] * y + R[8] * z;
-    if (lifted) continue;
-    const nx = N0[k], ny = N0[k + 1], nz = N0[k + 2];
-    N[k] = R[0] * nx + R[1] * ny + R[2] * nz;
-    N[k + 1] = R[3] * nx + R[4] * ny + R[5] * nz;
-    N[k + 2] = R[6] * nx + R[7] * ny + R[8] * nz;
-  }
   shown.bandMoved = shown.bandNew = true;
-  shown.bandBent = lifted;
+  shown.bandBent = poseBand(skel, skirt.bandRise, bandRest, shown.band, bandNrm.array as Float32Array);
   bandNrm.needsUpdate = true;
 }
 
 /** a step has been taken: the skirt and the waistband as it left them */
 function taken() {
   seatWaistband();
+  shoes.seat(skel);
+  // (they are on her feet once she stands as high as they have her, and off them before she comes down)
+  const shod = balance.shod && (loose.phase !== 'off' || shoesOn);
+  if (shoes.group.visible !== shod) { shoes.group.visible = shod; stage.renderer.shadowMap.needsUpdate = true; }
   if (skirt.attrDirty) {
     skirt.attrDirty = false;
     skirt.updateNormals();
@@ -464,6 +532,7 @@ function present(at = 1) {
     else for (let k = 0; k < up.length; k++) rPos[o + k] = uw[k] + (up[k] - uw[k]) * at;
     rNrm.set(upper.nrm, o);
     occluder().sync(at);
+    jewels.sync(at, upperNew);
     if (hi < 0) lo = N_LEGS;
     if (topOn) {
       hi = N_BARE - 1;
@@ -496,6 +565,8 @@ function present(at = 1) {
     shown.bandNew = false;
     shown.bandAt = bandAt;
   }
+  sash.show(at);
+  shoes.show(at);
 
   let torn = false;
   if (skirt.indexDirty) {
@@ -516,6 +587,7 @@ function present(at = 1) {
     shown.skirtNew = false;
     shown.skirtAt = skirtAt;
     fringe.sync(skirt);
+    sash.ride(skirt);
   }
 }
 
@@ -544,7 +616,9 @@ function refreshButtons() {
 let worn = true;
 function setWorn(on: boolean) {
   worn = pointer.worn = on;
+  loose.skirt(on ? SKIRT_SUPPORT : 0, Y_WAIST - LEN);
   hosMesh.visible = skirtMesh.visible = waistband.visible = fringe.mesh.visible = on;
+  sash.ends.visible = on && topOn;
   SHARED.uHosOn.value = SHARED.uSkirtOn.value = on ? 1 : 0;
 }
 
@@ -555,7 +629,8 @@ function setWorn(on: boolean) {
 function setTop(on: boolean) {
   if (on === topOn) return;
   topOn = on;
-  top.mesh.visible = on;
+  top.mesh.visible = sash.mesh.visible = on;
+  sash.ends.visible = on && worn;
   skinMat.uniforms.uTopOn.value = on ? 1 : 0;
   skinGeo.setDrawRange(0, on ? I_BARE : skinIndex.length);
   // (what comes on has stood still since it went off: it is brought to where the bones are, with no step before)
@@ -564,6 +639,17 @@ function setTop(on: boolean) {
   upperStill = 0;
   rays.skinLive = on ? N_BARE : N_SKIN;
   stage.renderer.shadowMap.needsUpdate = true;
+  wake();
+}
+
+/** The shoes are put on, or taken off: she comes up on her toes for them, or down. */
+function setShoes(on: boolean) {
+  if (on === shoesOn) return;
+  shoesOn = on;
+  // Keep the visible shoe and its contacts together until the foot stands again.
+  if (loose.phase !== 'off') return;
+  if (!on) { shoes.group.visible = false; stage.renderer.shadowMap.needsUpdate = true; }
+  balance.wear(on);
   wake();
 }
 
@@ -595,8 +681,9 @@ const ui = new UI({
     hos.denier = d;
     SHARED.uTau.value = tauForDenier(d);
   },
-  resetPose: () => pose.reset(),
-  setMarch: (on) => { pose.marching = on; if (!on) pose.reset(); },
+  resetPose: () => { setLoose('off'); pose.reset(); },
+  setMarch: (on) => { if (on) setLoose('off'); pose.marching = on; if (!on) pose.reset(); },
+  setLoose,
   resetView: () => cam.reset(),
   screenshot: () => {
     draw();
@@ -615,11 +702,23 @@ const ui = new UI({
   setHair: (on) => { hairOn = on; if (hair) hair.mesh.visible = on; },
   setWorn,
   setTop,
+  setShoes,
+  setEyeColor: (id) => { eyes.setColor(id); wake(); },
+  setHairdo,
   setDebug: (on) => { debugOn = on; if (!on) ui.setDebug(null); },
   click: () => { audio.unlock(); audio.click(); },
 });
 
-const pointer = new Pointer(canvas, stage.camera, cam, body, hos, skirt, pose, {
+/**
+ * What a finger on her takes. As she stands, a leg, which goes where it is led and stays there (ik.ts); let go,
+ * any limb, which goes after the finger as far as it can be drawn, and falls back when it is let go.
+ */
+const hand: Poser = {
+  beginDrag: (bone, at, above) => (loose.phase === 'in' ? loose.grab(above ? partOfUpper(bone) : partOfLeg(bone), at) : !above && loose.phase === 'off' && pose.beginDrag(bone, at)),
+  dragTo: (to, toward) => { if (loose.taken >= 0) loose.dragTo(to); else pose.dragTo(to, toward); },
+  endDrag: () => { if (loose.taken >= 0) loose.release(); else pose.endDrag(); },
+};
+const pointer = new Pointer(canvas, stage.camera, cam, body, hos, skirt, hand, {
   firstGesture: () => audio.unlock(),
   beforeGrab: () => {
     pending = { hos: hos.snapshot(), skirt: skirt.snapshot() };
@@ -642,7 +741,9 @@ const pointer = new Pointer(canvas, stage.camera, cam, body, hos, skirt, pose, {
     // down without having rested anywhere)
     if (tap && pressed >= 0) {
       const o = pressed * 3, n = body.nrm;
-      balance.startle(legOf(body.boneOf(pressed)), 0.4, [-n[o], 0, -n[o + 2]]);
+      // (let go, nothing in her starts: the limb is knocked, and swings)
+      if (loose.phase === 'off') balance.startle(legOf(body.boneOf(pressed)), 0.4, [-n[o], 0, -n[o + 2]]);
+      else loose.knock(partOfLeg(body.boneOf(pressed)), [body.pos[o], body.pos[o + 1], body.pos[o + 2]], [-n[o] * 0.5, -n[o + 1] * 0.5, -n[o + 2] * 0.5], STEP);
       flesh.kick([body.pos[o], body.pos[o + 1], body.pos[o + 2]], [-n[o] * 0.03, -n[o + 1] * 0.03, -n[o + 2] * 0.03]);
     }
     pressed = -1;
@@ -650,11 +751,24 @@ const pointer = new Pointer(canvas, stage.camera, cam, body, hos, skirt, pose, {
   over: (v) => {
     under = v;
     const bone = v < 0 ? 0 : body.boneOf(v), foot = bone > 0 && bone % 3 === 0 ? legOf(bone) : -1;
-    if (foot >= 0 && foot !== onFoot && !pointer.holding) balance.wiggle(foot, 0.5);
+    if (foot >= 0 && foot !== onFoot && !pointer.holding && loose.phase === 'off') balance.wiggle(foot, 0.5);
     onFoot = foot;
   },
   figure: standing,
+  above: () => (loose.phase === 'in' ? limbs : null),
+  takes: (bone) => loose.slack === 'full' || (bone > 0 && partOfUpper(bone) >= LP.ARM),
 });
+/** what of her above the waist a finger can take, when she is let go: all of it as one coarse skin, and the bone each corner of it goes with most */
+const limbs = {
+  get pos() { return occluder().sk.pos; },
+  get indices() { return occluder().sk.indices; },
+  bone(v: number) {
+    const { wIdx, wVal } = occluder().sk;
+    let k = 0;
+    for (let i = 1; i < 4; i++) if (wVal[v * 4 + i] > wVal[v * 4 + k]) k = i;
+    return wIdx[v * 4 + k];
+  },
+};
 
 // ------------------------------------------------------------- main loop
 const timing = { skin: 0, skirt: 0, hos: 0, frame: 0, fps: 60 };
@@ -755,7 +869,7 @@ function glance() {
 }
 /** something of the figure or of what it wears is moving, or held, or still to be heard */
 function moving(): boolean {
-  return !pose.settled || !balance.still || !carriage.still || !(body.flesh?.still ?? true) || !skirt.asleep || hos.busy || pointer.holding || audio.sounding;
+  return pendingLoose !== 'off' || balance.changingShoes || (loose.phase === 'off' ? !pose.settled || !balance.still : !loose.still) || !carriage.still || !(body.flesh?.still ?? true) || !skirt.asleep || hos.busy || pointer.holding || audio.sounding;
 }
 
 /** the tights tear, or are let go and snap back; the skirt rips: the figure starts at it, and its flesh is thrown */
@@ -774,31 +888,57 @@ function startle(held: number, by: number[]) {
     flesh.tap(held, snap);
   }
   if (k <= 0) return;
-  balance.startle(side, k, away);
+  if (loose.phase === 'off') balance.startle(side, k, away);
   if (held >= 0) {
     const o = held * 3, v = 0.07 * k;
     flesh.kick([body.pos[o], body.pos[o + 1], body.pos[o + 2]], [away[0] * v, 0, away[2] * v]);
   }
 }
 
-function simulate() {
-  unstepped = false;
-  pose.update(STEP);
-  // (what the hand on the tights pulls at, as the last step left it)
-  const held = hos.pinch.vertex, by = [hos.pinch.pull[0], hos.pinch.pull[1], hos.pinch.pull[2]];
-  balance.pull = held < 0 || !hos.grabbing ? null : {
-    bone: body.boneOf(held),
-    at: [body.pos[held * 3], body.pos[held * 3 + 1], body.pos[held * 3 + 2]],
-    by: hos.pinch.pull,
-  };
-  balance.tension = hos.grabbing ? Math.min(1, hos.evStrain) : 0;
-  balance.gripped = pose.held?.side ?? -1;
-  // a leg the pointer rests on is one the hand may be about to take
-  balance.attend = pointer.tool === 'pose' && !pointer.busy && under >= 0 ? legOf(body.boneOf(under)) : -1;
-  balance.update(STEP);
+/**
+ * The figure a step on: as she holds herself, or as she hangs (loose.ts). `pull`: what a hand on the tights pulls
+ * at; `tension`: how near tearing they are; `attend`: the leg a hand may be about to take.
+ */
+function carry(pull: Pull | null, tension: number, attend: number) {
+  if (pendingLoose !== 'off' && !balance.changingShoes) {
+    loose.set(pendingLoose);
+    pendingLoose = 'off';
+  }
+  const hangs = loose.phase === 'in', returning = loose.phase === 'out';
+  carriage.limp = hangs;
+  if (hangs) {
+    // (nothing in her holds her legs or keeps her on her feet: her trunk is held, and breathes, and her head looks)
+    balance.breathe(STEP);
+    carriage.update(STEP, skel, stage.camera.position, balance.alive, balance.breath);
+    if (pull) loose.pull(pull.bone, pull.at, pull.by);
+  } else {
+    pose.update(STEP);
+    balance.pull = pull;
+    balance.tension = tension;
+    balance.gripped = pose.held?.side ?? -1;
+    balance.attend = attend;
+    balance.update(STEP);
+  }
+  // (and on her way back to standing she goes over from how she hung to what those have just said)
+  loose.update(STEP);
+  if (returning && loose.phase === 'off') balance.wear(shoesOn);
+  cam.lift = loose.lift;
+  cam.aside[0] = loose.aside[0]; cam.aside[1] = loose.aside[1];
   flesh.breath = balance.breath;
   skel.update();
-  carriage.update(STEP, skel, stage.camera.position, balance.alive, balance.breath);
+  if (!hangs) carriage.update(STEP, skel, stage.camera.position, balance.alive, balance.breath);
+}
+
+function simulate() {
+  unstepped = false;
+  // (what the hand on the tights pulls at, as the last step left it)
+  const held = hos.pinch.vertex, by = [hos.pinch.pull[0], hos.pinch.pull[1], hos.pinch.pull[2]];
+  carry(
+    held < 0 || !hos.grabbing ? null : { bone: body.boneOf(held), at: [body.pos[held * 3], body.pos[held * 3 + 1], body.pos[held * 3 + 2]], by },
+    hos.grabbing ? Math.min(1, hos.evStrain) : 0,
+    // a leg the pointer rests on is one the hand may be about to take
+    pointer.tool === 'pose' && !pointer.busy && under >= 0 ? legOf(body.boneOf(under)) : -1,
+  );
   let t = performance.now();
   body.skin(skel);
   skinUpper();
@@ -843,7 +983,20 @@ function simulate() {
 /** the lights and shades that follow the figure */
 function light() {
   syncShared(skel);
-  studio.fitShadow(skel);
+  // (let go, her arms may be anywhere a hand has taken them: their shadow is kept whole there; and wholly, or lifted
+  // from where she lay, her trunk may lie any way round: its shadow is kept where its bones are, the skirt's with the hips)
+  let arms: number[] | undefined;
+  const lies = loose.phase !== 'off' && loose.lies;
+  if (loose.phase !== 'off') {
+    arms = [];
+    const at = (b: number, r: number, up = 0) => { const k = b * 3, u = b * 9; arms!.push(rig.o[k] + rig.R[u + 1] * up, rig.o[k + 1] + rig.R[u + 4] * up, rig.o[k + 2] + rig.R[u + 7] * up, r); };
+    for (let s = 0; s < 2; s++) for (const [b, r] of [[UB.FORE, 0.1], [UB.HAND, 0.2]]) at(b + s * ARM_BONES, r);
+    if (lies) {
+      at(UB.PELVIS, 0.5); at(UB.SPINE, 0.32); at(UB.CHEST, 0.4, 0.1); at(UB.HEAD, 0.22, 0.09);
+      for (let s = 0; s < 2; s++) at(UB.UPPER + s * ARM_BONES, 0.14);
+    }
+  }
+  studio.fitShadow(skel, arms, lies, balance.raised);
 }
 
 function frame(now: number) {
@@ -887,7 +1040,7 @@ function frame(now: number) {
   const at = even || calm >= CALM ? 1 : acc / STEP;
   const fresh = steps > 0 || redraw || at !== shown.at;
   // (and while the skin wants more rays, pictures go on being drawn although nothing moves)
-  if (fresh || turned || eyes.busy || headHair.busy || rays.pending) {
+  if (fresh || turned || eyes.busy || headHair.busy || jewels.busy || rays.pending) {
     if (fresh) {
       // (something may have been changed without a step: a tear undone, cloth mended)
       if (steps === 0) taken();
@@ -903,7 +1056,7 @@ function frame(now: number) {
   }
   gpu.poll();
   if (!refined) setTimeout(refineSkin, 0);
-  const more = calm < CALM || turned || pointer.busy || eyes.busy || headHair.busy || rays.pending;
+  const more = calm < CALM || turned || pointer.busy || eyes.busy || headHair.busy || jewels.busy || rays.pending;
   if (debugOn && (++frames % 12 === 0 || !more)) {
     timing.fps = 1000 / Math.max(1, timing.frame);
     ui.setDebug(
@@ -946,8 +1099,12 @@ if (debugOn) ui.setDebug('');
 
 // deterministic hooks for verification and scripting
 (window as any).__lab = {
+  loose,
+  setLoose,
   stage, studio, cam, body, skel, pose, balance, flesh, collider, skirt, hos, knit, knitBuf, rays, audio, pointer, timing, ui, skinMat, hosMat, shared: SHARED,
-  rig, carriage, upper, covered, top, eyes, headHair, setTop,
+  rig, carriage, upper, covered, top, eyes, setTop, setHairdo, shoes, setShoes,
+  get headHair() { return headHair; },
+  get hairdo() { return hairdo; },
   get headSplat() { return headSplat; },
   life, wake, stir, gpu, fringe,
   get hair() { return hair; },
@@ -990,14 +1147,7 @@ if (debugOn) ui.setDebug('');
   /** move the body alone, without the cloth: for the checks of the motion, which take many steps */
   bodyStep(n = 1) {
     for (let i = 0; i < n; i++) {
-      pose.update(STEP);
-      balance.pull = null;
-      balance.tension = 0;
-      balance.attend = -1;
-      balance.update(STEP);
-      flesh.breath = balance.breath;
-      skel.update();
-      carriage.update(STEP, skel, stage.camera.position, balance.alive, balance.breath);
+      carry(null, 0, -1);
       body.skin(skel);
       skinUpper();
     }

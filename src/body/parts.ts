@@ -4,6 +4,7 @@ import { FACE_LIGHT, towardLamps } from '../render/lamps';
 import { hairNet, makeHair } from './hairStrands';
 import { occluderNet } from './occluder';
 import type { PartName } from './prebuilt';
+import { makeSash } from './sash';
 import type { NetMesh } from './surfaceNets';
 import { Skinned } from './upperBody';
 import { makeTop, skinPart, underNet } from './upperMesh';
@@ -20,5 +21,6 @@ export const MAKE: Record<PartName, (apart?: boolean) => unknown> = {
   'skin.hands': () => bound(skinPart('hands')),
   under: () => bound(underNet()),
   top: () => { const t = makeTop(); return { net: bound(t.net), open: t.open }; },
+  sash: () => makeSash(),
   occluder: () => bound(occluderNet(true)),
 };

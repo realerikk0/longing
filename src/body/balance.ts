@@ -1,6 +1,7 @@
 import type { BodyMesh } from './bodyMesh';
 import { LegContact } from './legContact';
 import { B, DIM, KNUCKLES, aheadOfKnuckles } from './sdf';
+import { SHOE } from './shoe';
 import {
   LIMITS, clampPose, hipQuat, legBones, legFK, pelvisQuat, qconj, qmul, qrot, qslerp, qx, qy, restJoint,
   type LegPose, type Q, type Skeleton,
@@ -20,8 +21,10 @@ const wrapPi = (a: number) => {
 
 /** as far as the toes bend up */
 const TOE_MAX = 1.1;
-/** no part of a foot is further from its ankle than this */
-const FOOT_REACH = 0.215;
+/** no part of a foot is further from its ankle than this; nor, of a foot in its shoe, than this */
+const FOOT_REACH = 0.215, SHOE_REACH = 0.27;
+/** how long she takes to come up on her toes for her shoes, or down from them, seconds */
+const SHOE_TIME = 0.5;
 /** what counts as on the floor and not in it (m) */
 const TOUCH = 1e-7;
 /** how far forward the knee of a leg comes that the weight has been taken off altogether (m) */
@@ -32,7 +35,7 @@ const EASE = 0.05;
  * each of many directions spread over the sphere. (For something as round as the toes; of a
  * thing with flat sides this would leave out points that matter.)
  */
-function lowPoints(pts: number[], dirs = 1200): number[] {
+export function lowPoints(pts: number[], dirs = 1200): number[] {
   const n = pts.length / 3, keep = new Uint8Array(n);
   for (let k = 0; k < dirs; k++) {
     const y = 1 - (2 * (k + 0.5)) / dirs, r = Math.sqrt(1 - y * y), a = k * 2.399963229728653;
@@ -119,6 +122,9 @@ export interface Pull {
  *   now on the other, the knee of the leg that carries less let go, and now and then its toes stir.
  * - It minds what is done to it: it takes its weight off a leg a hand is about to take, starts
  *   at a touch and when its tights tear, and quivers when they are pulled to near tearing.
+ * - In shoes with a heel a foot stands on the balls of its toes and on that heel: turned up about
+ *   the line of the toes' knuckles, the toes level. The shoe is stiff: the toes stay bent as it has
+ *   them, and it is the shoe that no floor is gone through with.
  */
 export class Balance {
   pull: Pull | null = null;
@@ -153,6 +159,17 @@ export class Balance {
   private knuckle: number[];
   /** how high over the floor the ankle of a flat foot is */
   private need0: number;
+  /** the +X shoe: what of it can come to the floor, from the ankle (null: there are no shoes) */
+  private shoe: Float32Array | null = null;
+  /** how far she is into her shoes: 0 barefoot, flat on the floor .. 1 in them, and where that is going */
+  private heel = 0;
+  private heelTo = 0;
+  /** what that makes of a foot that stands: how each is turned, how far its toes are bent, and how high over the floor its ankle is */
+  private turn: [Q, Q] = [[0, 0, 0, 1], [0, 0, 0, 1]];
+  private toesAt = 0;
+  private stand: number;
+  /** how much higher the ankle is in the shoe than on bare toes turned as far */
+  private lifts = 0;
   private contact: LegContact;
   private lag = { x: new Lag(), y: new Lag(), z: new Lag(), roll: new Lag(), yaw: new Lag(), pitch: new Lag() };
   private give = [new Lag(), new Lag(), new Lag()];
@@ -212,16 +229,46 @@ export class Balance {
     for (let i = 0; i < fold.length; i += 4) put(this.whole * 8 + i * 2, fold[i], fold[i + 1], fold[i + 2], fold[i + 3]);
     this.knuckle = [K.at[0] - ar[0], K.at[1] - ar[1], K.at[2] - ar[2]];
     const flat: Q = [0, 0, 0, 1];
-    this.need0 = Math.max(this.need(0, flat), -this.lowToes(0, flat, 0));
+    this.stand = this.need0 = Math.max(this.need(0, flat), -this.lowToes(0, flat, 0));
     this.floor = ar[1] - this.need0;
   }
 
-  /** how high over the floor the ankle of a foot turned by q must be for its sole to clear it */
-  private need(side: number, q: Q): number {
+  /** the shoes there are to wear: what of the +X one can come to the floor, from the ankle of the foot at rest (body/shoe.ts) */
+  shoes(low: Float32Array) {
+    this.shoe = low;
+    const q = Balance.turned(0, SHOE.pitch);
+    this.lifts = this.need(0, q, low) - Math.max(this.need(0, q), -this.lowToes(0, q, SHOE.pitch));
+  }
+  /** put the shoes on, or take them off: she comes up on her toes for them, or down (`atOnce`: she is there already) */
+  wear(on: boolean, atOnce = false) {
+    if (!this.shoe) return;
+    this.heelTo = on ? 1 : 0;
+    if (atOnce) this.heeled(this.heelTo);
+  }
+  /** The foot is between its two rigid contact shapes. */
+  get changingShoes() { return this.heel !== this.heelTo; }
+  /** she is in her shoes, all the way */
+  get shod() { return this.heel >= 1; }
+  /** how much higher she stands for her shoes now, metres */
+  get raised() { return this.stand - this.need0; }
+
+  /** a foot turned up by `th` about the line of its toes' knuckles */
+  private static turned(side: number, th: number): Q {
+    const m = side === 0 ? 1 : -1, d = KNUCKLES.dir, sn = Math.sin(th / 2) * m;
+    return [m * d[0] * sn, d[1] * sn, d[2] * sn, Math.cos(th / 2)];
+  }
+  private heeled(at: number) {
+    this.heel = at;
+    const k = at * at * (3 - 2 * at), th = this.toesAt = k * SHOE.pitch;
+    this.turn = [Balance.turned(0, th), Balance.turned(1, th)];
+    this.stand = k > 0 ? Math.max(this.need(0, this.turn[0]), -this.lowToes(0, this.turn[0], th)) + k * this.lifts : this.need0;
+  }
+
+  /** how high over the floor the ankle of a foot turned by q must be for its sole to clear it (or what else is given of it) */
+  private need(side: number, q: Q, P = this.sole): number {
     const [x, y, z, w] = q;
     const m = side === 0 ? 1 : -1;
     const rx = 2 * (x * y + z * w) * m, ry = 1 - 2 * (x * x + z * z), rz = 2 * (y * z - x * w);
-    const P = this.sole;
     let lo = 0;
     for (let i = 0; i < P.length; i += 3) {
       const h = rx * P[i] + ry * P[i + 1] + rz * P[i + 2];
@@ -277,6 +324,20 @@ export class Balance {
     this.toeOwn[side].v += 5.8 * strength;
   }
 
+  /**
+   * A step on for the breath alone: in a little faster than out, and not every breath as long as the last.
+   * Returns where it is (0 out .. 1 in), however little the figure stirs. (All that is left of what this does
+   * while the figure does not stand by itself: body/loose.ts.)
+   */
+  breathe(dt: number): number {
+    this.clock += dt;
+    this.breathAt += dt * 0.235 * (1 + 0.12 * wander(this.clock * 0.21, 2));
+    const ph = this.breathAt % 1;
+    const br = ph < 0.42 ? 0.5 - 0.5 * Math.cos((Math.PI * ph) / 0.42) : 0.5 + 0.5 * Math.cos((Math.PI * (ph - 0.42)) / 0.58);
+    this.breath = this.alive * br;
+    return br;
+  }
+
   update(dt: number) {
     const sk = this.skel, pose = sk.pose, w = this.support, was = this.was;
     // the legs as posed, under a pelvis at rest; and as they are asked to be
@@ -287,7 +348,9 @@ export class Balance {
       w[s] = 1 - smooth(0.004, 0.022, lift[s]);
       wAsk[s] = this.aim ? 1 - smooth(0.004, 0.022, legFK(s, this.aim[s]).ankle[1] - DIM.ANKLE[1]) : w[s];
     }
-    this.clock += dt;
+    const br = this.breathe(dt);
+    const shifting = this.changingShoes;
+    if (shifting) this.heeled(clamp(this.heel + Math.sign(this.heelTo - this.heel) * (dt / SHOE_TIME), 0, 1));
     const t = this.clock, L = this.lag;
     this.nerve *= Math.exp(-dt / 1.2);
 
@@ -317,11 +380,6 @@ export class Balance {
     /** on both feet, and meant to stay on them */
     const both = Math.min(w[0], w[1]) * (1 - Math.max(free[0], free[1]));
     const al = this.alive * Math.min(1, w[0] + w[1]);
-    // It breathes: in a little faster than out, and not every breath as long as the last.
-    this.breathAt += dt * 0.235 * (1 + 0.12 * wander(t * 0.21, 2));
-    const ph = this.breathAt % 1;
-    const br = ph < 0.42 ? 0.5 - 0.5 * Math.cos((Math.PI * ph) / 0.42) : 0.5 + 0.5 * Math.cos((Math.PI * (ph - 0.42)) / 0.58);
-    this.breath = this.alive * br;
     if (al > 0) {
       // it sways over its feet, never the same way twice, and more on one foot than on two,
       const one = Math.max(free[0], free[1]);
@@ -409,7 +467,7 @@ export class Balance {
     L.x.step(tx, 10, 0.82, dt); L.y.step(ty, 9, 1, dt); L.z.step(tz, 8, 0.82, dt);
     L.roll.step(roll, 10, 0.75, dt); L.yaw.step(yaw, 7, 0.72, dt); L.pitch.step(pitch, 8, 0.8, dt);
     if (!(L.x.settle(tx) && L.y.settle(ty) && L.z.settle(tz) && L.roll.settle(roll) && L.yaw.settle(yaw) && L.pitch.settle(pitch))) settled = false;
-    if (al > 0) settled = false;
+    if (al > 0 || shifting) settled = false;
 
     // ---- the pull of a hand on the tights: the figure gives, quickly, and springs back
     const gv = this.give, hd = this.held;
@@ -469,7 +527,7 @@ export class Balance {
     // ---- no leg that stands is longer than it is. Standing on both, the pelvis settles on them:
     // it comes down and tips until each leg is as long as it is to be, so that swaying over
     // straight legs does not pump the knees. On one, it comes down over that one.
-    const ankY = this.floor + this.need0;
+    const ankY = this.floor + this.stand;
     const far = [0, 0];
     for (let s = 0; s < 2; s++) {
       const [a, g] = legBones(s);
@@ -513,7 +571,15 @@ export class Balance {
     P.y = ride < 1e8 ? py + (ride - py) * Math.max(w[0], w[1]) : py;
 
     // ---- the legs
+    /** her toes are held as her shoes have them (or as she comes up into them), and the shoes are on */
+    const held = this.heel > 0, shoe = this.heel >= 1 ? this.shoe : null;
     const solveLeg = (s: number, opening = 0) => {
+      /** a foot that stands, facing as near as it can the way one turned by q does */
+      const stood = (q: Q): Q => {
+        if (!held) { const f = qrot(q, [0, 0, 1]); return qy(Math.atan2(f[0], f[2])); }
+        const f = qrot(qmul(q, qconj(this.turn[s])), [0, 0, 1]);
+        return qmul(qy(Math.atan2(f[0], f[2])), this.turn[s]);
+      };
       const p = opening ? { ...pose[s], abd: pose[s].abd + opening } : pose[s];
       if (opening) clampPose(p);
       const goal = opening ? legFK(s, p) : nom[s];
@@ -554,20 +620,19 @@ export class Balance {
         const f = qrot(goal.qFoot, [0, 0, 1]);
         const ws = w[s];
         A[1] += (ankY - A[1]) * ws;
-        qF = qslerp(qF, qy(Math.atan2(f[0], f[2])), ws);
+        qF = qslerp(qF, held ? qmul(qy(Math.atan2(f[0], f[2])), this.turn[s]) : qy(Math.atan2(f[0], f[2])), ws);
       }
       // The floor. A foot that comes down on its toes bends them up, until they lie on it; one
       // that would still go into it turns toward lying flat, no further than it must.
       let bend = 0;
       const h = A[1] - this.floor;
-      if (h < FOOT_REACH) {
-        const f = qrot(qF, [0, 0, 1]);
-        const flat = qy(Math.atan2(f[0], f[2]));
-        // as far as the toes bend for a foot turned by q: until they lie level
-        const level = (q: Q) => clamp(Math.asin(clamp(-qrot(q, [0, 0, 1])[1], -1, 1)), 0, TOE_MAX);
+      if (h < (shoe ? SHOE_REACH : FOOT_REACH)) {
+        const flat = stood(qF);
+        // as far as the toes bend for a foot turned by q: until they lie level (in a shoe, as far as that has them)
+        const level = held ? () => this.toesAt : (q: Q) => clamp(Math.asin(clamp(-qrot(q, [0, 0, 1])[1], -1, 1)), 0, TOE_MAX);
         // how far clear of the floor it is then
-        const clear = (q: Q) => h + Math.min(-this.need(s, q), this.lowToes(s, q, level(q)));
-        if (h < this.need0) {
+        const clear = shoe ? (q: Q) => h - this.need(s, q, shoe) : (q: Q) => h + Math.min(-this.need(s, q), this.lowToes(s, q, level(q)));
+        if (h < this.stand) {
           A[1] = ankY;
           qF = flat;
           solve = true;
@@ -577,15 +642,18 @@ export class Balance {
             const from = qF;
             qF = qslerp(from, flat, crossing((t) => clear(qslerp(from, flat, t)), c0, 1, clear(flat), 2e-5));
           }
-          const q = qF, most = level(q);
-          const toes = (b: number) => h + this.lowToes(s, q, b);
-          const t0 = toes(0);
-          if (t0 < -TOUCH && most > 0) bend = crossing(toes, t0, most, toes(most), 2e-5);
+          if (!held) {
+            const q = qF, most = level(q);
+            const toes = (b: number) => h + this.lowToes(s, q, b);
+            const t0 = toes(0);
+            if (t0 < -TOUCH && most > 0) bend = crossing(toes, t0, most, toes(most), 2e-5);
+          }
         }
       }
+      if (held) bend = this.toesAt;
       // (the toes by themselves: up off the floor they lie on; under, only where there is no floor to go into)
-      const own = toe[s].x;
-      let curl = own >= 0 ? Math.max(bend, Math.min(TOE_MAX, own)) : bend + own * smooth(0.2, 0.26, h);
+      const own = held ? 0 : toe[s].x;
+      let curl = held ? bend : own >= 0 ? Math.max(bend, Math.min(TOE_MAX, own)) : bend + own * smooth(0.2, 0.26, h);
       // A pointed foot can touch even with the ankle high. Lifting the toes
       // can also lower the skin behind their hinge as weight returns.
       if (curl !== bend && h < FOOT_REACH) {

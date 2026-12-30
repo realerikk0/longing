@@ -18,7 +18,7 @@ async function load(figure: string): Promise<Measure> {
 
 const mm = (x: number, unit: string) => (unit === 'm' ? `${(x * 1000).toFixed(1)} mm` : x.toFixed(3));
 
-for (const preset of ['default', 'mean', 'ideal']) {
+for (const preset of ['default', 'slim', 'mean', 'ideal']) {
   const dev = await load(preset);
   const m = dev.measureFigure();
   describe(`figure "${preset}": anthropometry`, () => {
@@ -32,8 +32,8 @@ for (const preset of ['default', 'mean', 'ideal']) {
       expect(m.v.waistAtTop).toBe(0);
     });
     it('the thighs meet below the crotch and part again toward the knee', () => {
-      // the default figure stands with the tops of the thighs all but touching; a slimmer one leaves more
-      expect(m.v.thighGap).toBeLessThanOrEqual(preset === 'default' ? 0.006 : 0.01);
+      // the default figure and the one it is drawn out from stand with the tops of the thighs all but touching; a slimmer one leaves more
+      expect(m.v.thighGap).toBeLessThanOrEqual(preset === 'default' || preset === 'slim' ? 0.006 : 0.01);
       expect(m.v.kneeGap).toBeGreaterThan(0.008);
       expect(m.v.ankleGap).toBeGreaterThan(0.02);
     });
@@ -59,8 +59,9 @@ interface Ref {
 const dir = fileURLToPath(new URL('./refs/', import.meta.url));
 const refs = readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => ({ file: f, ref: JSON.parse(readFileSync(dir + f, 'utf8')) as Ref }));
 
-describe('figure "default": silhouettes against photographs', async () => {
-  const dev = await load('default');
+// (the photographs are of the build the shape tables are drawn on, the preset `slim`: the default is drawn out from it)
+describe('figure "slim": silhouettes against photographs', async () => {
+  const dev = await load('slim');
   const m = dev.measureFigure();
   const hipB = m.v.hipBreadth, crotch = m.v.crotchH, legLen = crotch - m.v.legMinH;
   for (const { file, ref } of refs) {

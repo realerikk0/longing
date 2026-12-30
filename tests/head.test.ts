@@ -16,7 +16,7 @@ import { MeshBVH } from 'three-mesh-bvh';
 import { describe, expect, it } from 'vitest';
 import { UP } from '../src/body/figure';
 import { NECK_JOIN, ZONE, faceFront, headDist, headHalf, headMesh, upNeck } from '../src/body/headModel';
-import { FACE, HEAD, eyeOpening, lidEdges, sdfHead } from '../src/body/headShape';
+import { FACE, HEAD, browAt, eyeOpening, lidEdges, sdfHead } from '../src/body/headShape';
 import { sdfUpper } from '../src/body/upperShape';
 
 const S = HEAD.s;
@@ -57,8 +57,9 @@ describe('head: measures (Japanese head data, AIST 2001)', () => {
     const c = at([0, 0, -0.01]);
     while (sdfUpper(0, top, c[2]) > 0) top -= 0.0002;
     expect(Math.abs(top - UP.vertex)).toBeLessThan(0.0015);
-    // the chin: the head alone ends 2 to 4 mm under it, as long in the face as it is meant to be
-    // (looked for from 48 mm before the ear: further back the throat goes down from it)
+    // the chin: the head alone ends 1 to 3 mm under it, as long in the face as it is meant to be (1.8: the sculpt's
+    // ended 2.8 under it, and her chin is a millimetre shorter. Looked for from 48 mm before the ear: further back
+    // the throat goes down from it)
     let low = 9;
     for (let hz = 0.048; hz < 0.085; hz += 0.003) {
       const p = at([0, 0, hz]);
@@ -66,8 +67,8 @@ describe('head: measures (Japanese head data, AIST 2001)', () => {
       while (sdfHead(0, y, p[2]) < 0 && y > UP.chin - 0.03) y -= 0.0002;
       if (y < UP.chin + 0.029) low = Math.min(low, y);
     }
-    expect(UP.chin - low, mm(UP.chin - low)).toBeGreaterThan(0.002);
-    expect(UP.chin - low, mm(UP.chin - low)).toBeLessThan(0.004);
+    expect(UP.chin - low, mm(UP.chin - low)).toBeGreaterThan(0.001);
+    expect(UP.chin - low, mm(UP.chin - low)).toBeLessThan(0.003);
   });
   it('breadth, length, and across the cheekbones', () => {
     let breadth = 0;
@@ -99,9 +100,12 @@ describe('head: measures (Japanese head data, AIST 2001)', () => {
   it('the outline from the front is the oval it is meant to be', () => {
     // Half as wide as this at these heights over the chin, the mean of both sides, as a lens sees
     // it that stands 2.5 m before the face at the height of the eyes. (What lies further back looks
-    // smaller: the jaw by three of a hundred, so that is how much wider it is than it looks.)
+    // smaller: the jaw by three of a hundred, so that is how much wider it is than it looks.) It is the outline of the
+    // pictures she is made after: the chin a millimetre shorter than the sculpt's, which makes it 1.7 mm narrower
+    // 5 mm up, and the sides of the face a good millimetre further in from under the cheekbones to the angle of the
+    // jaw (scripts/head/face.py).
     const level = 0.0946, lens = (hz: number) => 2.488 / (2.588 - hz);
-    for (const [y, x, back] of [[0.0050, 0.0188, 0.045], [0.0135, 0.0299, 0.040], [0.0255, 0.0421, 0.025], [0.0398, 0.0515, 0.010], [0.0560, 0.0573, 0.010], [0.0690, 0.0606, 0.010]]) {
+    for (const [y, x, back] of [[0.0050, 0.0171, 0.045], [0.0135, 0.0296, 0.040], [0.0255, 0.0415, 0.025], [0.0398, 0.0504, 0.010], [0.0560, 0.0566, 0.010], [0.0690, 0.0605, 0.010]]) {
       // (what stands further back than that at the height of the chin is the neck, and higher up the ear)
       let m = 0;
       for (let hz = back; hz < 0.09; hz += 0.002) m = Math.max(m, half(level + (y - level) / lens(hz), hz) * lens(hz));
@@ -120,26 +124,28 @@ describe('head: measures (Japanese head data, AIST 2001)', () => {
     // higher forehead, than on the mean of the survey (AIST 1991-92, women of 18 to 29) and on the
     // finalists of a pageant (Jang 2017). The inner corner of the eye at 96.9
     // (105.4 in the survey), under the nose 51 to 52 (56.6 in the finalists, 59.8 in others);
-    // the lips meet at 34.5 to 36.9 (36.1 and 38.6).
+    // the lips meet at 34.1 to 34.9 (36.1 and 38.6): a mouth at rest, all but level, and in the middle
+    // half a millimetre lower than the sculpt's, which smiled.
     const l = lidEdges(), corner = { x: l.from, y: (l.up(l.from).y + l.down(l.from).y) / 2 }, outer = { x: l.to, y: (l.up(l.to).y + l.down(l.to).y) / 2 };
     expect(Math.abs(corner.y - 0.0969)).toBeLessThan(0.0015);
     expect(Math.abs(FACE.subnasale[1] - 0.0515)).toBeLessThan(0.0015);
-    expect(Math.abs(FACE.mouthY - 0.0361)).toBeLessThan(0.002);
-    // the brows lie over the eyes by about as much as the eye is long
-    expect(FACE.brow[1][1] - FACE.eye[1]).toBeGreaterThan(0.015);
-    expect(FACE.brow[1][1] - FACE.eye[1]).toBeLessThan(0.024);
-    // mouth 45.5 mm wide, iris 11.3 to 12.2 across; the eye 27 to 31 long (31.1 in the
-    // finalists, 29.7 in others) and 10 to 12 high (11.6, 10.6), the inner corners 36.2 apart
-    expect(2 * FACE.mouthHalf).toBeGreaterThan(0.043);
-    expect(2 * FACE.mouthHalf).toBeLessThan(0.047);
-    expect(2 * FACE.iris).toBeGreaterThan(0.0108);
-    expect(2 * FACE.iris).toBeLessThan(0.0122);
-    expect(outer.x - corner.x).toBeGreaterThan(0.027);
+    expect(Math.abs(FACE.mouthY - 0.0361)).toBeLessThan(0.0025);
+    // the brows lie low over the eyes: their middle line 17.9 mm over the middle of the eye
+    expect(browAt(FACE.eye[0]).y - FACE.eye[1]).toBeGreaterThan(0.015);
+    expect(browAt(FACE.eye[0]).y - FACE.eye[1]).toBeLessThan(0.021);
+    // Mouth 42.4 mm wide (45.5 on the sculpt). The eyes are those of the pictures she is made after, rounder and
+    // with a larger iris than eyes in life: the iris 13.6 across (11.3 to 12.2 in life), the eye 27 long (31.1 in
+    // the finalists, 29.7 in others) and 12 high (11.6, 10.6); the inner corners 36.2 apart.
+    expect(2 * FACE.mouthHalf).toBeGreaterThan(0.041);
+    expect(2 * FACE.mouthHalf).toBeLessThan(0.045);
+    expect(2 * FACE.iris).toBeGreaterThan(0.0126);
+    expect(2 * FACE.iris).toBeLessThan(0.0138);
+    expect(outer.x - corner.x).toBeGreaterThan(0.026);
     expect(outer.x - corner.x).toBeLessThan(0.031);
     let open = 0;
     for (let y = -0.012; y <= 0.012; y += 0.0002) if (eyeOpening(FACE.eye[0], FACE.eye[1] + y) > 0) open += 0.0002;
-    expect(open).toBeGreaterThan(0.0098);
-    expect(open).toBeLessThan(0.0120);
+    expect(open).toBeGreaterThan(0.0110);
+    expect(open).toBeLessThan(0.0130);
     expect(Math.abs(2 * corner.x - 0.0362)).toBeLessThan(0.002);
     // the outer corner higher than the inner one, by 5 to 11 degrees
     const tilt = Math.atan2(outer.y - corner.y, outer.x - corner.x) * 180 / Math.PI;
@@ -201,7 +207,7 @@ describe('head: the eyes', () => {
     expect(wide).toBeGreaterThan(0.026);
     expect(wide).toBeLessThan(0.033);
     expect(high).toBeGreaterThan(0.008);
-    expect(high).toBeLessThan(0.0115);
+    expect(high).toBeLessThan(0.0125);
   });
   it('and can shut: the upper edge comes down onto the lower one when it turns about the ball', () => {
     // (seen from the side both edges are about as far from the middle of the ball: 2.4 mm apart
@@ -214,15 +220,18 @@ describe('head: the eyes', () => {
     }
   });
   it('the ball lies behind the lids: never through them, never far back', () => {
-    // the edges where the lashes stand are before it all along, and over the iris by less than 2.5 mm
+    // the edges where the lashes stand are before it all along, and over the iris by less than 2.7 mm (2.6 the
+    // lower one, where the iris ends toward the nose; the lower lid lies as far from the ball as the sculpt's)
     for (const v of [...L.lidUp, ...L.lidDown]) {
       expect(off(v)).toBeGreaterThan(0.0005);
-      if (Math.abs(H.pos[v * 3] - E[0]) < FACE.iris) expect(off(v)).toBeLessThan(0.0025);
+      if (Math.abs(H.pos[v * 3] - E[0]) < FACE.iris) expect(off(v)).toBeLessThan(0.0027);
     }
-    // the inner edges of the rims lie on it there, or a little in it, so that no gap shows
+    // The inner edges of the rims lie on it there, or a little in it, so that no gap shows. (Toward the nose the lower
+    // one leaves it for the corner of the eye, as on the sculpt: by 1.5 mm at 6 mm from the middle of the eye and by
+    // 1.8 where the iris ends, which is 13.6 across. Seen from before the ball is behind it there all the same.)
     for (const v of [...L.rimUp, ...L.rimDown]) if (Math.abs(H.pos[v * 3] - E[0]) < FACE.iris) {
       expect(off(v)).toBeGreaterThan(-0.0010);
-      expect(off(v)).toBeLessThan(0.0015);
+      expect(off(v)).toBeLessThan(E[0] - H.pos[v * 3] > 0.0062 ? 0.0018 : 0.0015);
     }
     // and no skin of the face is in it
     for (let v = 0; v < H.n; v++) if (H.zone[v] === ZONE.skin) expect(off(v)).toBeGreaterThan(0);
@@ -284,10 +293,11 @@ describe('head: nose, mouth, chin, ears and jaw', () => {
   it('its bridge is broad and round, not a ridge', () => {
     // How far the skin lies behind the middle at these breadths. The shade on the side away from
     // the light is to begin 4 mm out and to be deepest at 8 to 12. (A bridge that falls
-    // away by 3.5 mm at 5.4 is a ridge, on which the light stands as a ruled line.)
+    // away by 3.5 mm at 5.4 is a ridge, on which the light stands as a ruled line.) Toward its root, which lies a
+    // millimetre and a half deeper on her than on the sculpt, it is flatter: there it may fall away by 0.4 mm less at 8.5.
     for (const y of [0.078, 0.084, 0.090, 0.096]) for (const [x, from, to] of [[0.0027, 0, 0.0006], [0.0054, 0.0014, 0.0025], [0.0085, 0.0047, 0.0068]]) {
-      const back = faceFront(0, y) - faceFront(x, y);
-      expect(back, `${mm(x)} out, at ${mm(y)}`).toBeGreaterThan(from);
+      const back = faceFront(0, y) - faceFront(x, y), flatter = y > 0.087 ? (0.0004 * x) / 0.0085 : 0;
+      expect(back, `${mm(x)} out, at ${mm(y)}`).toBeGreaterThan(from - flatter);
       expect(back, `${mm(x)} out, at ${mm(y)}`).toBeLessThan(to);
     }
   });
@@ -331,16 +341,18 @@ describe('head: nose, mouth, chin, ears and jaw', () => {
       const [x, y, z] = point(v);
       red++;
       expect(x).toBeLessThan(FACE.mouthHalf + 0.001);
-      expect(y).toBeGreaterThan(0.0245);
-      expect(y).toBeLessThan(0.0418);
+      expect(y).toBeGreaterThan(0.0226);
+      expect(y).toBeLessThan(0.0425);
       expect(z).toBeGreaterThan(0.074);
     }
     expect(red).toBeGreaterThan(400);
-    // its edges, x to height: the bow of the upper lip, the lower lip full and round
-    for (const [x, y] of [[0, 0.0400], [0.0055, 0.0413], [0.010, 0.0407], [0.015, 0.0389], [0.020, 0.0372]]) expect(Math.abs(along(L.lipUp, x)[1] - y), `upper, at ${mm(x)}`).toBeLessThan(0.0006);
-    for (const [x, y] of [[0, 0.0249], [0.010, 0.0268], [0.015, 0.0296], [0.020, 0.0340]]) expect(Math.abs(along(L.lipDown, x)[1] - y), `lower, at ${mm(x)}`).toBeLessThan(0.0006);
-    // where they meet: lowest in the middle, the corners a hint lifted
-    for (const [x, y] of [[0, 0.0345], [0.005, 0.0349], [0.010, 0.0355], [0.015, 0.0357], [0.020, 0.0363]]) expect(Math.abs(along(L.meetUp, x)[1] - y), `where they meet, at ${mm(x)}`).toBeLessThan(0.0006);
+    // Its edges, x to height, as measured on the pictures she is made after (scripts/head/face.py): the bow of the
+    // upper lip 2 mm deep with its tops 5 mm from the middle, the lower lip full and round, 11 mm under the line
+    // they meet on in the middle
+    for (const [x, y] of [[0, 0.0399], [0.0055, 0.0420], [0.010, 0.0403], [0.015, 0.0380], [0.020, 0.0362]]) expect(Math.abs(along(L.lipUp, x)[1] - y), `upper, at ${mm(x)}`).toBeLessThan(0.0006);
+    for (const [x, y] of [[0, 0.0231], [0.010, 0.0246], [0.015, 0.0276], [0.020, 0.0334]]) expect(Math.abs(along(L.lipDown, x)[1] - y), `lower, at ${mm(x)}`).toBeLessThan(0.0006);
+    // where they meet: all but level, a mouth at rest: the corners 0.8 mm over the middle (1.9 on the sculpt, which smiled)
+    for (const [x, y] of [[0, 0.0341], [0.005, 0.0345], [0.010, 0.0345], [0.015, 0.0342], [0.020, 0.0349]]) expect(Math.abs(along(L.meetUp, x)[1] - y), `where they meet, at ${mm(x)}`).toBeLessThan(0.0006);
   });
   it('the mouth is shut, from wherever one looks', () => {
     // the edges of the two lips lie on each other, a tenth of a millimetre apart, to the very corner
@@ -357,10 +369,12 @@ describe('head: nose, mouth, chin, ears and jaw', () => {
   });
   it('the chin is round: no crease runs down beside it from the corners of the mouth', () => {
     // how much the skin of the chin bends inward from side to side, 1/mm: next to nothing (at 0.03 and more a fold is seen on either side, as of an old face)
-    for (let y = 0.012; y < 0.025; y += 0.002) for (let x = 0; x < 0.0205; x += 0.001) {
-      const bend = (faceFront(x - 0.003, y) - 2 * faceFront(x, y) + faceFront(x + 0.003, y)) / 0.003 ** 2 / 1000;
-      expect(bend, `at ${mm(x)}, ${mm(y)}`).toBeLessThan(0.02);
-    }
+    const bend = (x: number, y: number) => (faceFront(x - 0.003, y) - 2 * faceFront(x, y) + faceFront(x + 0.003, y)) / 0.003 ** 2 / 1000;
+    for (let y = 0.012; y < 0.023; y += 0.002) for (let x = 0; x < 0.0205; x += 0.001) expect(bend(x, y), `at ${mm(x)}, ${mm(y)}`).toBeLessThan(0.02);
+    // Over that, under each corner of the mouth, lies the hollow every face has there (on her from 30 down to 23 mm
+    // over the chin: the lower lip is fuller than the sculpt's, whose hollow ended at 25). It is a soft one: at 0.16
+    // it stood as a kink at the end of the shade under the lip.
+    for (let y = 0.024; y < 0.031; y += 0.002) for (let x = 0; x < 0.0245; x += 0.001) expect(bend(x, y), `at ${mm(x)}, ${mm(y)}`).toBeLessThan(0.12);
   });
   it('the cheeks are full below the cheekbones', () => {
     // How far back the skin goes there from 32 to 44 mm out, millimetres. (Where it is 9 and 11, the cheek
@@ -435,15 +449,21 @@ describe('head: the mesh', () => {
     // (it is told every 4 mm and evened out between, and the ear is a plain plate in it. Inside
     // the mouth, the nose and the lids it knows nothing of the skin, and nothing asks it there)
     const skin: number[] = [];
-    let ear = 0, inward = 0;
+    let ear = 0, inward = 0, folded = 0;
+    // (Outward of the corner of the eye the edges of the two lids lie on each other, and for 2 mm past where they
+    // end the skin of the upper one still lies on that of the lower, a tenth of a millimetre from it, where the
+    // sculpt's eye was open: a fold too fine for what is told every 4 mm, which knows one skin there. Which way
+    // that skin faces is not asked in it.)
+    const l = lidEdges(), end = [l.end, (l.up(l.end).y + l.down(l.end).y) / 2, (l.up(l.end).z + l.down(l.end).z) / 2];
     for (let v = 0; v < H.n; v++) {
       const [x, y, z] = point(v), k = H.zone[v];
       if ((k !== ZONE.skin && k !== ZONE.lip) || upNeck(y, z) < NECK_JOIN[0]) continue;
       if (x > 0.045 && far([x, y, z], FACE.ear) < 0.045) { ear = Math.max(ear, Math.abs(sdfHead(...at([x, y, z])))); continue; }
       const d = headDist(x, y, z), n = [0, 1, 2].map((c) => H.nrm[v * 3 + c] * 0.002);
       skin.push(Math.abs(d));
-      if (k === ZONE.skin && headDist(x + n[0], y + n[1], z + n[2]) < d) inward++;
+      if (k === ZONE.skin && headDist(x + n[0], y + n[1], z + n[2]) < d) { if (far([x, y, z], end) < 0.0025) folded++; else inward++; }
     }
+    expect(folded).toBeLessThan(12);
     skin.sort((a, b) => a - b);
     expect(skin[Math.floor(skin.length * 0.99)]).toBeLessThan(0.0010);
     expect(skin[skin.length - 1]).toBeLessThan(0.0020);

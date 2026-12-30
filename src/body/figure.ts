@@ -8,7 +8,7 @@
 // means of the AIST/HQL body dimension database 2003 (young women, N = 48, stature 1578 mm);
 // the navel height uses the ratio from Size Korea (0.587 of stature) and the mid-thigh and
 // below-knee girths are Size Korea's too. Sources and reasoning: docs/optimization-plan.md, 2.2-2.3.
-// The default figure is not that mean but a slim build of it (BUILD below): Size Korea's women
+// The figure the tables are drawn on (the preset `slim`) is not that mean but a slim build of it (BUILD below): Size Korea's women
 // under a body mass index of 18.5, brought to its height.
 //
 // Units: metres. Y up, floor at y = 0, the model faces +Z, the +X leg is side 0.
@@ -18,45 +18,75 @@ export interface Knobs {
   stature: number;
   /** extra length of everything between the ankle and the crotch */
   leg: number;
-  /** girths, breadths and depths relative to the default figure */
+  /** girths, breadths and depths relative to the figure the tables are drawn on */
   slim: number;
   /** waist girth over hip girth */
   whr: number;
   /** build: 0 is the database's own, 1 the slim one (BUILD below) */
   build: number;
+  /** breadth of the hips over what the build leaves them: the buttocks stand out behind by twice as much again, the belly stays as flat as it was */
+  hips: number;
+  /** breadth across the shoulders over the database's */
+  shoulders: number;
+  /** how far the tips of the shoulders stand above the database's, metres: the higher, the squarer the shoulders */
+  square: number;
+  /** size of the head over the database's */
+  head: number;
+  /** how far the head is carried back over the shoulders from where theirs is at ease, metres: the neck stands the straighter for it (poiseAt) */
+  poise: number;
+  /** fullness of the breasts over what the build leaves them: with 1, a slim figure has those of the database's mean */
+  bust: number;
+  /** how far the back is arched, degrees: the chest is carried back over the hips by so much, bending in the loins, and neck and head stand on it as upright as before */
+  arch: number;
+  /** how proud the kneecaps stand: with 1, 5 mm before the leg about them, as on a lean knee; with less the knee has more over it and is smoother (0.4: under 2 mm; 0: half a millimetre) */
+  knee: number;
 }
 
+/** the figure the shape tables of sdf.ts are drawn on, and the one the database's heads and shoulders belong to */
+const DRAWN: Knobs = { stature: 1.66, leg: 1.025, slim: 1, whr: 0.725, build: 1, hips: 1, shoulders: 1, square: 0, head: 1, poise: 0, bust: 0, arch: 0, knee: 1 };
+
 export const PRESETS: Record<string, Knobs> = {
-  /** tall-ish and slim, legs a little longer than the mean: the default */
-  default: { stature: 1.66, leg: 1.025, slim: 1, whr: 0.725, build: 1 },
+  /**
+   * The default: the figure of the pictures she is made after (docs/optimization-plan.md, H). Against
+   * the slim build of the database: longer legs, a smaller head (eight to her height, not seven and a
+   * third), wider hips and a fuller seat under a narrower waist, shoulders a little wider and squarer, a
+   * fuller bust, smoother knees, and the chest carried back over the hips. Her head is carried as the
+   * database's is, at ease (the knob `poise` is nothing): seen from the side, with the faces laid on each other,
+   * the front of her throat lies where it does on those pictures to 3 mm, and held 14 mm further back it would
+   * be 11 to 18 mm before it. (Her head is as much nearer to her bust there, but that is the bodice of the dress.)
+   */
+  default: { ...DRAWN, leg: 1.075, whr: 0.655, hips: 1.07, shoulders: 1.05, square: 0.014, head: 0.947, bust: 0.5, arch: 5, knee: 0.4 },
+  /** the slim build of the database, tall-ish, legs a little longer than the mean: what the tables are drawn on */
+  slim: DRAWN,
   /** the plain mean of the database */
-  mean: { stature: 1.578, leg: 1, slim: 1.01, whr: 0.737, build: 0 },
+  mean: { ...DRAWN, stature: 1.578, leg: 1, slim: 1.01, whr: 0.737, build: 0 },
   /** taller, legs at about the 95th percentile, a narrower waist */
-  ideal: { stature: 1.634, leg: 1.091, slim: 0.985, whr: 0.68, build: 0 },
+  ideal: { ...DRAWN, stature: 1.634, leg: 1.091, slim: 0.985, whr: 0.68, build: 0 },
 };
 
 function pickKnobs(): Knobs {
-  const g = globalThis as { __LONGING_FIGURE__?: string | Partial<Knobs>; location?: { search?: string } };
+  const g = globalThis as { __LONGING_FIGURE__?: string | Partial<Knobs>; document?: unknown; location?: { search?: string }; name?: string };
   let k: Knobs = { ...PRESETS.default };
   const apply = (v: string | Partial<Knobs> | undefined | null) => {
     if (!v) return;
     if (typeof v === 'string') { if (PRESETS[v]) k = { ...PRESETS[v] }; } else k = { ...k, ...v };
   };
   apply(g.__LONGING_FIGURE__);
-  const q = g.location?.search;
+  // (a worker has an address of its own: what the page's asks for is its name, makeParts.ts)
+  const q = g.document ? g.location?.search : g.name;
   if (q) {
     const p = new URLSearchParams(q);
     apply(p.get('figure'));
-    for (const key of ['stature', 'leg', 'slim', 'whr', 'build'] as const) {
+    for (const key of ['stature', 'leg', 'slim', 'whr', 'build', 'hips', 'shoulders', 'square', 'head', 'poise', 'bust', 'arch', 'knee'] as const) {
       const v = Number(p.get(key));
-      if (p.has(key) && Number.isFinite(v) && (v > 0 || (key === 'build' && v === 0))) k[key] = v;
+      if (p.has(key) && Number.isFinite(v) && (v > 0 || (['build', 'square', 'poise', 'bust', 'arch', 'knee'].includes(key) && v === 0))) k[key] = v;
     }
   }
   return k;
 }
 
 export const KNOBS: Knobs = pickKnobs();
-const D = PRESETS.default;
+const D = DRAWN;
 
 // ---- heights ----------------------------------------------------------------
 /** AIST 2003 means, millimetres */
@@ -145,26 +175,79 @@ const NEARER = 14.5;
 function upper(k: Knobs) {
   const S = k.stature / (AIST.stature / 1000), crotch = (AIST.crotch / 1000) * S * k.leg;
   const above = (mm: number) => crotch + ((mm - AIST.crotch) / 1000) * S;
+  const chin = above(AIST_UP.chin - NEARER);
   return {
-    vertex: above(AIST.stature - NEARER),
-    chin: above(AIST_UP.chin - NEARER),
+    vertex: chin + (above(AIST.stature - NEARER) - chin) * k.head,
+    chin,
     cervicale: above(AIST_UP.cervicale),
     neckSide: above(AIST_UP.neckSide),
     suprasternale: above(AIST_UP.suprasternale),
-    acromion: above(AIST_UP.acromion),
-    axilla: above(AIST_UP.axilla),
+    acromion: above(AIST_UP.acromion) + k.square,
+    // (the armpit goes half of the way with the tip of the shoulder)
+    axilla: above(AIST_UP.axilla) + 0.5 * k.square,
     bust: above(AIST_UP.bust),
     underbust: above(AIST_UP.underbust),
   };
 }
 /** landmark heights of this figure above the waist */
 export const UP = upper(KNOBS);
-/** the same landmarks on the default figure: the shape tables are written in these */
+/** how much taller she stands in her shoes, metres (what Balance finds from the foot and the shoe: tests/wear.test.ts holds this to it) */
+export const SHOD = 0.055;
+/** the same landmarks on the figure the tables are drawn on (DRAWN): the shape tables are written in these */
 export const H0 = heights(D);
+
+/**
+ * The arch of the back (the knob `arch`). The tables have a trunk that stands plumb over the pelvis. One that
+ * is carried back leaves it where the loins begin (where the trunk passes from sdf.ts to upperShape.ts) and
+ * leans back from there by so many degrees up to the root of the neck; neck and head stand upright on that,
+ * as far back as its top. Both ends are eased, over the first and the second of `soft`: the loins bend over a
+ * hand's breadth, not in one place (and cloth that lies on them has no line across it there).
+ */
+const ARCH = { from: H.top + 0.004, to: UP.neckSide - 0.020, soft: [0.10, 0.04], tan: Math.tan((KNOBS.arch * Math.PI) / 180) };
+/** how far back of where the tables have it the trunk stands at a height at rest, metres */
+export function archAt(y: number): number {
+  if (ARCH.tan === 0 || y <= ARCH.from) return 0;
+  // (the way a slope goes that rises from nothing to one over a width: the half of that width is lost)
+  const up = (y0: number, w: number) => { const t = (y - y0) / w; return t <= 0 ? 0 : t < 1 ? w * t * t * t * (1 - t / 2) : y - y0 - w / 2; };
+  return ARCH.tan * (up(ARCH.from, ARCH.soft[0]) - up(ARCH.to - ARCH.soft[1], ARCH.soft[1]));
+}
+/** and above the root of the neck */
+export const ARCH_TOP = archAt(9);
+
+/**
+ * The poise of the head (the knob `poise`). The tables have a head that is carried well before the shoulders, on a
+ * neck that leans forward, as one stands at ease. Held further back, it goes as a whole from 10 mm under the chin up,
+ * and the neck stands the straighter under it: its root, where it meets the shoulders at the side, goes three fifths of
+ * the way with the head, the slope of the shoulders under that less and less, and from a third of the way up between
+ * their tips and the neck down nothing does (the pit of the throat and the collarbones stay). As with the arch, every
+ * level section only goes back as a whole: no breadth, depth or girth is another for it. The front of the throat under
+ * the jaw is of the head's mesh and goes this way with the neck, not with the head (headShape.ts, HEAD.before).
+ * [height, how much of the way]: the heights are those of the sections of the neck in upperShape.ts.
+ */
+const POISE = ((): number[][] => {
+  const tips = UP.acromion - KNOBS.square, root = UP.neckSide, up = (t: number) => tips + t * (root - tips);
+  return [[up(0.3), 0], [up(0.55), 0.15], [up(0.77), 0.35], [root, 0.6], [UP.chin - 0.0105 * (KNOBS.stature / 1.578) * KNOBS.head, 1]];
+})();
+/** how far back of where it is at ease a height of the figure is carried by the poise of the head at rest, metres */
+export function poiseAt(y: number): number {
+  const P = POISE, n = P.length - 1;
+  if (KNOBS.poise === 0 || y <= P[0][0]) return 0;
+  if (y >= P[n][0]) return KNOBS.poise;
+  let i = 0;
+  while (P[i + 1][0] < y) i++;
+  // (a smooth way through them that is level at both ends)
+  const slope = (k: number) => (k === 0 || k === n ? 0 : (P[k + 1][1] - P[k - 1][1]) / (P[k + 1][0] - P[k - 1][0]));
+  const h = P[i + 1][0] - P[i][0], t = (y - P[i][0]) / h, t2 = t * t, t3 = t2 * t;
+  return KNOBS.poise * ((2 * t3 - 3 * t2 + 1) * P[i][1] + (t3 - 2 * t2 + t) * h * slope(i) + (-2 * t3 + 3 * t2) * P[i + 1][1] + (t3 - t2) * h * slope(i + 1));
+}
+/** how far back of where the tables have it the figure above the waist stands at a height at rest: by the arch of its back and by the poise of its head */
+export const backAt = (y: number): number => archAt(y) + poiseAt(y);
+/** and from under the chin up: the head as a whole */
+export const BACK_TOP = ARCH_TOP + KNOBS.poise;
 
 const ANCHORS: (keyof typeof H)[] = ['floor', 'ankleJoint', 'legMin', 'calf', 'belowKnee', 'patella', 'midThigh', 'thighGirth', 'crotch', 'hipWidest', 'buttock', 'abdomen', 'navel', 'waist', 'top'];
 /**
- * Height on this figure of a height written for the default figure. Between two landmarks it
+ * Height on this figure of a height written for the drawn figure. Between two landmarks it
  * is linear; the shape tables are splined afterwards, so the outlines stay smooth.
  */
 export function ry(y0: number): number {
@@ -186,15 +269,34 @@ const BUILT = KNOBS.build;
 export const built = (base: number, slim: number) => base + (slim - base) * BUILT;
 /** waist over hips of the shape tables as the build leaves them */
 const WHR0 = built(0.707, 0.725);
-/** factor on the waist, on top of SLIM */
-export const WAIST = KNOBS.whr / WHR0;
+/**
+ * The hips knob acts on the pelvis: wholly from under the widest point of the hips to over the
+ * buttocks, and not at all below the middle of the thigh or above the navel. Its share at a height
+ * of the drawn figure.
+ */
+export function hipShare(y0: number): number {
+  const e = (t: number) => { const u = Math.min(1, Math.max(0, t)); return u * u * (3 - 2 * u); };
+  return y0 < 0.8 ? e((y0 - 0.66) / 0.14) : e((1.0 - y0) / 0.125);
+}
+/** what the hips knob does to a breadth at a height of the drawn figure */
+export const hipsX = (y0: number) => 1 + (KNOBS.hips - 1) * hipShare(y0);
+/**
+ * And to how far the back of the hips stands behind their widest place. Wider hips on a slim waist are a
+ * fuller seat, not a fuller belly: what lies before the widest place is left alone.
+ */
+export const hipsBack = (y0: number) => 1 + 2.2 * (KNOBS.hips - 1) * hipShare(y0);
+/** so to a depth there, of which this much lies behind the widest place; and to a girth */
+const hipsZ = (y0: number, behind = 0.55) => 1 + behind * (hipsBack(y0) - 1);
+const hipsG = (y0: number) => (hipsX(y0) + hipsZ(y0)) / 2;
+/** factor on the waist, on top of SLIM: the knob is the waist over the hips as they are */
+export const WAIST = (KNOBS.whr * hipsG(0.81)) / WHR0;
 /**
  * The slim build. The shape tables of sdf.ts are drawn to the means of the database; a slim
  * young woman is not that figure made smaller. Size Korea's scans sorted by body mass index
  * (Lim & Park 2011: women of 20 to 39, the group under 18.5 against the group from 18.5 to 23)
  * lose far more depth than breadth: at the hips 9 % against 3.5 %, at the waist 12 % against
  * 7 %. Brought to this figure's height, the slim group is what the rows below take the tables
- * to: [height on the default figure, breadth, depth, where across the leg the breadth is taken
+ * to: [height on the drawn figure, breadth, depth, where across the leg the breadth is taken
  * off about (0 its inner outline, 0.5 its middle)]. The thighs give more on the outside than
  * between them, the waist is a little wider than the tables' and shallower, and the belly and the
  * flanks under it come in the most. docs/optimization-plan.md has the numbers.
@@ -220,16 +322,17 @@ const BUILD: number[][] = [
   [1.057, 1.03, 0.975, 0.5], // waist
   [1.112, 1, 0.98, 0.5],
 ];
-/** the build at a height of the default figure: factor on breadth, on depth, and the line across the leg the breadth is taken about */
-export function buildAt(y0: number): { x: number; z: number; pin: number } {
+/** the build at a height of the drawn figure: factor on breadth, on depth before the widest place and behind it, and the line across the leg the breadth is taken about */
+export function buildAt(y0: number): { x: number; z: number; back: number; pin: number } {
   const B = BUILD, n = B.length;
   let i = 1;
   while (i < n - 1 && B[i][0] < y0) i++;
   const a = B[i - 1], b = B[i], t = Math.min(1, Math.max(0, (y0 - a[0]) / (b[0] - a[0])));
-  return { x: built(1, a[1] + (b[1] - a[1]) * t), z: built(1, a[2] + (b[2] - a[2]) * t), pin: a[3] + (b[3] - a[3]) * t };
+  const z = built(1, a[2] + (b[2] - a[2]) * t);
+  return { x: built(1, a[1] + (b[1] - a[1]) * t) * hipsX(y0), z, back: z * hipsBack(y0), pin: a[3] + (b[3] - a[3]) * t };
 }
 /**
- * The waist knob acts around the waist only. Its share at a height of the default figure:
+ * The waist knob acts around the waist only. Its share at a height of the drawn figure:
  * 1 at the waist, next to nothing at the fullest point of the belly.
  */
 export const waistShare = (y0: number) => Math.exp(-(((y0 - H0.waist) / 0.075) ** 2));
@@ -284,7 +387,8 @@ const bT = (label: string, mm: number, f = SLIM): Target => ({ label, value: (mm
 /** what the finished shape has to measure, keyed like the report of src/dev/measure.ts */
 export const TARGETS: Record<string, Target> = {
   waistH: hT('最小腰围处高度', H.waist),
-  abdomenH: hT('腹部最突点高度', H.abdomen),
+  // (a flat belly has no one fullest place: its front changes by a third of a millimetre over three centimetres, and the narrower the waist, the lower the place is found)
+  abdomenH: { ...hT('腹部最突点高度', H.abdomen), tol: 0.02 },
   buttockH: hT('臀突点高度', H.buttock),
   hipWidestH: { ...hT('臀部最宽处高度', H.hipWidest), tol: 0.03 },
   crotchH: hT('裆高', H.crotch),
@@ -294,16 +398,16 @@ export const TARGETS: Record<string, Target> = {
   malleolusInH: { ...hT('内踝高度', H.malleolusIn), tol: 0.04 },
   malleolusOutH: { ...hT('外踝高度', H.malleolusOut), tol: 0.04 },
 
-  hipBreadth: bT('臀宽', built(338, 332)),
-  hipDepth: bT('臀厚', built(215, 205)),
-  hipGirth: gT('臀围', built(905, 880)),
+  hipBreadth: bT('臀宽', built(338, 332), SLIM * hipsX(H0.hipWidest)),
+  hipDepth: bT('臀厚', built(215, 205), SLIM * hipsZ(H0.buttock, 0.59)),
+  hipGirth: gT('臀围', built(905, 880), SLIM * hipsG(H0.hipWidest)),
   waistBreadth: bT('腰宽', built(228, 235), SLIM * WAIST),
   waistDepth: bT('腰厚', built(166, 162), SLIM * WAIST),
   waistGirth: gT('腰围', built(640, 643), SLIM * WAIST),
-  abdomenGirth: gT('腹围', built(780, 756), SLIM * (1 + (WAIST - 1) * waistShare(H0.abdomen))),
-  thighBreadth: bT('大腿宽', built(164, 156)),
-  thighDepth: bT('大腿厚', built(172, 162)),
-  thighGirth: gT('大腿围', built(530, 500)),
+  abdomenGirth: gT('腹围', built(780, 756), SLIM * (1 + (WAIST - 1) * waistShare(H0.abdomen)) * hipsG(H0.abdomen)),
+  thighBreadth: bT('大腿宽', built(164, 156), SLIM * hipsX(H0.thighGirth)),
+  thighDepth: bT('大腿厚', built(172, 162), SLIM * hipsZ(H0.thighGirth)),
+  thighGirth: gT('大腿围', built(530, 500), SLIM * hipsG(H0.thighGirth)),
   midThighGirth: { ...gT('大腿中部围', built(467, 441)), tol: 0.05 },
   kneeBreadth: bT('膝宽', built(108, 104)),
   kneeDepth: bT('膝厚', built(114, 110)),

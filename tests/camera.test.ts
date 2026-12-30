@@ -4,7 +4,7 @@
 
 import * as THREE from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { UP } from '../src/body/figure';
+import { SHOD, UP } from '../src/body/figure';
 import { HOME, OrbitCam } from '../src/interact/camera';
 import { Pointer, type PointerHooks } from '../src/interact/pointer';
 import type { RayPart } from '../src/render/rayTree';
@@ -27,13 +27,14 @@ describe('camera', () => {
   it('opens on all of her, from the top of the head to the toes, and from the height of her neck', () => {
     const { eye } = look(HOME.y, HOME.dist, HOME.pol), at = (y: number, z: number) => new THREE.Vector3(0, y, z).project(eye).y;
     // (from the middle of the picture up and down: 1 is its edge)
-    expect(at(UP.vertex, 0)).toBeGreaterThan(0.80);
-    expect(at(UP.vertex, 0)).toBeLessThan(0.93);
+    // (she stands in her shoes: SHOD higher than the figure at rest)
+    expect(at(UP.vertex + SHOD, 0)).toBeGreaterThan(0.80);
+    expect(at(UP.vertex + SHOD, 0)).toBeLessThan(0.93);
     expect(at(0, 0.12)).toBeLessThan(-0.80);
     expect(at(0, 0.12)).toBeGreaterThan(-0.97);
     // (from lower down her face is seen from below, from higher up it is foreshortened)
-    expect(eye.position.y).toBeGreaterThan(UP.acromion);
-    expect(eye.position.y).toBeLessThan(UP.chin);
+    expect(eye.position.y).toBeGreaterThan(UP.acromion + SHOD);
+    expect(eye.position.y).toBeLessThan(UP.chin + SHOD);
   });
   it('close to the head it stands back and shows as much as the wide lens would from nearer by', () => {
     for (const dist of [0.42, 0.62, 0.9, 1.4]) {
@@ -56,15 +57,15 @@ const v3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 /** her middle, which the opening view looks at */
 const MIDDLE = v3(0, HOME.y, 0);
 /** places on her as she stands */
-const FACE = v3(0, 1.53, 0.095), HAND = v3(0.225, 0.78, 0.12);
-const STANDING = { face: FACE, crown: v3(0, 1.655, 0.02), ear: v3(-0.075, 1.53, 0), shoulder: v3(0.17, 1.35, 0), chest: v3(0.05, 1.2, 0.12), hand: HAND, hip: v3(-0.15, 0.82, 0.05), knee: v3(0.065, 0.45, 0.05), toes: v3(0.07, 0.02, 0.14), hair: v3(0.03, 1.4, -0.14) };
+const EYES = UP.chin + 0.095, FACE = v3(0, EYES, 0.095), HAND = v3(0.225, 0.78, 0.12);
+const STANDING = { face: FACE, crown: v3(0, UP.vertex - 0.008, 0.02), ear: v3(-0.075, EYES, 0), shoulder: v3(0.17, UP.acromion - 0.002, 0), chest: v3(0.05, UP.bust - 0.006, 0.12), hand: HAND, hip: v3(-0.15, 0.82, 0.05), knee: v3(0.065, 0.45, 0.05), toes: v3(0.07, 0.02, 0.14), hair: v3(0.03, 1.4, -0.14) };
 /** and on a foot that has been lifted, before her, beside her and behind her */
 const LIFTED = { before: v3(0.08, 0.75, 0.85), beside: v3(0.7, 0.7, 0.1), behind: v3(0.08, 0.55, -0.55) };
 const views = [[0, HOME.pol], [0.9, 1.1], [Math.PI, 1.75], [-2.2, 1.3]];
-/** a notch of the wheel; so many of them lead from the opening view to the nearest and back again */
-const NOTCH = Math.exp(0.12), ALL = 18;
 /** no nearer and no further off than this */
 const NEAR = 0.42, FAR = 4.6;
+/** a notch of the wheel; so many of them lead from the opening view to the nearest and back again (18 on the figure of the database: the taller she is, the further off it opens) */
+const NOTCH = Math.exp(0.12), ALL = Math.ceil(Math.log(HOME.dist / NEAR) / 0.12);
 
 /** the opening view in a picture of this shape, seen from so far round and so high up */
 function opening(aspect = 1.6, az = 0, pol = HOME.pol) {
@@ -79,6 +80,79 @@ function opening(aspect = 1.6, az = 0, pol = HOME.pol) {
     rest: () => { for (let i = 0; i < 4; i++) cam.update(1); },
   };
 }
+
+describe('held up off the floor', () => {
+  it('she stays where she was in the picture, and what is pointed at on her comes nearer as it does when she stands', () => {
+    const lift = 0.15;
+    for (const [y, dist] of [[HOME.y, HOME.dist], [UP.chin + 0.09, 0.62], [0.5, 1.2]]) {
+      const a = look(y, dist, HOME.pol), b = look(y, dist, HOME.pol);
+      b.cam.lift = lift;
+      expect(b.cam.update(1)).toBe(true);
+      b.eye.updateMatrixWorld();
+      // a place on her, as she stands and as she hangs, is seen at the same place
+      for (const p of [[0, UP.vertex, 0], [0.2, 0.9, 0.05], [-0.1, 0.1, 0.1]]) {
+        const stands = new THREE.Vector3(p[0], p[1], p[2]).project(a.eye), hangs = new THREE.Vector3(p[0], p[1] + lift, p[2]).project(b.eye);
+        expect(hangs.x).toBeCloseTo(stands.x, 9);
+        expect(hangs.y).toBeCloseTo(stands.y, 9);
+      }
+      expect(b.eye.fov).toBeCloseTo(a.eye.fov, 9);
+      // and nothing more comes of it once it is there
+      expect(b.cam.update(1)).toBe(false);
+      // pointing at her knee and coming nearer leaves the same of her in the picture either way
+      a.cam.zoom(0.7, new THREE.Vector3(0.09, 0.48, 0.03));
+      b.cam.zoom(0.7, new THREE.Vector3(0.09, 0.48 + lift, 0.03));
+      for (let i = 0; i < 200; i++) { a.cam.update(1 / 60); b.cam.update(1 / 60); }
+      expect(b.cam.target.x).toBeCloseTo(a.cam.target.x, 9);
+      expect(b.cam.target.y).toBeCloseTo(a.cam.target.y, 9);
+      expect(b.cam.target.z).toBeCloseTo(a.cam.target.z, 9);
+      expect(b.eye.position.y).toBeCloseTo(a.eye.position.y + lift, 9);
+    }
+  });
+});
+
+describe('let go wholly, lying where she fell', () => {
+  it('she is looked at where she lies, from above the floor, and pointing at her there brings that nearer', () => {
+    const sunk = -1.0, aside = [0.4, -0.3];
+    for (const [y, dist] of [[HOME.y, HOME.dist], [UP.chin + 0.09, 0.62], [0.2, 1.2]]) {
+      const b = look(y, dist, HOME.pol);
+      b.cam.lift = sunk; b.cam.aside[0] = aside[0]; b.cam.aside[1] = aside[1];
+      expect(b.cam.update(1)).toBe(true);
+      b.eye.updateMatrixWorld();
+      // what is in the middle of the picture is down by the floor, over where she has gone: no higher than a body lies
+      const mid = new THREE.Vector3(0, 0, -1).unproject(b.eye), far = new THREE.Vector3(0, 0, 1).unproject(b.eye), t = (b.eye.position.y - 0.1) / (b.eye.position.y - far.y);
+      const at = b.eye.position.clone().lerp(far, t);
+      expect(mid.distanceTo(b.eye.position)).toBeGreaterThan(0);
+      expect(b.eye.position.y).toBeGreaterThan(0.25);
+      // (the line of sight comes down to the height of a body that lies within reach of where she is)
+      expect(Math.hypot(at.x - aside[0], at.z - aside[1])).toBeLessThan(0.45);
+      expect(b.cam.update(1)).toBe(false);
+      // pointing at a place on her and coming nearer keeps what is looked at by her
+      b.cam.zoom(0.7, new THREE.Vector3(aside[0] + 0.1, 0.08, aside[1]));
+      for (let i = 0; i < 200; i++) b.cam.update(1 / 60);
+      b.eye.updateMatrixWorld();
+      const seen = new THREE.Vector3(aside[0] + 0.1, 0.08, aside[1]).project(b.eye);
+      expect(Math.abs(seen.x)).toBeLessThan(1);
+      expect(Math.abs(seen.y)).toBeLessThan(1);
+    }
+  });
+
+  it('and as she sinks the picture goes over to that without a jump', () => {
+    const b = look(HOME.y, HOME.dist, HOME.pol);
+    let last = b.eye.position.clone(), jump = 0;
+    for (let k = 0; k <= 100; k++) {
+      b.cam.lift = -k / 100; b.cam.aside[0] = 0.3 * k / 100;
+      b.cam.update(1 / 60);
+      jump = Math.max(jump, b.eye.position.distanceTo(last));
+      last = b.eye.position.clone();
+    }
+    expect(jump).toBeLessThan(0.03);
+    // back on her feet, it is where it was
+    b.cam.lift = 0; b.cam.aside[0] = 0;
+    b.cam.update(1 / 60);
+    const a = look(HOME.y, HOME.dist, HOME.pol);
+    expect(b.eye.position.distanceTo(a.eye.position)).toBeLessThan(1e-9);
+  });
+});
 
 describe('coming nearer to what is pointed at', () => {
   it('goes from the opening view straight to the face, which stays under the pointer, and over to the long lens without a jump', () => {
@@ -265,7 +339,7 @@ function page(W: number, H: number) {
     getBoundingClientRect: () => ({ left: 0, top: 0, width: W, height: H }),
     setPointerCapture() {}, releasePointerCapture() {}, hasPointerCapture: () => false,
   } as unknown as HTMLCanvasElement;
-  const parts = [box(v3(0, 1.53, 0), 0.07, 0.11, 0.09), box(v3(0.21, 0.76, 0.08), 0.02, 0.08, 0.04)];
+  const parts = [box(v3(0, EYES, 0), 0.07, 0.11, 0.09), box(v3(0.21, 0.76, 0.08), 0.02, 0.08, 0.04)];
   let looked = 0;
   const hooks: PointerHooks = { firstGesture() {}, beforeGrab() {}, afterGrab() {}, cursor() {}, touch() {}, letGo() {}, over() {}, figure: () => { looked++; return parts; } };
   // (there is nothing to take hold of here: every finger turns the view)
@@ -284,7 +358,7 @@ function page(W: number, H: number) {
 }
 
 describe('the wheel and two fingers', () => {
-  const NOSE = v3(0, 1.53, 0.09), KNUCKLE = v3(0.21, 0.76, 0.12);
+  const NOSE = v3(0, EYES, 0.09), KNUCKLE = v3(0.21, 0.76, 0.12);
   afterEach(() => { vi.restoreAllMocks(); });
 
   it('the wheel brings what is under the pointer nearer, in one go or with rests between, and all of her back', () => {
@@ -297,8 +371,10 @@ describe('the wheel and two fingers', () => {
       expect(cam.target.distanceTo(p)).toBeLessThan(0.1);
       for (let i = 0; i < ALL; i++) { wheel(x, y, 100); rest(); now += pause; }
       expect(cam.target.distanceTo(MIDDLE)).toBeLessThan(1e-9);
-      const [u, v] = px(p);
-      expect(Math.hypot(u - x, v - y)).toBeLessThan(5);
+      // (whole notches take her back to where she opened, or a part of a notch further: the picture is as much smaller then, about its middle)
+      const [u, v] = px(p), k = HOME.dist / cam.dist;
+      expect(k).toBeGreaterThan(1 / NOTCH);
+      expect(Math.hypot(u - 700 - (x - 700) * k, v - 450 - (y - 450) * k)).toBeLessThan(5);
     }
   });
 

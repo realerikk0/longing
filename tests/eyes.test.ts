@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { faceFront, headHalf, headMesh } from '../src/body/headModel';
-import { BROW_ENDS, FACE, HEAD, browAt, lidEdges } from '../src/body/headShape';
+import { BROW_ENDS, FACE, HEAD, LASH_UNDER, browAt, lidEdges, lidRims, lowerLashRoot } from '../src/body/headShape';
 import { Skeleton } from '../src/body/skeleton';
 import { UB, UpperRig } from '../src/body/upperBody';
 import { Eyes, eyeFront, lidAt, turnTo } from '../src/render/eyes';
@@ -31,16 +31,21 @@ describe('lids', () => {
     return [y + r * Math.sin(a), cz + r * Math.cos(a)];
   };
   it('open as wide as eyes do', () => {
-    // (27 to 31 mm long and 10 to 12 high on young East Asian women: AIST 1991-92; hers are a little lidded)
-    expect(l.to - l.from).toBeGreaterThan(0.027);
+    // (27 to 31 mm long and 10 to 12 high on young East Asian women: AIST 1991-92. Hers are those of the pictures she
+    // is made after, rounder than that: 27 long and 12 high between the edges where the lashes stand)
+    expect(l.to - l.from).toBeGreaterThan(0.0265);
     expect(l.to - l.from).toBeLessThan(0.0315);
     const high = Math.max(...xs.map((x) => l.up(x).y - l.down(x).y));
-    expect(high).toBeGreaterThan(0.0095);
-    expect(high).toBeLessThan(0.0115);
-    // the upper one covers the top of the iris by about two millimetres, the lower one touches it below
+    expect(high).toBeGreaterThan(0.0110);
+    expect(high).toBeLessThan(0.0125);
+    // The upper one covers the top of the iris by two to three millimetres, and the lower one touches it below: where
+    // its rim lies on the ball, a millimetre and a half over the edge with the lashes.
     expect(FACE.eye[1] + FACE.iris - l.up(cx).y).toBeGreaterThan(0.001);
     expect(FACE.eye[1] + FACE.iris - l.up(cx).y).toBeLessThan(0.003);
-    expect(Math.abs(FACE.eye[1] - FACE.iris - l.down(cx).y)).toBeLessThan(0.0012);
+    const rim = lidRims().low.reduce((a, b) => (Math.abs(b[0] - cx) < Math.abs(a[0] - cx) ? b : a));
+    expect(Math.abs(FACE.eye[1] - FACE.iris - rim[1])).toBeLessThan(0.0006);
+    expect(rim[1] - l.down(cx).y).toBeGreaterThan(0.0008);
+    expect(rim[1] - l.down(cx).y).toBeLessThan(0.0020);
   });
   it('shut all the way: the upper edge comes down onto the lower one', () => {
     for (const x of xs) {
@@ -58,11 +63,11 @@ describe('lids', () => {
     // how far over the edge of the lid the top of the iris stands when the eye looks so far up, over the round of the ball (radians)
     const covered = (up: number) => { const [y, z] = edge(cx, lidAt(up, 0)); return Math.asin(FACE.iris / FACE.eyeRad) + up - Math.atan2(y - cy, z - cz); };
     // (Who looks up from under lids that stay where they are has the pupil half covered: it begins
-    // 3.85 mm under the top of the iris. Who looks down stares: white shows over the iris. And the
-    // opening does not get narrower than three quarters of what it is.)
+    // 4.4 mm under the top of the iris, which is 13.6 across, and the lid stays 0.4 mm clear of it. Who looks
+    // down stares: white shows over the iris. And the opening does not get narrower than three quarters of what it is.)
     for (const up of [-0.26, -0.13, 0.13, 0.26]) {
       expect(covered(up) * FACE.eyeRad, `${up}`).toBeGreaterThan(0.0002);
-      expect(covered(up) * FACE.eyeRad, `${up}`).toBeLessThan(0.0036);
+      expect(covered(up) * FACE.eyeRad, `${up}`).toBeLessThan(0.0042);
       expect(edge(cx, lidAt(up, 0))[0] - l.down(cx).y, `${up}`).toBeGreaterThan(0.75 * (l.up(cx).y - l.down(cx).y));
     }
     expect(lidAt(0, 0)).toBeCloseTo(0, 9);
@@ -109,11 +114,13 @@ describe('the surface of the eye', () => {
   it('is told how far the lids are without a jump from one point to the next', () => {
     // (The shade that the lids lay on the white follows these numbers. Between two points a distance
     // cannot change by more than the way from one to the other; where it does, a hard edge is seen across the white.
-    // What lies behind the lids, or in the corners closer than the first lash, is left out: nobody sees it.)
+    // What lies behind the lids, or in the corners closer than the first lash, is left out: nobody sees it. Outward
+    // that is all from where the lids come together, 12.4 mm from the middle of the eye.)
     let seen = 0;
+    const corner = lidEdges().to * 1000;
     for (let i = 0; i < U; i++) for (let j = 0; j < V; j++) {
       const v = i * (V + 1) + j;
-      if (place(v)[0] < 19.5 || place(v)[0] > 46.5) continue;
+      if (place(v)[0] < 19.5 || place(v)[0] > corner) continue;
       for (const w of [v + 1, v + V + 1]) {
         if (Math.min(at[v * 4], at[v * 4 + 1], at[w * 4], at[w * 4 + 1]) < -1) continue;
         for (const k of [0, 1]) expect(Math.abs(at[v * 4 + k] - at[w * 4 + k]), `${place(v).map((c) => c.toFixed(1))}, ${k ? 'lower' : 'upper'} lid`).toBeLessThan(apart(v, w) + 0.3);
@@ -128,8 +135,9 @@ describe('lashes and brows', () => {
   const upper = lashHairs(false), lower = lashHairs(true), brows = browHairs(), l = lidEdges();
   const at = (p: number[]) => [p[0] / S + cx, p[1] / S + cy, p[2] / S + cz], root = (h: { p: number[][] }) => at(h.p[0]), tip = (h: { p: number[][] }) => at(h.p[h.p.length - 1]);
   const long = (h: { p: number[][] }) => h.p.slice(1).reduce((s, p, i) => s + Math.hypot(p[0] - h.p[i][0], p[1] - h.p[i][1], p[2] - h.p[i][2]), 0) / S;
-  it('are at most three thousand hairs, each of which runs out to nothing', () => {
-    expect(2 * (upper.length + lower.length) + brows.length).toBeLessThan(3000);
+  it('are at most four and a half thousand hairs, each of which runs out to nothing', () => {
+    // (two thirds of them the brows, which are hairs more than powder: 2651, and 694 lashes to an eye)
+    expect(2 * (upper.length + lower.length) + brows.length).toBeLessThan(4500);
     for (const h of [upper, lower, brows]) {
       const wide = hairGeometry(h).getAttribute('aAt'), K = h[0].p.length * 2;
       for (let v = 0; v < wide.count; v++) {
@@ -139,11 +147,22 @@ describe('lashes and brows', () => {
       }
     }
   });
-  it('the lashes stand on the edges of the lids', () => {
-    for (const [hairs, edge] of [[upper, l.up], [lower, l.down]] as const) for (const h of hairs) {
-      const r = root(h), e = edge(r[0]);
-      expect(Math.hypot(r[1] - e.y, r[2] - e.z)).toBeLessThan(0.0004);
+  it('the lashes stand on the lids: the upper ones on its edge, the lower ones on the rim, a little under the eye', () => {
+    for (const h of upper) { const r = root(h), e = l.up(r[0]); expect(Math.hypot(r[1] - e.y, r[2] - e.z)).toBeLessThan(0.0004); }
+    // (The lower ones stand where lowerLashRoot says: on the rim, never under its edge, and so that LASH_UNDER of it is
+    // left to see between them and the eye. Where the rim is no higher than that, toward the outer corner, on the edge.
+    // On the edge all along they stood 1.2 to 1.5 mm under the eye, a pale band between it and them.)
+    const low = lidRims().low;
+    const rim = (x: number) => { let i = 0; while (i < low.length - 2 && low[i + 1][0] < x) i++; return low[i][1] + (low[i + 1][1] - low[i][1]) * Math.min(1, Math.max(0, (x - low[i][0]) / (low[i + 1][0] - low[i][0]))); };
+    let raised = 0;
+    for (const h of lower) {
+      const r = root(h), e = l.down(r[0]), w = lowerLashRoot(r[0]), top = rim(r[0]);
+      expect(Math.hypot(r[1] - w.y, r[2] - w.z)).toBeLessThan(0.00005);
+      expect(w.up).toBeGreaterThanOrEqual(0);
+      expect(Math.abs(top - r[1] - Math.min(LASH_UNDER, top - e.y))).toBeLessThan(0.00006);
+      if (w.up > 0.0002) raised++;
     }
+    expect(raised).toBeGreaterThan(0.6 * lower.length);
   });
   it('those of the upper lid are short inward and long outward, and rise as they go out from it', () => {
     const part = (a: number, b: number) => upper.filter((h) => { const u = (root(h)[0] - l.from) / (l.to - l.from); return u >= a && u < b; });
@@ -196,21 +215,41 @@ describe('lashes and brows', () => {
     }
     for (const h of [...lower, ...brows]) expect(h.lid).toBeUndefined();
   });
-  it('the lower lid has a few, short, on its outer half', () => {
-    expect(lower.length).toBeLessThan(40);
-    for (const h of lower) { expect(long(h)).toBeLessThan(0.003); expect(root(h)[0]).toBeGreaterThan(0.030); }
+  it('the lower lid has fine short ones, one by one, from 4.5 mm outward of the inner corner on', () => {
+    // (as on the pictures she is made after: seen all along the lid, with mascara on them, two thirds as long as the
+    // upper ones, and hanging, each its own way along the lid: from before two thirds of their length is seen under
+    // it. Standing out toward who looks, all alike, they were a row of stitches along the rim.)
+    expect(lower.length).toBeGreaterThan(44);
+    expect(lower.length).toBeLessThan(90);
+    for (const h of lower) { expect(long(h)).toBeLessThan(0.0036); expect(root(h)[0]).toBeGreaterThan(l.from + 0.004); }
+    expect(mean(lower.map(long))).toBeLessThan(0.75 * mean(upper.map(long)));
+    expect(mean(lower.map(long))).toBeGreaterThan(0.5 * mean(upper.map(long)));
+    const down = lower.map((h) => (h.p[0][1] - h.p[h.p.length - 1][1]) / S), aside = lower.map((h) => (h.p[h.p.length - 1][0] - h.p[0][0]) / S);
+    expect(mean(down)).toBeGreaterThan(0.62 * mean(lower.map(long)));
+    // (their tips hang to either side of their roots, further toward the outer end)
+    expect(Math.min(...aside)).toBeLessThan(-0.0004);
+    expect(Math.max(...aside)).toBeGreaterThan(0.0012);
   });
-  it('the hairs of the brows are fine, and few where a brow begins', () => {
-    for (const h of brows) { expect(h.wide / S).toBeGreaterThan(0.000025); expect(h.wide / S).toBeLessThan(0.000075); }
-    // (so many to a millimetre of the brow's length: over its first eighth and over its middle)
+  it('the hairs of the brows are fine, and fewer where a brow begins', () => {
+    // (a hair of the brow is 0.04 to 0.09 mm across)
+    for (const h of brows) { expect(h.wide / S).toBeGreaterThan(0.000030); expect(h.wide / S).toBeLessThan(0.000090); }
+    // (So many to a millimetre of the brow's length: over its first eighth, its second and its middle. On the pictures
+    // she is made after a brow begins 10.5 mm from the middle of the face with few hairs, a third as many as in its
+    // middle, and is full from 16 mm on, where the first ones began: three quarters as many there.)
     const long_ = BROW_ENDS[1] - BROW_ENDS[0], many = (a: number, b: number) => brows.filter((h) => { const t = (Math.abs(h.p[0][0]) / S - BROW_ENDS[0]) / long_; return t >= a && t < b; }).length / (b - a);
-    expect(many(0, 0.125)).toBeLessThan(0.6 * many(0.3, 0.6));
+    expect(many(0, 0.125)).toBeLessThan(0.5 * many(0.3, 0.6));
+    expect(many(0, 0.125)).toBeGreaterThan(0.25 * many(0.3, 0.6));
+    expect(many(0.125, 0.25)).toBeLessThan(0.85 * many(0.3, 0.6));
+    expect(many(0.125, 0.25)).toBeGreaterThan(0.6 * many(0.3, 0.6));
   });
   it('the brows are where they are meant to be, and lie on the skin', () => {
-    // the middle line in millimetres over the chin: 120.5 at 17 mm from the middle of the face, 123.2 at 35, 122.7 at 45
-    for (const [x, y] of [[17, 120.5], [25, 122], [35, 123.2], [45, 122.7], [55, 119.5]]) expect(Math.abs(browAt(x / 1000).y * 1000 - y)).toBeLessThan(1.4);
-    expect(2 * browAt(0.0335).half).toBeGreaterThan(0.005);
-    expect(2 * browAt(0.0335).half).toBeLessThan(0.0065);
+    // The middle line in millimetres over the chin: 116.1 at 17 mm from the middle of the face, 119.3 at 35, 119.4 at 45,
+    // 117.8 at 53. (Straight brows that lie low over the eyes, as on the pictures she is made after: 4 mm lower than the
+    // first ones. They rise by 3 mm to above the outer half of the eye and come down over their last centimetre: on those
+    // pictures the line lies within 0.3 mm of this from 16 to 44 mm out. And 6.5 mm broad over the eye, 6.0 to 6.5 there.)
+    for (const [x, y] of [[17, 116.1], [25, 118.0], [35, 119.3], [45, 119.4], [53, 117.8]]) expect(Math.abs(browAt(x / 1000).y * 1000 - y)).toBeLessThan(0.5);
+    expect(2 * browAt(0.0335).half).toBeGreaterThan(0.0055);
+    expect(2 * browAt(0.0335).half).toBeLessThan(0.0070);
     for (const h of brows) for (const q of h.p) {
       const x = Math.abs(q[0]) / S, y = (q[1] - HEAD.y0) / S, z = (q[2] - HEAD.z0) / S;
       expect(x).toBeGreaterThan(BROW_ENDS[0] - 0.004);
@@ -269,8 +308,8 @@ describe('who looks down at her', () => {
       }).sort((p, q) => p - q);
       expect(under[under.length >> 1], `half of them, from ${from} degrees`).toBeGreaterThan(least);
       expect(under[Math.floor(under.length / 10)], `nine in ten, from ${from} degrees`).toBeGreaterThan(0.8);
-      // (but they do not hang over the eye: its opening is some 10 mm high)
-      expect(under[Math.floor(under.length * 0.95)]).toBeLessThan(5.5);
+      // (but they do not hang over the eye: its opening is 12 mm high)
+      expect(under[Math.floor(under.length * 0.95)]).toBeLessThan(6.2);
     }
   });
   it('sees the brows go up, more over the inner end of the eye than at their tails, and the skin with them', () => {
@@ -295,6 +334,18 @@ describe('who looks down at her', () => {
       moved++;
     }
     expect(moved).toBeGreaterThan(1000);
+  });
+  it('tells the skin how far the head is from where it stands at rest: in her shoes so much higher', () => {
+    const eyes = new Eyes(), rig = new UpperRig(new Skeleton()), off = eyes.uniforms.uHeadOff.value, far = new THREE.Vector3(0, 1.5, 2);
+    eyes.update(rig, far, 0, false);
+    const was = off.clone();
+    // (as she stands she is where she is at rest, but for the little her head is carried otherwise)
+    expect(was.length()).toBeLessThan(0.03);
+    rig.T[UB.HEAD * 3 + 1] += 0.055;
+    eyes.update(rig, far, 0, false);
+    expect(off.x - was.x).toBeCloseTo(0, 9);
+    expect(off.y - was.y).toBeCloseTo(0.055, 9);
+    expect(off.z - was.z).toBeCloseTo(0, 9);
   });
   it('sees them go there with the eyes, and not at all when these do not look at who looks', () => {
     const eyes = new Eyes(), rig = new UpperRig(new Skeleton()), { uBrows, uBlink } = eyes.uniforms, [y, z] = [HEAD.at(FACE.eye)[1], HEAD.at(FACE.eye)[2]].map((v, k) => v + rig.T[UB.HEAD * 3 + 1 + k]);
@@ -418,7 +469,7 @@ describe('what the shaders draw of it', () => {
   const high = { fromUp: 1, uBlink: lidAt(0.26, 0) };
   it('the paint about the eyes is told how much she is looked at from above', () => {
     const [, y, z] = HEAD.at(FACE.eye).map((v) => v.toFixed(5));
-    expect(paint).toContain(`float fromUp = ${fromAbove(`dot(normalize(cameraPosition - vec3(0.0, ${y}, ${z})), uHeadTurn[1])`)}, held = `);
+    expect(paint).toContain(`float fromUp = ${fromAbove(`dot(normalize(cameraPosition - uHeadOff - vec3(0.0, ${y}, ${z})), uHeadTurn[1])`)}, held = `);
     expect(paint).toContain(', facing = dot(restN, toHer);');
   });
   it('the line on the lid is as fine from above as from before', () => {
@@ -433,7 +484,7 @@ describe('what the shaders draw of it', () => {
       expect(line(on(x, 3.45, high)), `${x} mm outward, at the fold`).toBeLessThan(0.16);
     }
     // (and it is put on)
-    expect(lids).toMatch(/c \*= exp\(-above \* \([^;]*- line \* mix\(vec3\(3\./);
+    expect(lids).toMatch(/c \*= exp\(-above \* \([^;]*- line \* mix\(vec3\(\d\.\d+, /);
     // At the outer end of the eye that is further off it runs out before the lid turns away, and at that of the nearer one it does not.
     for (const lidUp of [1.6, 2.2]) {
       expect(line(on(12, lidUp, { ...high, facing: 0.05 })) / line(on(12, lidUp, { ...high, facing: 0.7 })), `${lidUp} mm up`).toBeLessThan(0.5);
@@ -466,7 +517,7 @@ describe('what the shaders draw of it', () => {
   });
   it('from beside her the stains under the eye go out where the skin turns away, and the cheek next to them gets light', () => {
     // how far the skin is turned away from who looks, round the upright axis: in the head's own frame
-    expect(paint).toMatch(/vec3 toHer = normalize\(cameraPosition - vec3\([^)]*\)\) \* uHeadTurn, restN = normalize\(vRestN\);/);
+    expect(paint).toMatch(/vec3 toHer = normalize\(cameraPosition - uHeadOff - vec3\([^)]*\)\) \* uHeadTurn, restN = normalize\(vRestN\);/);
     expect(paint).toContain('float walked = sign(rp.x) * toHer.x, faces = 1.0, edgeOn = 0.0;');
     const at = paint.search(/if \(walked > [\d.]+ && /), told = paint.slice(at, paint.indexOf('\n  }', at));
     expect(at).toBeGreaterThan(-1);

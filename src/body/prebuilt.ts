@@ -14,6 +14,10 @@ export function made<T>(name: string, make: () => T): T {
   return p;
 }
 
-/** the parts that take long, the longest first */
-export const PARTS = ['hair', 'hair.net', 'top', 'under', 'occluder', 'skin.chest', 'skin.head', 'skin.hands'] as const;
+/**
+ * The parts that take long: the hair and the dress first, which take longest; then the skin, which the page waits
+ * for first (the chest among the first five, which are begun at once: bare to the shoulders it takes longer than
+ * it did under a top with a collar); the sash last, which takes no time.
+ */
+export const PARTS = ['hair', 'hair.net', 'top', 'under', 'skin.chest', 'skin.head', 'skin.hands', 'occluder', 'sash'] as const;
 export type PartName = (typeof PARTS)[number];

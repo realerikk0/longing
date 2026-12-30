@@ -166,6 +166,18 @@ export class Early {
     if (ready.length) this.gl.flush();
   }
 
+  /**
+   * Settled when the driver has compiled half of them, or has been at it for a second: some browsers take many, and
+   * nothing else should wait for that long. (A driver that has kept them since another visit has them at once.)
+   */
+  async half() {
+    const asked = [...new Set(this.trials.flatMap((t) => t.programs))], until = performance.now() + 1000;
+    // (they are done about in the order they were asked for, and to ask after one takes time: so it is one at a time)
+    for (let n = 0; n < asked.length / 2 && !this.gl.isContextLost() && performance.now() < until;) {
+      if (asked[n].isReady()) n++; else await new Promise((ok) => { setTimeout(ok, 4); });
+    }
+  }
+
   /** the page stops for a moment: whatever waits for it has its turn, and the card is given what is ready for it */
   turn(ms = 0): Promise<void> {
     // (whatever may go wrong with a triangle, the page goes on)
