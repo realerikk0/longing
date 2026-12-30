@@ -245,6 +245,8 @@ export class Balance {
     this.heelTo = on ? 1 : 0;
     if (atOnce) this.heeled(this.heelTo);
   }
+  /** The foot is between its two rigid contact shapes. */
+  get changingShoes() { return this.heel !== this.heelTo; }
   /** she is in her shoes, all the way */
   get shod() { return this.heel >= 1; }
   /** how much higher she stands for her shoes now, metres */
@@ -347,7 +349,7 @@ export class Balance {
       wAsk[s] = this.aim ? 1 - smooth(0.004, 0.022, legFK(s, this.aim[s]).ankle[1] - DIM.ANKLE[1]) : w[s];
     }
     const br = this.breathe(dt);
-    const shifting = this.heel !== this.heelTo;
+    const shifting = this.changingShoes;
     if (shifting) this.heeled(clamp(this.heel + Math.sign(this.heelTo - this.heel) * (dt / SHOE_TIME), 0, 1));
     const t = this.clock, L = this.lag;
     this.nerve *= Math.exp(-dt / 1.2);

@@ -106,10 +106,13 @@ const carriage = new Carriage(rig);
 // let go, her limbs hang on her as their weight has them (loose.ts)
 const loose = new Loose(skel, rig, body, balance, pose);
 loose.skirt(SKIRT_SUPPORT, Y_WAIST - LEN);
+// The foot cannot be made rigid halfway through a change of shoes.
+let pendingLoose: Slack = 'off';
 /** she is let go, or stands by herself; whoever asks for the one has asked the other to end */
 function setLoose(mode: Slack) {
   if (mode !== 'off') pose.marching = false;
-  loose.set(mode);
+  pendingLoose = balance.changingShoes ? mode : 'off';
+  if (pendingLoose === 'off') loose.set(mode);
   wake();
 }
 // (what needs none of the parts from the workers is set up while the page would only wait for them)
@@ -477,7 +480,7 @@ function taken() {
   seatWaistband();
   shoes.seat(skel);
   // (they are on her feet once she stands as high as they have her, and off them before she comes down)
-  const shod = shoesOn && balance.shod;
+  const shod = balance.shod && (loose.phase !== 'off' || shoesOn);
   if (shoes.group.visible !== shod) { shoes.group.visible = shod; stage.renderer.shadowMap.needsUpdate = true; }
   if (skirt.attrDirty) {
     skirt.attrDirty = false;
@@ -642,6 +645,8 @@ function setTop(on: boolean) {
 function setShoes(on: boolean) {
   if (on === shoesOn) return;
   shoesOn = on;
+  // Keep the visible shoe and its contacts together until the foot stands again.
+  if (loose.phase !== 'off') return;
   if (!on) { shoes.group.visible = false; stage.renderer.shadowMap.needsUpdate = true; }
   balance.wear(on);
   wake();
@@ -863,7 +868,7 @@ function glance() {
 }
 /** something of the figure or of what it wears is moving, or held, or still to be heard */
 function moving(): boolean {
-  return (loose.phase === 'off' ? !pose.settled || !balance.still : !loose.still) || !carriage.still || !(body.flesh?.still ?? true) || !skirt.asleep || hos.busy || pointer.holding || audio.sounding;
+  return pendingLoose !== 'off' || balance.changingShoes || (loose.phase === 'off' ? !pose.settled || !balance.still : !loose.still) || !carriage.still || !(body.flesh?.still ?? true) || !skirt.asleep || hos.busy || pointer.holding || audio.sounding;
 }
 
 /** the tights tear, or are let go and snap back; the skirt rips: the figure starts at it, and its flesh is thrown */
@@ -894,7 +899,11 @@ function startle(held: number, by: number[]) {
  * at; `tension`: how near tearing they are; `attend`: the leg a hand may be about to take.
  */
 function carry(pull: Pull | null, tension: number, attend: number) {
-  const hangs = loose.phase === 'in';
+  if (pendingLoose !== 'off' && !balance.changingShoes) {
+    loose.set(pendingLoose);
+    pendingLoose = 'off';
+  }
+  const hangs = loose.phase === 'in', returning = loose.phase === 'out';
   carriage.limp = hangs;
   if (hangs) {
     // (nothing in her holds her legs or keeps her on her feet: her trunk is held, and breathes, and her head looks)
@@ -911,6 +920,7 @@ function carry(pull: Pull | null, tension: number, attend: number) {
   }
   // (and on her way back to standing she goes over from how she hung to what those have just said)
   loose.update(STEP);
+  if (returning && loose.phase === 'off') balance.wear(shoesOn);
   cam.lift = loose.lift;
   cam.aside[0] = loose.aside[0]; cam.aside[1] = loose.aside[1];
   flesh.breath = balance.breath;
