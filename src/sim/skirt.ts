@@ -333,6 +333,8 @@ export class Skirt {
   /** Rise along the pelvis' up axis, shared by the sewn row and the visible waistband. */
   private rise = new Float32Array(SU);
   private riseNext = new Float32Array(SU);
+  /** How much of each column is carried outward over a raised thigh (0..1). */
+  private support = new Float32Array(SU);
   /** the column of the cloth at each of SU even angles round the figure, from the middle of the front toward her left */
   readonly bandColumn = new Float32Array(SU);
   readonly bandRise = new Float32Array(SU);
@@ -514,13 +516,29 @@ export class Skirt {
   /** The seam can slide up the trunk when the top of a raised thigh reaches it.
    * Find clearance in thigh space so the trunk itself cannot push the belt up. */
   private liftWaist(col: BodyCollider, skel: Skeleton) {
-    const { rise, riseNext, seam, now } = this;
+    const { rise, riseNext, seam, now, support } = this;
     rise.fill(0);
-    let lifted = false;
+    support.fill(0);
+    let lifted = false, carried = false;
     for (let side = 0; side < 2; side++) {
-      if (skel.leg[side].flex < 1.2) continue;
+      const flex = skel.leg[side].flex;
+      if (flex <= 0.8) continue;
       const bone = side === 0 ? B.THIGH_L : B.THIGH_R;
       Skirt.toPelvis(skel, bone, now, 0);
+      // The hem starts to turn over the thigh before the thigh reaches
+      // the waistband. Measure distance to the hip-to-knee ray in the
+      // pelvis plane. Carry the middle 10 cm of cloth with it, tapering
+      // across the sides of the thigh into the unsupported drape.
+      const inv = 1 / Math.max(1e-8, Math.hypot(now[4], now[10]));
+      const u = -now[4] * inv, v = -now[10] * inv;
+      const tilt = Math.min(1, (flex - 0.8) / 0.5);
+      for (let i = 0; i < SU; i++) {
+        const x = seam[3 * i] - now[0], z = seam[3 * i + 2] - now[2];
+        const d = Math.hypot(x * v - z * u, Math.min(0, x * u + z * v));
+        support[i] = Math.max(support[i], tilt * Math.min(1, (0.17 - d) / 0.12));
+      }
+      carried = true;
+      if (flex < 1.2) continue;
       const r = skel.restO, j = bone * 3;
       for (let i = 0; i < SU; i++) {
         const x = seam[3 * i] - r[0] - now[0], y = Y_WAIST - r[1] - now[1], z = seam[3 * i + 2] - r[2] - now[2];
@@ -538,7 +556,7 @@ export class Skirt {
         if (h > 0) lifted = true;
       }
     }
-    if (!lifted) { this.bandRise.fill(0); return false; }
+    if (!lifted) { this.bandRise.fill(0); return carried; }
     // A stiff band carries its neighbours with it. A slope of 1 in 5 adds about
     // 2% to a stitch's length. Limit it both ways around the closed loop, then
     // round the corners without losing contact clearance.
@@ -559,20 +577,55 @@ export class Skirt {
     return true;
   }
 
+  /** Keep a triangle from buckling through the sheet as it is squeezed
+   * between thigh and abdomen. Its signed double area along the support
+   * normal is ((b - a) × (c - a)) · n. Project a lower bound on that area
+   * using the three gradients and inverse masses, leaving the seam fixed. */
+  private unfold(a: number, b: number, c: number, nx: number, ny: number, nz: number, min: number) {
+    const { pos, invM } = this, wa = invM[a], wb = invM[b], wc = invM[c];
+    a *= 3; b *= 3; c *= 3;
+    const ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2];
+    const vx = pos[c] - pos[a], vy = pos[c + 1] - pos[a + 1], vz = pos[c + 2] - pos[a + 2];
+    const bx = vy * nz - vz * ny, by = vz * nx - vx * nz, bz = vx * ny - vy * nx;
+    const deficit = min - (ux * bx + uy * by + uz * bz);
+    if (deficit <= 0) return;
+    const cx = ny * uz - nz * uy, cy = nz * ux - nx * uz, cz = nx * uy - ny * ux;
+    const ax = -bx - cx, ay = -by - cy, az = -bz - cz;
+    const k = deficit / (1e-8 + wa * (ax * ax + ay * ay + az * az)
+      + wb * (bx * bx + by * by + bz * bz) + wc * (cx * cx + cy * cy + cz * cz));
+    pos[a] += ax * k * wa; pos[a + 1] += ay * k * wa; pos[a + 2] += az * k * wa;
+    pos[b] += bx * k * wb; pos[b + 1] += by * k * wb; pos[b + 2] += bz * k * wb;
+    pos[c] += cx * k * wc; pos[c + 1] += cy * k * wc; pos[c + 2] += cz * k * wc;
+  }
+
   /** Where a thigh has raised the band, let the gathered cloth leave it outwards.
    * Otherwise the next few rows can roll back up inside the band, especially at
    * the transition between the raised leg and the standing one. */
   private clearBand(skel: Skeleton) {
     const { rise, seam, pos } = this, R = skel.R;
     for (let i = 0; i < SU; i++) {
-      if (!rise[i]) continue;
+      const carried = this.support[i];
+      if (!rise[i] && !carried) continue;
       const a = i * 3, x = seam[a], z = seam[a + 2] - WAIST_AXIS_Z;
       const radius = Math.hypot(x, z);
       const nx = (R[0] * x + R[2] * z) / radius;
       const ny = (R[3] * x + R[5] * z) / radius;
       const nz = (R[6] * x + R[8] * z) / radius;
       // A rise of about one band width opens the fold fully. Leave the hem free to hang.
-      const slope = 0.65 * Math.min(1, rise[i] / 0.028);
+      const slope = Math.max(0.5 * carried, 0.65 * Math.min(1, rise[i] / 0.028));
+      if (carried) {
+        // Rotate the outward normal up over the thigh. At full support
+        // allow the projected stitch to compress to 45% of its waist area.
+        const c = Math.cos(carried * Math.PI / 2), d = Math.sin(carried * Math.PI / 2);
+        const x = c * nx + d * R[1], y = c * ny + d * R[4], z = c * nz + d * R[7];
+        const min = 0.45 * this.restV * this.restH[0] * Math.min(1, 3 * carried);
+        for (let j = 1; j < SV; j++) {
+          const p = i + j * SU, q = (i + 1) % SU + j * SU;
+          if (this.weak[p] || this.weak[q] || !this.nInc[p] || !this.nInc[q] || this.loose[p] || this.loose[q]) break;
+          this.unfold(p - SU, p, q - SU, x, y, z, min);
+          this.unfold(q, q - SU, p, x, y, z, min);
+        }
+      }
       for (let j = 1; j < SV; j++) {
         const p = i + j * SU, k = p * 3;
         if (this.weak[p] || !this.nInc[p] || this.loose[p]) break;

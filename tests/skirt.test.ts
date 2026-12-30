@@ -23,6 +23,7 @@ import { Balance } from '../src/body/balance';
 import { Flesh } from '../src/body/flesh';
 import { PoseController } from '../src/body/ik';
 import { BodyCollider } from '../src/body/sdf';
+import { makeShoe } from '../src/body/shoe';
 import { Skeleton } from '../src/body/skeleton';
 import { Skirt, SU, SV } from '../src/sim/skirt';
 
@@ -33,12 +34,17 @@ const STEP = 1 / 60;
 const LONG = 120000;
 
 /** a figure of its own, standing still, and skirts for it */
-function figure() {
+function figure(shod = false) {
   const body = new BodyMesh(), skel = new Skeleton(), col = new BodyCollider();
   col.bind(skel.o, skel.R, skel.restO);
   const pose = new PoseController(skel), balance = new Balance(skel, body);
   body.flesh = new Flesh(body);
   balance.alive = 0;
+  if (shod) {
+    balance.aim = pose.target;
+    balance.shoes(makeShoe(body).low);
+    balance.wear(true, true);
+  }
   /** the body a step on; how far it moved */
   const step = (): number => {
     pose.update(STEP);
@@ -74,6 +80,13 @@ function figure() {
     return col.sdf(x, y, z);
   };
   return { body, skel, col, pose, step, skirt, go, over };
+}
+
+function surface(positions: Float32Array, index: Uint32Array) {
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(positions, 3));
+  g.setIndex(new BufferAttribute(index, 1));
+  return new MeshBVH(g, { indirect: true });
 }
 
 /** the hoop as it was: every whole row made larger by a fifth of what it lacks, whatever had become of it */
@@ -160,12 +173,6 @@ describe('a skirt worn and handled as a skirt is', () => {
     s.rebuildIndex();
     // Test the actual triangles, including the undersides of the folds, not just
     // the distance of the free particles from the collision proxy.
-    function surface(positions: Float32Array, index: Uint32Array) {
-      const g = new BufferGeometry();
-      g.setAttribute('position', new BufferAttribute(positions, 3));
-      g.setIndex(new BufferAttribute(index, 1));
-      return new MeshBVH(g, { indirect: true });
-    }
     const skin = surface(body.pos, body.indices.map(i => body.rMap[i]));
     const cloth = surface(s.rPos, s.index.slice(0, s.indexCount));
     const identity = new Matrix4();
@@ -201,33 +208,45 @@ describe('a skirt worn and handled as a skirt is', () => {
     }
   }, LONG);
 
-  it('keeps the cloth from turning through itself when a thigh is lifted level, suddenly and outward', () => {
-    // (A skirt cut to the body has room for that only because its velvet gives: STRETCH of sim/skirt.ts. Higher than
-    // level, with the heel at the seat and the knee far out (flex 2, abd 0.6), the cloth is caught between the thigh and
-    // the belly and does cross itself, in some 250 pairs of cells: a skirt would ride up to the waist there, and this one
-    // is sewn on at the hips.)
-    const F = figure(), s = F.skirt();
-    Object.assign(F.pose.target[1], { flex: 1.5, knee: 1.6, abd: 0.25 });
+  it.each([
+    { side: 1, flex: 1.5, knee: 1.6, abd: 0.25, shod: false, steps: 60 },
+    { side: 1, flex: 2, knee: 2, abd: 0.6, shod: false, steps: 120 },
+    { side: 0, flex: 2, knee: 2, abd: 0.6, shod: true, steps: 120 },
+  ])('keeps the cloth from turning through itself at flex $flex, side $side, shod $shod', ({
+    side, flex, knee, abd, shod, steps,
+  }) => {
+    const F = figure(shod), s = F.skirt(), { body } = F;
+    Object.assign(F.pose.target[side], { flex, knee, abd });
     s.rebuildIndex();
-    const g = new BufferGeometry();
-    g.setAttribute('position', new BufferAttribute(s.pos.subarray(0, 3 * s.n), 3));
-    g.setIndex(new BufferAttribute(s.index.slice(0, s.indexCount).map(v => s.cc[v]), 1));
-    const cloth = new MeshBVH(g, { indirect: true });
-    for (let i = 1; i <= 60; i++) {
+    const skin = surface(body.pos, body.indices.map(i => body.rMap[i]));
+    const cloth = surface(s.pos.subarray(0, 3 * s.n), s.index.slice(0, s.indexCount).map(v => s.cc[v]));
+    const identity = new Matrix4();
+    for (let i = 1; i <= steps; i++) {
       F.go([s], 1);
       s.updateNormals();
       s.updatePleats();
-      if (i % 10 !== 0) continue;
+      // The first fold used to invert as the knee approached level,
+      // before the band moved at all. Check the swing as well as the hold.
+      if (i % 10 && (i < 20 || i > 40 || i % 2)) continue;
+      skin.refit();
       cloth.refit();
-      expect(cloth.bvhcast(cloth, new Matrix4(), {
+      expect(skin.bvhcast(cloth, identity, {
+        intersectsTriangles: (a, b) => a.intersectsTriangle(b),
+      }), `skin at lift step ${i}`).toBe(false);
+      expect(cloth.bvhcast(cloth, identity, {
         intersectsTriangles(a, b, ia, ib) {
-          if (Math.floor(ib / (2 * SU)) - Math.floor(ia / (2 * SU)) <= 1) return false;
+          // Exclude only cells sharing an edge or corner, including across
+          // the seam. A fold can also run along or across a single row.
+          if (ia >= ib) return false;
+          const ca = ia >> 1, cb = ib >> 1, du = Math.abs(ca % SU - cb % SU);
+          if (Math.floor(cb / SU) - Math.floor(ca / SU) <= 1 && (du <= 1 || du === SU - 1)) return false;
           return a.intersectsTriangle(b);
         },
-      }), `lift step ${i}`).toBe(false);
+      }), `cloth at lift step ${i}`).toBe(false);
     }
-    expect(F.skel.leg[1].flex).toBeGreaterThan(1.45);
-    expect(F.skel.leg[1].abd).toBeGreaterThan(0.2);
+    expect(F.skel.leg[side].flex).toBeGreaterThan(flex - 0.05);
+    expect(F.skel.leg[side].knee).toBeGreaterThan(knee - 0.05);
+    expect(F.skel.leg[side].abd).toBeGreaterThan(abd - 0.05);
   }, LONG);
 
   it('works out to the same numbers as before the hoop and the hand were told of the body', () => {
