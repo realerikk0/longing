@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import type { BodyMesh } from '../body/bodyMesh';
-import type { PoseController } from '../body/ik';
 import type { RayPart } from '../render/rayTree';
 import type { Hosiery } from '../sim/hosiery';
 import type { Skirt } from '../sim/skirt';
@@ -30,6 +29,19 @@ export interface PointerHooks {
   over(v: number): void;
   /** all of the figure and of what it wears, as it is shown now */
   figure(): RayPart[];
+  /** what of the figure above the waist a finger can take hold of (null: nothing of it): its skin, and the bone each corner of that goes with */
+  above?(): { pos: Float32Array; indices: Uint32Array; bone(v: number): number } | null;
+  /** a finger on what goes with this bone above the waist would take it (bone 0: on the hips, below it) */
+  takes?(bone: number): boolean;
+}
+
+/** what a finger on the body takes hold of, and what goes after it */
+export interface Poser {
+  /** a finger comes down at `world` on what goes with a bone of the legs, or (`above`) of what is above the waist: false if nothing there can be taken */
+  beginDrag(bone: number, world: number[], above?: boolean): boolean;
+  /** the finger has gone to `world`; `toward`: the way to whoever looks */
+  dragTo(world: number[], toward: number[]): void;
+  endDrag(): void;
 }
 
 type Mode = 'none' | 'orbit' | 'pan' | 'pose' | 'hos' | 'skirt';
@@ -70,7 +82,7 @@ export class Pointer {
     private body: BodyMesh,
     private hos: Hosiery,
     private skirt: Skirt,
-    private pose: PoseController,
+    private pose: Poser,
     private hooks: PointerHooks,
   ) {
     canvas.addEventListener('pointerdown', this.onDown);
@@ -142,6 +154,20 @@ export class Pointer {
       if (dist < bd) { bd = dist; v = u; }
     }
     return { t: best, point, cell: bc, v };
+  }
+
+  /** where the ray meets her above the waist, if a finger can take her there: `v` is the bone that goes with */
+  private rayAbove(): Hit | null {
+    const part = this.hooks.above?.();
+    if (!part) return null;
+    const o = this.ray.ray.origin, d = this.ray.ray.direction, { pos, indices } = part;
+    let best = 1e9, at = -1;
+    for (let i = 0; i < indices.length; i += 3) {
+      const t = Pointer.tri(pos, indices[i] * 3, indices[i + 1] * 3, indices[i + 2] * 3, o.x, o.y, o.z, d.x, d.y, d.z);
+      if (t > 0 && t < best) { best = t; at = i; }
+    }
+    if (at < 0) return null;
+    return { t: best, point: [o.x + d.x * best, o.y + d.y * best, o.z + d.z * best], cell: at / 3, v: part.bone(indices[at]) };
   }
 
   private raySkirt(): Hit | null {
@@ -255,13 +281,15 @@ export class Pointer {
           return;
         }
       }
-    } else if (hb) {
-      if (this.pose.beginDrag(this.body.boneOf(hb.v), hb.point)) {
-        this.beginPlane(hb.point);
+    } else {
+      // (an arm before a leg is what the finger is on)
+      const ha = this.rayAbove(), arm = ha !== null && (!hb || ha.t < hb.t), hit = arm ? ha : hb;
+      if (hit && this.pose.beginDrag(arm ? hit.v : this.body.boneOf(hit.v), hit.point, arm)) {
+        this.beginPlane(hit.point);
         this.mode = 'pose';
         this.down.x = e.clientX; this.down.y = e.clientY; this.down.at = performance.now(); this.down.went = 0;
         this.hooks.cursor('grabbing');
-        this.hooks.touch(hb.v, hb.point);
+        if (!arm) this.hooks.touch(hit.v, hit.point);
         return;
       }
     }
@@ -370,7 +398,8 @@ export class Pointer {
     const hb = this.rayBody();
     this.hooks.over(hb ? hb.v : -1);
     if (this.tool === 'pose' || !this.worn) {
-      this.hooks.cursor(hb && this.body.boneOf(hb.v) !== 0 ? 'grab' : 'default');
+      const ha = this.rayAbove();
+      this.hooks.cursor(ha && (!hb || ha.t < hb.t) ? (this.hooks.takes?.(ha.v) ? 'grab' : 'default') : hb && (this.body.boneOf(hb.v) !== 0 || this.hooks.takes?.(0)) ? 'grab' : 'default');
     } else {
       const hs = this.raySkirt();
       const onCloth = (hs && (!hb || hs.t < hb.t)) || (hb && this.hos.cellIntact(hb.cell));

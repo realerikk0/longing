@@ -168,6 +168,8 @@ export class Skeleton {
   /** the legs as they stand: what balance and the floor make of the pose (see Balance) */
   leg: [LegPose, LegPose] = [zeroPose(), zeroPose()];
   pelvis: PelvisPose = { x: 0, y: 0, z: 0, roll: 0, yaw: 0, pitch: 0 };
+  /** how the pelvis is turned, in place of what `pelvis` says of that; null: as `pelvis` says. (Let go wholly she lies any way round: body/loose.ts.) */
+  pelvisQ: Q | null = null;
   /** which way a foot is turned in the world where the floor holds it; null: it hangs from the shin by its ankle */
   footQ: [Q | null, Q | null] = [null, null];
   /** how far the toes of each foot are bent up at their knuckles, radians */
@@ -202,7 +204,7 @@ export class Skeleton {
     this.prevO.set(this.o);
     this.prevR.set(this.R);
     const p = this.pelvis, r = REST[B.PELVIS];
-    const qp = pelvisQuat(p);
+    const qp = this.pelvisQ ?? pelvisQuat(p);
     this.setBone(B.PELVIS, [r[0] + p.x, r[1] + p.y, r[2] + p.z], qp);
     for (let s = 0; s < 2; s++) {
       const l = this.leg[s], [a, g] = legBones(s);
