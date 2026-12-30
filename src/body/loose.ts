@@ -29,13 +29,17 @@ import type { BodyMesh } from './bodyMesh';
 import { FOOT, H, UP } from './figure';
 import type { PoseController } from './ik';
 import { Ragdoll, type JointDef, type PartDef } from './ragdoll';
-import { B, DIM, legAxis, sdfFoot, sdfRest } from './sdf';
+import { B, DIM, KNUCKLES, aheadOfKnuckles, legAxis, sdfFoot, sdfRest } from './sdf';
 import { LIMITS, clampPose, hipQuat, legBones, pelvisQuat, qconj, qmul, qrot, qslerp, qx, qy, qz, type LegPose, type PelvisPose, type Q, type Skeleton } from './skeleton';
 import { ARM_BONES, NUB, UB, easyArm, type UpperRig } from './upperBody';
 import { ARM_A, ARM_F, ARM_P, ARM_REST, FORE, JOINT, LEN, UPPER_ARM, partDist } from './upperShape';
 
 /** how she is let go: not at all, her limbs (her trunk held up), or all of her */
 export type Slack = 'off' | 'half' | 'full';
+
+/** The +X shoe's floor contacts relative to the ankle, the bend it holds in the toes and whether it is on. */
+interface Footwear { low: Float32Array; pitch: number; shod(): boolean }
+interface Model { parts: PartDef[]; doll: Ragdoll }
 
 /** how far off the floor she is held up, metres; how long she takes to be lifted there, and to stand again, seconds */
 const LIFT = 0.15, LIFTS = 1.0, STANDS = 1.0;
@@ -373,6 +377,47 @@ function build(body: BodyMesh) {
   return { parts, joints, pairs };
 }
 
+/** Keep the instep and ankle, bend the toes as in the skin, and add the sole, heel and point of the shoes. */
+function withShoes(parts: PartDef[], { low, pitch }: Footwear): PartDef[] {
+  const foot = parts[LP.LEG + 2], { at, dir } = KNUCKLES;
+  const turn = (a: number): Q => [dir[0] * Math.sin(-a / 2), 0, dir[2] * Math.sin(-a / 2), Math.cos(a / 2)];
+  const bend = (samples: number[], stride: number) => {
+    const out = samples.slice();
+    for (let i = 0; i < out.length; i += stride) {
+      const a = pitch * ss(-0.012, 0.012, aheadOfKnuckles(out[i], out[i + 2]));
+      if (!a) continue;
+      const r = qrot(turn(a), [out[i] - at[0], out[i + 1] - at[1], out[i + 2] - at[2]]);
+      for (let k = 0; k < 3; k++) out[i + k] = at[k] + r[k];
+    }
+    return out;
+  };
+  const balls = bend(foot.balls!, 4), soles = bend(foot.soles!, 3);
+  // The rigid body's samples are in the unturned figure, whereas the shoe is measured from the ankle.
+  const shoe = Array.from(low, (x, i) => x + DIM.ANKLE[i % 3]);
+  soles.push(...shoe);
+  // In the foot's frame the bottom of the heel is lowest and the point furthest forward.
+  // Average over the end of each to find the centre, then follow the taper back to the foot.
+  const end = (axis: number, sign: number) => {
+    let far = -Infinity, n = 0;
+    const centre = [0, 0, 0];
+    for (let i = axis; i < shoe.length; i += 3) far = Math.max(far, sign * shoe[i]);
+    for (let i = 0; i < shoe.length; i += 3) {
+      if (sign * shoe[i + axis] < far - 0.005) continue;
+      for (let k = 0; k < 3; k++) centre[k] += shoe[i + k];
+      n++;
+    }
+    return centre.map((v) => v / n);
+  };
+  const heel = end(1, -1), point = end(2, 1), up = qrot(turn(pitch), [0, 1, 0]), back = qrot(turn(pitch), [0, 0, -1]);
+  const height = -heel[1] / up[1];
+  for (let i = 0; i <= 9; i++) balls.push(...add(heel, up, height * i / 9), 0.005 + 0.011 * (i / 9) ** 3);
+  for (let i = 0; i <= 5; i++) balls.push(...add(point, back, i * 0.01), 0.006 + 0.002 * i);
+  const shod = parts.slice();
+  shod[LP.LEG + 2] = { ...foot, balls, soles };
+  shod[LP.LEG + 5] = { ...parts[LP.LEG + 5], balls: mirrored(balls, 4), soles: mirrored(soles, 3) };
+  return shod;
+}
+
 /** the bone of the rig each part of the trunk and each collarbone goes with */
 const TRUNK_BONE = [UB.PELVIS, UB.SPINE, UB.CHEST, UB.NECK, UB.HEAD, UB.CLAV, UB.CLAV + ARM_BONES];
 /** and of an arm's parts: the upper arm, the wrist end of the forearm, the hand */
@@ -390,8 +435,11 @@ export class Loose {
   aside = [0, 0];
   private lifted = 0;
   private asided = [0, 0];
-  readonly doll: Ragdoll;
-  private parts: PartDef[];
+  private readonly bare: Model;
+  private readonly dressed?: Model;
+  private model: Model;
+  get doll() { return this.model.doll; }
+  private get parts() { return this.model.parts; }
   /** nothing of her is held */
   private full = false;
   /** she has lain, and is lifted to where she hangs: for so long, seconds */
@@ -416,15 +464,23 @@ export class Loose {
   private arms = { q: new Float64Array(32), share: 1, trunk: new Float64Array(24), whole: 0 };
   private stood: PelvisPose = { x: 0, y: 0, z: 0, roll: 0, yaw: 0, pitch: 0 };
 
-  constructor(private skel: Skeleton, private rig: UpperRig, body: BodyMesh, private balance: Balance, private pose: PoseController) {
+  constructor(private skel: Skeleton, private rig: UpperRig, body: BodyMesh, private balance: Balance, private pose: PoseController, private shoes?: Footwear) {
     const { parts, joints, pairs } = build(body);
-    this.parts = parts;
-    this.doll = new Ragdoll(parts, joints, pairs);
-    this.doll.floor = balance.floor;
-    for (let i = 0; i < LP.ARM; i++) this.doll.hold(i, true);
-    // (as she stands at ease her arms lie against her: no nearer than that are they held off her)
-    this.seat();
-    this.doll.spare();
+    // Ragdoll packs the contact shapes at construction. Both sets share all but the feet.
+    const make = (parts: PartDef[]) => {
+      const doll = new Ragdoll(parts, joints, pairs);
+      doll.floor = balance.floor;
+      for (let i = 0; i < LP.ARM; i++) doll.hold(i, true);
+      // (as she stands at ease her arms lie against her: no nearer than that are they held off her)
+      this.seat(0, { parts, doll });
+      doll.spare();
+      return { parts, doll };
+    };
+    this.model = this.bare = make(parts);
+    if (shoes?.low.length) {
+      this.dressed = make(withShoes(parts, shoes));
+      if (shoes.shod()) this.model = this.dressed;
+    }
   }
 
   /** The hips and the covered part of each thigh bear weight through the skirt.
@@ -467,6 +523,8 @@ export class Loose {
     this.after = false;
     if (this.phase !== 'in') {
       const sk = this.skel;
+      // Keep one contact shape all the way through the fall, lift and return to standing.
+      this.model = this.dressed && this.shoes!.shod() ? this.dressed : this.bare;
       this.seat(1 / 60);
       Object.assign(this.from, { x: sk.pelvis.x, y: sk.pelvis.y, z: sk.pelvis.z, q: [sk.q[0], sk.q[1], sk.q[2], sk.q[3]] });
       this.toes = [sk.toes[0], sk.toes[1]];
@@ -524,8 +582,8 @@ export class Loose {
   }
 
   /** the parts are put where the bones are now; `dt`: they go on as fast as the pelvis and the legs went in the last step of that length */
-  private seat(dt = 0) {
-    const { doll, parts, skel, rig } = this;
+  private seat(dt: number, { doll, parts } = this.model) {
+    const { skel, rig } = this;
     doll.begin();
     const going = dt > 0 ? [0, 1, 2].map((a) => (skel.o[a] - skel.prevO[a]) / dt) : undefined;
     TRUNK_BONE.forEach((b, i) => doll.place(i, rig.o.subarray(b * 3, b * 3 + 3), rig.restO.subarray(b * 3, b * 3 + 3), parts[i].com, rig.q.subarray(b * 4, b * 4 + 4), going));
@@ -570,6 +628,24 @@ export class Loose {
       arms.q.set(side(qmul(qmul(AT_ELBOW, qy(e[j + 5])), qconj(AT_ELBOW))), s * 16 + 8);
       arms.q.set(qmul(qconj(at(A + 1)), at(A + 2)), s * 16 + 12);
     }
+    // Closing the chain of joints at its exact bone lengths can put a rigid heel below the
+    // floor even when the corresponding part of the doll is on it.
+    if (this.model === this.dressed) skel.pelvis.y += this.underFeet();
+  }
+
+  /** Floor clearance of the skeleton as it will be drawn, including the length of the shoes. */
+  private underFeet(): number {
+    const { skel } = this, P = skel.pelvis, qp = skel.pelvisQ ?? pelvisQuat(P);
+    let low = 0;
+    for (let s = 0; s < 2; s++) {
+      const [a, g] = legBones(s), hip = skel.hipAt(s, P, qp), l = skel.leg[s], qt = qmul(qp, hipQuat(s, l));
+      const ankle = hip[1] + qrot(qt, a)[1] + qrot(qmul(qt, qx(l.knee)), g)[1];
+      const S = this.parts[LP.LEG + s * 3 + 2].soles!, r = skel.restO, b = (3 + s * 3) * 3;
+      const u = qrot(qconj(skel.footQ[s]!), [0, 1, 0]);
+      const y = ankle - this.balance.floor - u[0] * r[b] - u[1] * r[b + 1] - u[2] * r[b + 2];
+      for (let i = 0; i < S.length; i += 3) low = Math.max(low, -(y + u[0] * S[i] + u[1] * S[i + 1] + u[2] * S[i + 2]));
+    }
+    return low;
   }
 
   /** how far under the floor the lowest of the trunk would be, with its bones where `o` and `q` (of the rig) have them */
@@ -637,8 +713,9 @@ export class Loose {
         this.write();
         if (this.after && up >= 1) { this.stand(); return; }
       }
-      // the toes hang a little curled, once the foot is clear of the floor
+      // The toes can curl freely only outside a shoe.
       for (let s = 0; s < 2; s++) {
+        if (this.model === this.dressed) { skel.toes[s] = this.shoes!.pitch; continue; }
         const high = ss(0.02, 0.07, doll.x[(LP.LEG + s * 3 + 2) * 3 + 1] - this.parts[LP.LEG + s * 3 + 2].com[1]);
         skel.toes[s] = this.toes[s] * (1 - ss(0, 0.3, this.t)) - 0.1 * high;
       }
@@ -653,7 +730,6 @@ export class Loose {
     const qStood = pelvisQuat(this.stood), qp = m >= 1 ? qStood : qslerp(h.q, qStood, m);
     for (const k of ['x', 'y', 'z'] as const) P[k] = h.pelvis[k] + (P[k] - h.pelvis[k]) * m;
     skel.pelvisQ = qp;
-    let low = 0;
     for (let s = 0; s < 2; s++) {
       const l = skel.leg[s], shin = (q: Q, g: LegPose) => qmul(qmul(q, hipQuat(s, g)), qx(g.knee));
       // (the foot against its shin, as it stands by itself: read before the leg is changed)
@@ -662,13 +738,9 @@ export class Loose {
       const qs = shin(qp, l), qf = qmul(qs, qslerp(h.foot[s], stands, m));
       skel.footQ[s] = qf;
       skel.toes[s] = h.toes[s] + (skel.toes[s] - h.toes[s]) * m;
-      // how far under the floor the lowest of the foot would be
-      const [a, g] = legBones(s), hip = skel.hipAt(s, P, qp), k = qrot(qmul(qp, hipQuat(s, l)), a), n = qrot(qs, g);
-      const an = [hip[0] + k[0] + n[0], hip[1] + k[1] + n[1], hip[2] + k[2] + n[2]], ra = skel.restO.subarray((3 + s * 3) * 3, (3 + s * 3) * 3 + 3), S = this.parts[LP.LEG + s * 3 + 2].soles!;
-      for (let i = 0; i < S.length; i += 3) low = Math.max(low, this.balance.floor - an[1] - qrot(qf, [S[i] - ra[0], S[i + 1] - ra[1], S[i + 2] - ra[2]])[1]);
     }
     // (no foot goes into the floor on the way: she is let down no faster than her feet come level)
-    P.y += low;
+    P.y += this.underFeet();
     this.arms.share = 1 - m;
     if (m >= 1) {
       this.phase = 'off';
