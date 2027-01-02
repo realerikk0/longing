@@ -5,6 +5,7 @@
 // backward; `rows` of bundles fill it (body/hairStrands.ts lays them), and wisps, each drawn by
 // itself, break its edges. The two sides of a head need not be done alike.
 
+import { pickCharacter } from './characters';
 import { HEAD } from './headShape';
 
 const S = HEAD.s;
@@ -492,5 +493,8 @@ export function pickHairdo(): string {
   const search = g.document ? g.location?.search : g.name ?? g.location?.search;
   const named = g.__LONGING_HAIR__ ?? (search ? new URLSearchParams(search).get('hair') : null);
   // (one of those that are kept, by a name of its own: an address may say anything)
-  return named && isHairdo(named) ? named : Object.keys(HAIRDOS)[0];
+  if (named && isHairdo(named)) return named;
+  // (else the one of who stands there: body/characters.ts)
+  const hers = pickCharacter().hair;
+  return isHairdo(hers) ? hers : Object.keys(HAIRDOS)[0];
 }

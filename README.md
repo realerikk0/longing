@@ -103,6 +103,9 @@ together. To see what it does, switch it off in the settings.
   藏青 navy, 墨绿 emerald, 月白 ivory, 樱粉 rose), each with its own sash, shoes and tights.
 - **A change of scene.** Besides the dark studio there is a white cove (白棚), dusk (暮色) and
   night (夜色): the lamps stay where they are, and their light, the room and the backdrop change.
+- **More than one of her.** 角色 in the settings changes who stands there: 知夏, 青禾 or 小满, each
+  with her own build, hairstyle, hair colour, eyes, skin tone and outfit. Changing reloads the
+  page, and `?who=qinghe` opens on one of them directly.
 - **She moves by herself.** Left alone, she now and then looks aside, tilts her head, takes a deep
   breath, puts a hand to her hair or to her necklace, or shifts her weight onto one leg. Touch her
   and she stops. 待机动作 in the ⋯ menu switches it off.

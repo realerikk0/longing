@@ -13,6 +13,8 @@
 //
 // Units: metres. Y up, floor at y = 0, the model faces +Z, the +X leg is side 0.
 
+import { pickCharacter } from './characters';
+
 export interface Knobs {
   /** stature the proportions above the crotch belong to, before the legs are lengthened */
   stature: number;
@@ -71,6 +73,8 @@ function pickKnobs(): Knobs {
     if (!v) return;
     if (typeof v === 'string') { if (PRESETS[v]) k = { ...PRESETS[v] }; } else k = { ...k, ...v };
   };
+  // (who she is: body/characters.ts; what the address says of single numbers goes over that)
+  apply(pickCharacter().knobs as Partial<Knobs>);
   apply(g.__LONGING_FIGURE__);
   // (a worker has an address of its own: what the page's asks for is its name, makeParts.ts)
   const q = g.document ? g.location?.search : g.name;

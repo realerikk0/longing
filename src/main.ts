@@ -13,11 +13,12 @@ import { LP, Loose, partOfLeg, partOfUpper, type Slack } from './body/loose';
 import { ARM_BONES, Skinned, UB, UpperRig } from './body/upperBody';
 import { Carriage } from './body/carriage';
 import { Idle } from './body/idle';
+import { pickCharacter } from './body/characters';
 import { Occluder } from './body/occluder';
 import { skinNet, underNet } from './body/upperMesh';
 import { headMesh } from './body/headModel';
 import { paintHead, upperRegions, upperTissue } from './render/upperSkin';
-import { Eyes } from './render/eyes';
+import { EYE_COLORS, Eyes, type EyeColor } from './render/eyes';
 import { HeadSplat, loadHeadSplatConfig } from './render/headSplat';
 import { HeadHair } from './render/headHair';
 import { FACE_LIGHT } from './render/lamps';
@@ -220,7 +221,10 @@ const I_HEAD = body.indices.length;
 skinGeo.addGroup(0, I_HEAD, 0);
 skinGeo.addGroup(I_HEAD, bare.head.count, 1);
 skinGeo.addGroup(I_HEAD + bare.head.count, skinIndex.length - I_HEAD - bare.head.count, 0);
+// who stands there (body/characters.ts): her build is in the figure already, the rest of her is put on here
+const who = pickCharacter();
 const skinMat = makeSkinMaterial(flatSkinDetail(), flatSkinPigment());
+skinMat.uniforms.uSkinTint.value.fromArray(who.skin);
 Object.assign(skinMat.uniforms, eyes.uniforms);
 /** the time the eyes and the hair have not yet been told of, seconds; whether the figure stirs */
 const eyeClock = { dt: 0, lively: false };
@@ -369,6 +373,7 @@ stage.prepare();
 await parts('hair', 'hair.net');
 // (the hair goes with the head and the back, and what hangs swings a little)
 let headHair = new HeadHair(rig, rays.lamps);
+headHair.tint(who.hairTint);
 stage.scene.add(headHair.mesh);
 /** what the hair keeps of the light from the skin under it and from the top about the neck */
 function shadeOfHair() {
@@ -397,6 +402,7 @@ function setHairdo(id: string): Promise<void> {
     // (made here where there is no worker for it, or where that one made it for other lamps than those that are there)
     const lit = part && part.lamps.length === dirs.length && part.lamps.every((d, i) => d.every((v, k) => Math.abs(v - dirs[i][k]) < 1e-6));
     const next = new HeadHair(rig, rays.lamps, lit ? part : makeHair(dirs, FACE_LIGHT, HAIRDOS[id]));
+    next.tint(who.hairTint);
     next.mesh.visible = headHair.mesh.visible;
     next.range = headHair.range;
     stage.scene.add(next.mesh);
@@ -1141,6 +1147,9 @@ window.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key === 'z') { e.preventDefault(); (document.querySelector('.bar .round') as HTMLButtonElement)?.click(); }
 });
 if (debugOn) ui.setDebug('');
+// she comes with the eyes and in the outfit that are hers
+if (who.eyes !== EYE_COLORS[0].id) eyes.setColor(who.eyes as EyeColor);
+if (who.outfit !== OUTFITS[0].id) ui.wearOutfit(who.outfit);
 
 // deterministic hooks for verification and scripting
 (window as any).__lab = {
@@ -1150,6 +1159,7 @@ if (debugOn) ui.setDebug('');
   rig, carriage, idle, upper, covered, top, eyes, setTop, setHairdo, shoes, setShoes,
   get headHair() { return headHair; },
   get hairdo() { return hairdo; },
+  who,
   setOutfit, setScene,
   get outfit() { return outfit; },
   get scene() { return scene; },

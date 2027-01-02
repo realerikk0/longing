@@ -493,7 +493,7 @@ ${EYE_COLOR}
   skThin = ear ? smoothstep(62.0, 70.0, hp.x) * (1.0 - deep) : 0.4 * exp(-dot(tq, tq)) * inFront;
   // (At the edge of the face a triangle is seen from its side: what its corners tell is carried on far
   // beyond them there, and the exponent above can come to anything. Skin never throws back more light than it gets.)
-  diffuseColor.rgb = clamp(c, 0.0, 1.0);
+  diffuseColor.rgb = clamp(c, 0.0, 1.0) * uSkinTint;
   // The face is made up, powdered but for the lips; there is no shine from inside a nostril or from between the roots of the hair.
   float dull = max(skHole, skHair), bright = max(skLip, skWet), powder = inFront * (1.0 - bright);
   roughnessMod = (mott - 0.5) * 0.08 - 0.06 * oil - 0.20 * skLip - 0.30 * skWet + 0.45 * dull + 0.15 * powder;

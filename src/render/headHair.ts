@@ -635,6 +635,11 @@ export class HeadHair {
   private wHead: Float32Array;
   private free: Float32Array;
   private uniforms: Record<string, THREE.IUniform>;
+
+  /** hair of another colour: so many times the tone it has, by colour (body/characters.ts); what its surface mirrors stays */
+  tint(by: readonly [number, number, number]) {
+    for (const k of ['uTint', 'uBrown', 'uGlow', 'uThrough']) { const c = this.uniforms[k].value as THREE.Color; c.setRGB(c.r * by[0], c.g * by[1], c.b * by[2]); }
+  }
   private caster: THREE.Mesh;
   /** how far the ends have swung from where they hang by each of the swings, how fast, and where they were a moment ago: metres (x and z of the first, of the second ..) */
   private sway = new Float64Array(8);

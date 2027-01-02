@@ -1,3 +1,4 @@
+import { CHARACTERS, pickCharacter } from '../body/characters';
 import { HAIRDO_NAMES, pickHairdo } from '../body/hairdos';
 import { EYE_COLORS, type EyeColor } from '../render/eyes';
 import { FABRIC_COLORS } from '../render/hosieryMaterial';
@@ -212,17 +213,7 @@ export class UI {
       b.style.setProperty('--c', o.swatch);
       b.title = o.name;
       b.dataset.outfit = o.id;
-      b.onclick = () => {
-        hooks.click();
-        hooks.setOutfit(o.id);
-        outfits.querySelectorAll<HTMLElement>('.sw').forEach((x) => x.classList.toggle('on', x === b));
-        // (the tights are changed with it, as if by the hand that chooses them: they can be changed again afterwards)
-        this.colorId = o.tights;
-        hooks.setColor(o.tights);
-        const input = this.denierRow.querySelector('input')!;
-        input.value = String(o.denier);
-        input.dispatchEvent(new Event('input'));
-      };
+      b.onclick = () => { hooks.click(); this.wearOutfit(o.id); };
       outfits.append(b);
     }
     setPop.append(outfits);
@@ -242,10 +233,31 @@ export class UI {
     setPop.append(sceneRow);
     // (what she looks like: more of it is to come, and each gets a row of its own)
     setPop.append(el('div', 'pop-title', '人物'));
+    // who she is: her build is what the whole page is made from, so the page is opened anew for another (body/characters.ts)
+    const who = pickCharacter(), whoRow = el('div', 'row'), whos = el('div', 'picks');
+    whoRow.append(el('span', 'row-label wide', '角色'), whos);
+    for (const c of CHARACTERS) {
+      const b = el('button', 'pick' + (c.id === who.id ? ' on' : ''), c.name);
+      b.dataset.who = c.id;
+      b.onclick = () => {
+        hooks.click();
+        if (c.id === pickCharacter().id) return;
+        whos.querySelectorAll<HTMLElement>('.pick').forEach((x) => x.classList.toggle('on', x === b));
+        whos.classList.add('busy');
+        // (the hairstyle the address may name was the other one's)
+        const p = new URLSearchParams(location.search);
+        p.delete('hair');
+        if (c.id === CHARACTERS[0].id) p.delete('who'); else p.set('who', c.id);
+        const q = p.toString();
+        location.assign(location.pathname + (q ? '?' + q : ''));
+      };
+      whos.append(b);
+    }
+    setPop.append(whoRow);
     const eyeRow = el('div', 'row'), eyes = el('div', 'picks');
     eyeRow.append(el('span', 'row-label wide', '眼睛'), eyes);
     for (const c of EYE_COLORS) {
-      const b = el('button', 'sw' + (c.id === EYE_COLORS[0].id ? ' on' : ''));
+      const b = el('button', 'sw' + (c.id === who.eyes ? ' on' : ''));
       b.style.setProperty('--c', c.swatch);
       b.title = c.name;
       b.dataset.eye = c.id;
@@ -343,6 +355,19 @@ export class UI {
     };
     row.append(b);
     return row;
+  }
+
+  /** she wears this outfit, and the tights that go with it (as if by the hand that chooses them: they can be changed again afterwards) */
+  wearOutfit(id: string) {
+    const o = OUTFITS.find((x) => x.id === id);
+    if (!o) return;
+    this.hooks.setOutfit(o.id);
+    this.root.querySelectorAll<HTMLElement>('.outfits .sw').forEach((x) => x.classList.toggle('on', x.dataset.outfit === o.id));
+    this.colorId = o.tights;
+    this.hooks.setColor(o.tights);
+    const input = this.denierRow.querySelector('input')!;
+    input.value = String(o.denier);
+    input.dispatchEvent(new Event('input'));
   }
 
   private refreshMaterial() {
