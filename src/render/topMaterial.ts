@@ -27,15 +27,23 @@ const v3 = (v: number[]) => `vec3(${f(v[0])}, ${f(v[1])}, ${f(v[2])})`;
 /**
  * Velvet, for whatever is made of it (the skirt of the dress as well: skirtMaterial.ts). Its colour where it is
  * seen square on; the colour and the breadth of the sheen; how much the sheen differs from place to place by
- * how the pile lies, in patches `nap[0]` and `nap[1]` to the metre.
+ * how the pile lies, in patches `nap[0]` and `nap[1]` to the metre, and from tuft to tuft.
  */
 export const VELVET = {
   color: '#060607', roughness: 1, sheen: 1, sheenRoughness: 0.36, sheenColor: [0.19, 0.19, 0.21] as const, env: 0.35,
   nap: [48, 190],
+  /** how much the tufts of the pile differ, seen from near; and the breadth of cloth in a pixel (metres) up to which all of that shows, and from which none */
+  pile: 0.7, tuft: [0.0003, 0.0015],
 };
 /** GLSL: how much of the sheen the pile gives back at a place p of the cloth (metres), about 1 */
 export const VELVET_PARS = /* glsl */ `
 float velvetNap(vec3 p) { return 0.71 + 0.38 * vnoise(p * ${f(VELVET.nap[0])}) + 0.20 * vnoise(p * ${f(VELVET.nap[1])} + 7.3); }
+// The pile itself, seen from near: tuft by tuft it gives back more light or less, about 1. From where a pixel takes
+// in many tufts (more than a millimetre and a half of cloth) there is none of it: they are one even tone then.
+float velvetPile(vec3 p) {
+  float near = 1.0 - smoothstep(${f(VELVET.tuft[0])}, ${f(VELVET.tuft[1])}, length(fwidth(p)));
+  return near > 0.0 ? 1.0 + near * (${f(VELVET.pile)} * (vnoise(p * 4200.0) - 0.5) + ${f(0.6 * VELVET.pile)} * (vnoise(p * 1700.0 + 3.1) - 0.5)) : 1.0;
+}
 `;
 export function velvetBase(): THREE.MeshPhysicalMaterial {
   const m = new THREE.MeshPhysicalMaterial({
@@ -88,8 +96,9 @@ void dressAt() {
   // where the body of the dress comes down onto a band, and where a band dips under it
   float foot = band ? smoothstep(-0.0030, 0.0002, vBand.x - (wrist ? ${f(TOP.cuffBand)} : 0.0125)) : 1.0 - smoothstep(0.0, 0.0022, sewn);
   clothFold = 1.0 - smoothstep(${f(FOLD.far[0])}, ${f(FOLD.far[1])}, distance(p, ${v3(FOLD.at)}));
-  clothShade = (1.0 - 0.5 * under) * (1.0 - 0.28 * foot);
-  clothNap *= (1.0 - 0.7 * under) * (1.0 - 0.5 * foot);
+  float pile = velvetPile(vRest);
+  clothShade = (1.0 - 0.5 * under) * (1.0 - 0.28 * foot) * mix(1.0, pile, 0.5);
+  clothNap *= (1.0 - 0.7 * under) * (1.0 - 0.5 * foot) * pile;
 }
 `;
 

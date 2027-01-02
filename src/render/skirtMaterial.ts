@@ -108,8 +108,9 @@ const COLOR = /* glsl */ `
   if (vTear > 0.01 && fr < vTear * 0.42 - 0.1) cutAway = true;
   float fray = smoothstep(0.25, 0.9, vTear);
   // velvet: its pile gives the light back more here and less there (render/topMaterial.ts); the lining inside has none
-  skirtNap = velvetNap(pc) * seenOut;
-  vec3 c = diffuseColor.rgb;
+  float pile = velvetPile(pc);
+  skirtNap = velvetNap(pc) * pile * seenOut;
+  vec3 c = diffuseColor.rgb * mix(1.0, pile, 0.5 * seenOut);
 #ifndef BAND
   // inside the skirt: the lining, smooth
   c = mix(uLining * (0.92 + 0.16 * vnoise(pc * 900.0)), c, seenOut);

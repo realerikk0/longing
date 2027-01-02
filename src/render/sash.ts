@@ -3,25 +3,28 @@ import { made } from '../body/prebuilt';
 import { Ribbons, SASH, SASH_SEAM, makeSash, sashEnd } from '../body/sash';
 import { SU, SV, TRIM_FLOOR, type Skirt } from '../sim/skirt';
 
-// The sash of the dress as it is drawn: black satin.
+// The sash of the dress as it is drawn: satin, black with the dress the page opens in.
 //
 // The band round the waist, the bow and the ends down to the seam of the skirt are one mesh that is
 // worn on the pelvis (body/sash.ts). From the seam on, the ends are another, laid on the cloth of the
 // skirt: each of its vertices lies in a cell of that cloth, a little way off it, and goes where the
 // cell goes, whatever is done to the skirt.
 
-/** satin: smooth, and bright along its folds */
+/**
+ * Satin: smooth, and bright along its folds. Its floats lie side by side and mirror the lamps in a soft, broad
+ * light: without that a black sash is one black patch, and nothing is seen of the bow but its outline.
+ */
 function makeSatin(): THREE.MeshPhysicalMaterial {
   const m = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color('#040405'),
-    roughness: 0.74,
+    color: new THREE.Color('#0a0a0c'),
+    roughness: 0.45,
     metalness: 0,
-    specularIntensity: 0.22,
+    specularIntensity: 0.7,
     // (a coat too thin to see: the same program as the shoes and the jewels, see render/jewels.ts)
     clearcoat: 0.01,
     clearcoatRoughness: 0.74,
     side: THREE.DoubleSide,
-    envMapIntensity: 0.22,
+    envMapIntensity: 0.6,
   });
   m.shadowSide = THREE.DoubleSide;
   return m;
