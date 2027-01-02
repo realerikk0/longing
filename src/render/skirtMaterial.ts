@@ -5,6 +5,7 @@ import type { Skeleton } from '../body/skeleton';
 import { LEN, SU, TRIM_FLOOR, Y_WAIST } from '../sim/skirt';
 import { DRAPE_PARS, seamAngleGLSL } from './drape';
 import { VELVET_PARS, velvetBase } from './topMaterial';
+import { LINING } from './outfits';
 
 const PARS = /* glsl */ `
 varying vec2 vAng;
@@ -21,6 +22,7 @@ varying float vOut;
 const SEAM_ANGLE = seamAngleGLSL();
 
 const FRAG_PARS = /* glsl */ `
+uniform vec3 uLining;
 ${GLSL_NOISE}
 ${CUT_PARS}${VELVET_PARS}${SEAM_ANGLE}
 // how much of the sheen the pile gives back here
@@ -110,7 +112,7 @@ const COLOR = /* glsl */ `
   vec3 c = diffuseColor.rgb;
 #ifndef BAND
   // inside the skirt: the lining, smooth
-  c = mix(vec3(0.016, 0.016, 0.020) * (0.92 + 0.16 * vnoise(pc * 900.0)), c, seenOut);
+  c = mix(uLining * (0.92 + 0.16 * vnoise(pc * 900.0)), c, seenOut);
 #endif
   // loose threads at torn edges read lighter
   c = mix(c, c * 1.6 + 0.03, fray * step(0.55, fr));
@@ -166,6 +168,8 @@ export function makeSkirtMaterial(band = false): THREE.MeshPhysicalMaterial {
   m.defines = { ...m.defines, SHADOW_CRISP, SHADOW_PLANE: '' };
   if (band) m.defines = { ...m.defines, BAND: '' };
   m.onBeforeCompile = (sh) => {
+    // (the lining is of the outfit she wears: render/outfits.ts)
+    sh.uniforms.uLining = LINING;
     sh.vertexShader = swap(sh.vertexShader, '#include <common>', `#include <common>
 attribute vec2 aAng;
 attribute float aTear;
@@ -217,7 +221,7 @@ if (aFold.x < 0.0 && aFold.z > 0.0 && vOut > 0.0) {
     frag('#include <opaque_fragment>', SHADE);
     sh.fragmentShader = cutLast(sh.fragmentShader);
   };
-  m.customProgramCacheKey = () => (band ? 'skirt-band-v22' : 'skirt-v22');
+  m.customProgramCacheKey = () => (band ? 'skirt-band-v23' : 'skirt-v23');
   return m;
 }
 

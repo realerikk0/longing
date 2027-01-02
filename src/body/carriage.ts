@@ -11,11 +11,13 @@
 //   a leg that goes out to the side, which carries the skirt out to where the hand hangs. As soon as
 //   the skirt is out of the way it falls back.
 // - The shoulders rise and fall with the breath.
+// - What she does by herself now and then (idle.ts) is added to all of that.
 
 import { FACE, HEAD } from './headShape';
 import type { Skeleton } from './skeleton';
 import { Lag, wander } from './spring';
 import { UB, type ArmPose, type UpperRig } from './upperBody';
+import { ARM_JOINTS, type Gesture } from './idle';
 
 const ss = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 /** no more than `most`, and gently up to there */
@@ -71,6 +73,8 @@ export class Carriage {
   still = true;
   /** the legs and the arms are let go (body/loose.ts): the chest does not turn with the legs, and nothing is asked of the arms */
   limp = false;
+  /** what she does by herself is added to how she carries herself (idle.ts; null: nothing) */
+  gesture: Gesture | null = null;
   /** where the head is on its way to: to her left, up, radians */
   private want = [0, 0];
   private head = [new Lag(), new Lag(), new Lag()];
@@ -107,11 +111,14 @@ export class Carriage {
     const t = this.t, yaw = want[0] + alive * 0.020 * wander(t * 0.42, 11), pitch = want[1] + alive * 0.014 * wander(t * 0.37, 12);
     // (turned to one side it leans a little to that side)
     const to = [yaw, pitch, alive * (0.020 + 0.012 * wander(t * 0.29, 13)) - 0.12 * want[0]];
-    let still = alive === 0;
+    // (let go, nothing in her does anything by itself)
+    const g = this.limp ? null : this.gesture;
+    if (g) for (let k = 0; k < 3; k++) to[k] += g.look[k];
+    let still = alive === 0 && !g?.look.some((v) => v !== 0);
     head.forEach((l, k) => { l.step(to[k], TURNS, 1, dt); if (!l.settle(to[k], 2e-5, 1e-4)) still = false; });
     rig.look[0] = head[0].x; rig.look[1] = head[1].x; rig.look[2] = head[2].x;
-    rig.breath = alive * breath;
-    const legs = skel.leg, ahead = this.limp ? 0 : legs[0].flex - legs[1].flex, about = TURN * Math.max(-TURN_STRIDE, Math.min(TURN_STRIDE, ahead));
+    rig.breath = alive * breath + (g?.lift ?? 0);
+    const legs = skel.leg, ahead = this.limp ? 0 : legs[0].flex - legs[1].flex, about = TURN * Math.max(-TURN_STRIDE, Math.min(TURN_STRIDE, ahead)) + (g?.turn ?? 0);
     this.turn.step(about, 7, 0.7, dt);
     if (!this.turn.settle(about, 2e-5, 1e-4)) still = false;
     rig.turn = this.turn.x;
@@ -136,6 +143,13 @@ export class Carriage {
       rig.arm[s].fwd = this.hangs[s].fwd + a.swing.x;
       rig.arm[s].elbow = this.hangs[s].elbow + a.bend.x;
       rig.arm[s].down = this.hangs[s].down - a.open.x;
+      // what she does with it by herself: so far from where it hangs to where that has it
+      const does = g?.arm[s], arm = rig.arm[s], hangs = this.hangs[s];
+      if (does && does.share !== 0) still = false;
+      for (const k of ARM_JOINTS) {
+        const by = does && does.share !== 0 ? does.share * (does.to[k] - hangs[k]) : 0;
+        if (k === 'down' || k === 'fwd' || k === 'elbow') arm[k] += by; else arm[k] = hangs[k] + by;
+      }
     }
     this.still = still;
   }

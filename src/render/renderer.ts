@@ -45,8 +45,14 @@ void main() {
   gl_Position = vec4(position.xy, 1.0, 1.0);
 }`;
 
-/** the backdrop (the page shows the same until the first picture is there: #backdrop in index.html) */
-export const BG_FRAG = /* glsl */ `
+/** the backdrop as it is lit in the middle, half way out and at the edges (display sRGB) */
+export type Backdrop = readonly [readonly number[], readonly number[], readonly number[]];
+/** that of the dark studio the page opens in */
+export const BACKDROP: Backdrop = [[0.455, 0.535, 0.572], [0.262, 0.345, 0.392], [0.135, 0.196, 0.243]];
+const v3 = (c: readonly number[]) => `vec3(${c.map((v) => +v.toFixed(3)).map((v) => (Number.isInteger(v) ? v.toFixed(1) : String(v))).join(', ')})`;
+
+/** the backdrop in these colours */
+export const bgFrag = (of: Backdrop) => /* glsl */ `
 ${DISPLAY_COLOR}
 varying vec2 vUv;
 uniform float uAspect;
@@ -55,15 +61,17 @@ void main() {
   vec2 p = vUv - vec2(0.5, 0.36);
   p.x *= mix(1.0, uAspect, 0.55);
   float r = length(p * vec2(1.0, 1.15));
-  vec3 inner = vec3(0.455, 0.535, 0.572);
-  vec3 mid = vec3(0.262, 0.345, 0.392);
-  vec3 outer = vec3(0.135, 0.196, 0.243);
+  vec3 inner = ${v3(of[0])};
+  vec3 mid = ${v3(of[1])};
+  vec3 outer = ${v3(of[2])};
   vec3 c = mix(inner, mid, smoothstep(0.0, 0.55, r));
   c = mix(c, outer, smoothstep(0.45, 1.15, r));
   c *= 1.0 - 0.18 * smoothstep(0.55, 1.0, vUv.y);
   c += (hash(gl_FragCoord.xy) - 0.5) / 255.0 * 1.5;
   gl_FragColor = vec4(displayColor(c), 1.0);
 }`;
+/** the backdrop the page opens with (it shows the same until the first picture is there: #backdrop in index.html) */
+export const BG_FRAG = bgFrag(BACKDROP);
 
 export class Stage {
   renderer: THREE.WebGLRenderer;
@@ -154,6 +162,14 @@ export class Stage {
   appear() {
     // (no picture comes if the card is known to be gone: this is called again when the browser gives it back)
     if (!this.renderer.getContext().isContextLost()) this.canvas.classList.add('shown');
+  }
+
+  /** another backdrop behind the figure (render/scenes.ts) */
+  backdrop(of: Backdrop) {
+    const frag = bgFrag(of);
+    if (this.bg.fragmentShader === frag) return;
+    this.bg.fragmentShader = frag;
+    this.bg.needsUpdate = true;
   }
 
   setQuality(pixelRatio: number, shadows: boolean) {

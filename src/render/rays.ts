@@ -437,7 +437,7 @@ export function rayMaterial(tree: Record<string, THREE.IUniform> = {}): THREE.Sh
       // turned to it; the walls give their radiance times pi, all round)
       uPanD: { value: BOXES.map((p) => new THREE.Vector3(...p.dir).normalize()) },
       uPanE: { value: BOXES.map((p) => new THREE.Vector3(...p.tint).multiplyScalar((p.power * p.w * p.h) / (p.dist * p.dist))) },
-      uRoomE: { value: new THREE.Vector3(0.5, 0.56, 0.62).multiplyScalar(Math.PI * ROOM.walls) },
+      uRoomE: { value: new THREE.Vector3(...ROOM.tint).multiplyScalar(Math.PI * ROOM.walls) },
     },
     vertexShader: 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }',
     fragmentShader: TRACE,
@@ -605,6 +605,13 @@ export class Rays {
    */
   cut() {
     this.torn = HEALED;
+  }
+
+  /** the softboxes and the walls give another light (Studio.dress): what the skin has of them is reckoned with that from now on */
+  relight() {
+    const u = this.mat.uniforms;
+    BOXES.forEach((p, i) => u.uPanE.value[i].set(...p.tint).multiplyScalar((p.power * p.w * p.h) / (p.dist * p.dist)));
+    u.uRoomE.value.set(...ROOM.tint).multiplyScalar(Math.PI * ROOM.walls);
   }
 
   /** look whether anything moved, and send the next rays if they are wanted */

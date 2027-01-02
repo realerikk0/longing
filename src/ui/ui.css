@@ -160,6 +160,9 @@ svg { display: block; }
 .pick:hover { color: var(--ink); outline-color: var(--hair-strong); }
 .pick.on { color: var(--champagne); outline-color: var(--champagne); }
 .picks.busy { pointer-events: none; opacity: 0.6; }
+/* the outfits: a row of six, smaller than the colours of the tights */
+.outfits { gap: 14px; padding: 2px 6px; }
+.outfits .sw { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22); }
 
 /* rows */
 .row { display: flex; align-items: center; gap: 10px; min-height: 32px; font-size: 13.5px; }
@@ -219,6 +222,11 @@ input[type='range']::-moz-range-thumb { width: 14px; height: 14px; border: 0; bo
   box-shadow: none; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
 }
 .settings { right: 18px; bottom: 74px; width: 268px; transform-origin: bottom right; }
+/* (it has grown longer than a low window is high: there it is scrolled, by the wheel or by a finger) */
+.settings {
+  max-height: calc(100dvh - 92px); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+  scrollbar-width: thin; scrollbar-color: var(--hair-strong) transparent;
+}
 
 /* hint: a single line of caption under the figure */
 .hint {
@@ -249,3 +257,9 @@ input[type='range']::-moz-range-thumb { width: 14px; height: 14px; border: 0; bo
   .brand { left: 16px; top: 16px; }
   .brand .zh { font-size: 21px; letter-spacing: 8px; }
 }
+
+/* before a light backdrop (render/scenes.ts) the masthead, which stands on it, is dark */
+body.light .brand { color: #1d2329; text-shadow: 0 1px 12px rgba(255, 255, 255, 0.35); }
+body.light .brand .logo { color: #1d2329; }
+body.light .brand .logo .run { stroke: #8a6a3c; }
+body.light .brand .en { color: rgba(29, 35, 41, 0.62); border-right-color: rgba(29, 35, 41, 0.25); }

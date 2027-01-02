@@ -99,6 +99,13 @@ together. To see what it does, switch it off in the settings.
   live in the browser.
 - **Set it your way.** The settings switch the ribbed top, the shadows and the ray tracing on
   and off, and decide how tough the tights and the skirt are.
+- **A change of clothes.** The same velvet dress comes in six colourways (夜礼服 black, 酒红 wine,
+  藏青 navy, 墨绿 emerald, 月白 ivory, 樱粉 rose), each with its own sash, shoes and tights.
+- **A change of scene.** Besides the dark studio there is a white cove (白棚), dusk (暮色) and
+  night (夜色): the lamps stay where they are, and their light, the room and the backdrop change.
+- **She moves by herself.** Left alone, she now and then looks aside, tilts her head, takes a deep
+  breath, puts a hand to her hair or to her necklace, or shifts her weight onto one leg. Touch her
+  and she stops. 待机动作 in the ⋯ menu switches it off.
 - **Nothing to lose.** Undo the last tear, or mend everything with one tap and start again.
 
 ## Things to try
@@ -112,6 +119,8 @@ together. To see what it does, switch it off in the settings.
 - Tear the tights, then circle the camera around to follow where the ladders went.
 - Circle around her slowly, and see how far her eyes stay with you.
 - Try every colour, from ink black to moon white to wine red.
+- Choose 暮色 (dusk) in the settings, and then the wine-red dress.
+- Touch nothing for ten seconds or so, and see what she does by herself.
 
 ## Run it yourself
 

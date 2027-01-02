@@ -12,6 +12,7 @@ import { PoseController } from './body/ik';
 import { LP, Loose, partOfLeg, partOfUpper, type Slack } from './body/loose';
 import { ARM_BONES, Skinned, UB, UpperRig } from './body/upperBody';
 import { Carriage } from './body/carriage';
+import { Idle } from './body/idle';
 import { Occluder } from './body/occluder';
 import { skinNet, underNet } from './body/upperMesh';
 import { headMesh } from './body/headModel';
@@ -30,6 +31,8 @@ import { Jewels } from './render/jewels';
 import { LEN, SKIRT_SUPPORT, SU, Skirt, Y_WAIST, type SkirtSnapshot } from './sim/skirt';
 import { Hosiery, type HosSnapshot } from './sim/hosiery';
 import { Studio } from './render/studio';
+import { SCENES } from './render/scenes';
+import { OUTFITS, wear, type Wardrobe } from './render/outfits';
 import { Early } from './render/early';
 import { SHARED, syncShared } from './render/shade';
 import { flatSkinDetail, flatSkinPigment, makeSkinDetail, makeSkinPigment } from './render/skinDetail';
@@ -47,7 +50,7 @@ import { KnitMesh } from './render/knitMesh';
 import { BodyHair } from './render/bodyHair';
 import { Pointer, type Poser } from './interact/pointer';
 import { AudioEngine } from './audio/audio';
-import { UI, WEARS } from './ui/ui';
+import { IDLES, UI, WEARS } from './ui/ui';
 import css from './ui/ui.css?inline';
 
 // (the page itself has only what it shows until there is a picture: index.html)
@@ -104,6 +107,10 @@ let pressed = -1;
 // after those of the legs in everything the renderer is given.
 const rig = new UpperRig(skel);
 const carriage = new Carriage(rig);
+// what she does by herself while she stands and nobody is at her (idle.ts)
+const idle = new Idle();
+idle.on = IDLES;
+carriage.gesture = idle.gesture;
 // let go, her limbs hang on her as their weight has them (loose.ts)
 const loose = new Loose(skel, rig, body, balance, pose, { low: shoes.low, pitch: SHOE.pitch, shod: () => balance.shod });
 loose.skirt(SKIRT_SUPPORT, Y_WAIST - LEN);
@@ -653,6 +660,36 @@ function setShoes(on: boolean) {
   wake();
 }
 
+/** what her clothes are drawn with (render/outfits.ts) */
+const wardrobe: Wardrobe = {
+  velvet: [top.mesh.material, skirtMesh.material, waistband.material] as THREE.MeshPhysicalMaterial[],
+  satin: [sash.mesh.material as THREE.MeshPhysicalMaterial],
+  leather: [...new Set(shoes.group.children.map((m) => (m as THREE.Mesh).material as THREE.MeshPhysicalMaterial))],
+  fringe: (fringe.mesh.material as THREE.ShaderMaterial).uniforms.uColour.value,
+};
+let outfit = OUTFITS[0].id, scene = SCENES[0].id;
+/** She changes into another outfit: the same dress of another cloth, with the sash and the shoes that go with it. */
+function setOutfit(id: string) {
+  const o = OUTFITS.find((x) => x.id === id);
+  if (!o) return;
+  outfit = id;
+  wear(o, wardrobe);
+  wake();
+}
+/** Another scene: the lamps and the room give another light, before another backdrop (render/scenes.ts). */
+function setScene(id: string) {
+  const s = SCENES.find((x) => x.id === id);
+  if (!s) return;
+  scene = id;
+  studio.dress(s);
+  rays.relight();
+  hair?.relight();
+  // (the words that stand on the backdrop itself are dark before a light one: ui.css)
+  document.body.classList.toggle('light', !!s.light);
+  stage.renderer.shadowMap.needsUpdate = true;
+  wake();
+}
+
 // ---------------------------------------------------------------- UI
 let debugOn = new URLSearchParams(location.search).has('debug');
 const ui = new UI({
@@ -681,7 +718,7 @@ const ui = new UI({
     hos.denier = d;
     SHARED.uTau.value = tauForDenier(d);
   },
-  resetPose: () => { setLoose('off'); pose.reset(); },
+  resetPose: () => { setLoose('off'); idle.rest(); pose.reset(); },
   setMarch: (on) => { if (on) setLoose('off'); pose.marching = on; if (!on) pose.reset(); },
   setLoose,
   resetView: () => cam.reset(),
@@ -705,6 +742,9 @@ const ui = new UI({
   setShoes,
   setEyeColor: (id) => { eyes.setColor(id); wake(); },
   setHairdo,
+  setOutfit,
+  setScene,
+  setIdle: (on) => { idle.on = on; if (on) stir(); },
   setDebug: (on) => { debugOn = on; if (!on) ui.setDebug(null); },
   click: () => { audio.unlock(); audio.click(); },
 });
@@ -796,6 +836,8 @@ const life = {
   /** how long it goes on after a hand was at the page, and after the pointer went over it: seconds */
   hold: 75,
   glance: 40,
+  /** and while she does things by herself (idle.ts), so that there is something to see of them: seconds */
+  idle: 600,
 };
 /** the steps in a row after which nothing was moving any more; after CALM of them none is taken */
 let calm = 0;
@@ -857,7 +899,7 @@ function wake() {
 /** a hand is at the page: the figure and what it wears may be moved by it */
 function stir() {
   calm = 0;
-  life.until = Math.max(life.until, performance.now() + life.hold * 1000);
+  life.until = Math.max(life.until, performance.now() + (idle.on ? life.idle : life.hold) * 1000);
   audio.rest(false);
   wake();
 }
@@ -869,7 +911,7 @@ function glance() {
 }
 /** something of the figure or of what it wears is moving, or held, or still to be heard */
 function moving(): boolean {
-  return pendingLoose !== 'off' || balance.changingShoes || (loose.phase === 'off' ? !pose.settled || !balance.still : !loose.still) || !carriage.still || !(body.flesh?.still ?? true) || !skirt.asleep || hos.busy || pointer.holding || audio.sounding;
+  return pendingLoose !== 'off' || balance.changingShoes || (loose.phase === 'off' ? !pose.settled || !balance.still : !loose.still) || !carriage.still || idle.busy || !(body.flesh?.still ?? true) || !skirt.asleep || hos.busy || pointer.holding || audio.sounding;
 }
 
 /** the tights tear, or are let go and snap back; the skirt rips: the figure starts at it, and its flesh is thrown */
@@ -905,6 +947,9 @@ function carry(pull: Pull | null, tension: number, attend: number) {
     pendingLoose = 'off';
   }
   const hangs = loose.phase === 'in', returning = loose.phase === 'out';
+  // (she does something by herself only while she stands and stirs, and nobody has a hand on her or on what she wears)
+  const led = pose.marching ? 2 : pose.held?.side ?? -1;
+  idle.update(STEP, loose.phase === 'off' && pendingLoose === 'off' && balance.alive > 0.5 && led < 0 && !pointer.holding && !balance.changingShoes, pose.target, led);
   carriage.limp = hangs;
   if (hangs) {
     // (nothing in her holds her legs or keeps her on her feet: her trunk is held, and breathes, and her head looks)
@@ -1102,9 +1147,12 @@ if (debugOn) ui.setDebug('');
   loose,
   setLoose,
   stage, studio, cam, body, skel, pose, balance, flesh, collider, skirt, hos, knit, knitBuf, rays, audio, pointer, timing, ui, skinMat, hosMat, shared: SHARED,
-  rig, carriage, upper, covered, top, eyes, setTop, setHairdo, shoes, setShoes,
+  rig, carriage, idle, upper, covered, top, eyes, setTop, setHairdo, shoes, setShoes,
   get headHair() { return headHair; },
   get hairdo() { return hairdo; },
+  setOutfit, setScene,
+  get outfit() { return outfit; },
+  get scene() { return scene; },
   get headSplat() { return headSplat; },
   life, wake, stir, gpu, fringe,
   get hair() { return hair; },
@@ -1251,6 +1299,7 @@ if (debugOn) ui.setDebug('');
     life.on = false;
     balance.alive = 0;
     carriage.rest();
+    idle.rest();
     pose.reset();
     for (let i = 0; i < 40 && !(balance.still && pose.settled); i++) this.bodyStep(30);
     this.tick(90);

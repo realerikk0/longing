@@ -208,7 +208,7 @@ async function play(name, scene, url) {
   }
 }
 
-const server = await serve(dist), url = `http://127.0.0.1:${server.address().port}/`;
+const server = await serve(dist), url = `http://127.0.0.1:${server.address().port}/?idle=0`;
 try {
   for (const name of wanted.length ? wanted : Object.keys(SCENES)) await play(name, SCENES[name], url);
 } finally {

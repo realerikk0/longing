@@ -3,6 +3,7 @@ import type { Skeleton } from '../body/skeleton';
 import { DIM } from '../body/sdf';
 import { UP } from '../body/figure';
 import type { Stage } from './renderer';
+import type { Scene } from './scenes';
 
 // The light of a photo studio: softboxes in a dark room, baked into the environment the
 // materials reflect, plus the fit of the key light's shadow to the figure.
@@ -33,8 +34,8 @@ export const PANELS: Record<string, Panel> = {
   top: { dir: [0, 1, 0.08], dist: 2.8, w: 2.0, h: 2.0, power: 1.4, tint: [1, 1, 1] },
   fill: { dir: [2.6, 0.4, 2.0], dist: 3.5, w: 2.4, h: 2.4, power: 1.2, tint: [1, 0.975, 0.95] },
 };
-/** what the walls and the floor of the room give back */
-export const ROOM = { walls: 0.09, floor: 0.03 };
+/** what the walls and the floor of the room give back, and the tint of the walls */
+export const ROOM = { walls: 0.09, floor: 0.03, tint: [0.5, 0.56, 0.62] as [number, number, number] };
 
 function studioScene(): THREE.Scene {
   const scene = new THREE.Scene();
@@ -42,7 +43,7 @@ function studioScene(): THREE.Scene {
     new THREE.MeshLambertMaterial({ color: 0x000000, emissive: new THREE.Color(r, g, b), emissiveIntensity: power, side });
 
   // the room: dark walls, a darker floor
-  const room = new THREE.Mesh(new THREE.BoxGeometry(12, 7, 12), glow(0.5, 0.56, 0.62, ROOM.walls, THREE.BackSide));
+  const room = new THREE.Mesh(new THREE.BoxGeometry(12, 7, 12), glow(ROOM.tint[0], ROOM.tint[1], ROOM.tint[2], ROOM.walls, THREE.BackSide));
   room.position.set(0, 3.5, 0);
   scene.add(room);
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(12, 12), glow(0.55, 0.57, 0.6, ROOM.floor));
@@ -169,6 +170,10 @@ export class Studio {
   private oven: { pmrem: THREE.PMREMGenerator; env: THREE.Scene } | null = null;
   /** what the light of the room lies in, on the card */
   private baked: THREE.WebGLRenderTarget | null = null;
+  /** the lamps (key, fill, rim, left rim) and the softboxes as the dark studio has them: every scene is told from there (render/scenes.ts) */
+  private readonly lamps: { lamp: THREE.DirectionalLight; color: THREE.Color; intensity: number }[] = [];
+  private readonly boxes = Object.fromEntries(Object.entries(PANELS).map(([k, p]) => [k, { power: p.power, tint: [...p.tint] }]));
+  private readonly walls = { power: ROOM.walls, floor: ROOM.floor, tint: [...ROOM.tint], shadow: NaN };
 
   constructor(private stage: Stage) {
     patchShadowFilter();
@@ -190,11 +195,46 @@ export class Studio {
       // The softboxes now do part of what the plain lights did alone.
       if (l !== stage.key) l.intensity *= 0.6;
     });
+    scene.traverse((o) => {
+      const lamp = o as THREE.DirectionalLight;
+      if (lamp.isDirectionalLight) this.lamps.push({ lamp, color: lamp.color.clone(), intensity: lamp.intensity });
+    });
     stage.key.shadow.mapSize.set(2048, 2048);
     stage.key.shadow.bias = -0.00012;
     stage.key.shadow.normalBias = 0.0015;
     const sc = stage.key.shadow.camera;
     if (Math.abs(sc.far - sc.near - SHADOW_DEPTH) > 1e-6) throw new Error('studio: the depth of the key light\'s shadow changed');
+  }
+
+  /**
+   * Another scene: the same lamps and softboxes where they stand, in another light, before another backdrop. The
+   * lamps and the room are changed here, and the light of the room is baked again; whoever has worked something out
+   * from PANELS and ROOM has to do that again (Rays.relight, BodyHair.relight).
+   */
+  dress(s: Scene) {
+    const of = [s.key, s.fill, s.rim, s.rimLeft];
+    this.lamps.forEach(({ lamp, color, intensity }, i) => {
+      const [r, g, b, gain] = of[i] ?? [1, 1, 1, 1];
+      lamp.color.setRGB(color.r * r, color.g * g, color.b * b);
+      lamp.intensity = intensity * gain;
+    });
+    // (every softbox is the lamp that shines from where it hangs; the one overhead has none)
+    const boxes: Record<string, readonly number[]> = { key: s.key, fill: s.fill, rim: s.rim, rimLeft: s.rimLeft, top: s.top };
+    for (const [k, p] of Object.entries(PANELS)) {
+      const was = this.boxes[k], [r, g, b, gain] = boxes[k] ?? [1, 1, 1, 1];
+      p.power = was.power * gain;
+      p.tint = [was.tint[0] * r, was.tint[1] * g, was.tint[2] * b];
+    }
+    const [r, g, b, gain] = s.walls;
+    ROOM.walls = this.walls.power * gain;
+    ROOM.floor = this.walls.floor * gain;
+    ROOM.tint = [this.walls.tint[0] * r, this.walls.tint[1] * g, this.walls.tint[2] * b];
+    // (how dark the shadow on the floor is in the dark studio: as the stage made it, seen the first time another is asked for)
+    const floor = this.stage.floor.material;
+    if (Number.isNaN(this.walls.shadow)) this.walls.shadow = floor.opacity;
+    floor.opacity = this.walls.shadow * s.shadow;
+    this.stage.backdrop(s.backdrop);
+    if (this.baked) this.light();
   }
 
   /** bake the softboxes and the room, as PANELS and ROOM describe them now, into what the materials reflect */

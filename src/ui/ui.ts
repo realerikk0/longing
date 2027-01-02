@@ -1,10 +1,15 @@
 import { HAIRDO_NAMES, pickHairdo } from '../body/hairdos';
 import { EYE_COLORS, type EyeColor } from '../render/eyes';
 import { FABRIC_COLORS } from '../render/hosieryMaterial';
+import { OUTFITS } from '../render/outfits';
+import { SCENES } from '../render/scenes';
 import type { Tool } from '../interact/pointer';
 
 /** the tights she has on when the page opens: their colour, and how thick they are (denier) */
 export const WEARS = { color: 'black', denier: 50 };
+
+/** she does things by herself while she stands (body/idle.ts), unless the page is opened with ?idle=0 */
+export const IDLES = typeof location === 'undefined' || new URLSearchParams(location.search).get('idle') !== '0';
 
 export interface UIHooks {
   setTool(t: Tool): void;
@@ -37,6 +42,12 @@ export interface UIHooks {
   setEyeColor(id: EyeColor): void;
   /** her hairstyle (body/hairdos.ts: HAIRDO_NAMES): done when she wears it */
   setHairdo(id: string): Promise<void>;
+  /** what she wears (render/outfits.ts: OUTFITS): the dress, its sash and her shoes; the tights that go with it are set by setColor and setDenier */
+  setOutfit(id: string): void;
+  /** the scene she stands in (render/scenes.ts: SCENES) */
+  setScene(id: string): void;
+  /** she does things by herself while she stands (body/idle.ts), or only stands */
+  setIdle(on: boolean): void;
   setDebug(on: boolean): void;
   click(): void;
 }
@@ -68,6 +79,7 @@ export class UI {
   private mendBtn: HTMLButtonElement;
   private matLabel: HTMLElement;
   private matSwatch: HTMLElement;
+  private denierRow!: HTMLElement;
   private hint: HTMLElement;
   private debug: HTMLElement;
   private popovers: HTMLElement[] = [];
@@ -106,6 +118,8 @@ export class UI {
     };
     const looseItem: HTMLElement = item('半松骨架', () => slack(looseItem, limpItem, 'half')(), true);
     const limpItem: HTMLElement = item('全松骨架', () => slack(limpItem, looseItem, 'full')(), true);
+    const idleItem = item('待机动作', () => hooks.setIdle(idleItem.classList.contains('on')), true);
+    idleItem.classList.toggle('on', IDLES);
     item('复位视角', () => hooks.resetView());
     item('保存截图', () => hooks.screenshot());
     this.root.append(more, menu);
@@ -136,7 +150,7 @@ export class UI {
     }
     matPop.append(sw);
     matPop.append(el('div', 'pop-title', '厚度（旦数）'));
-    const den = this.slider(5, 80, 1, WEARS.denier, (v) => {
+    const den = this.denierRow = this.slider(5, 80, 1, WEARS.denier, (v) => {
       this.denier = v;
       hooks.setDenier(v);
       this.refreshMaterial();
@@ -190,6 +204,42 @@ export class UI {
     setPop.append(this.toggle('上衣', true, (on) => hooks.setTop(on)));
     setPop.append(this.toggle('高跟鞋', true, (on) => hooks.setShoes(on)));
     setPop.append(this.toggle('性能读数', false, (on) => hooks.setDebug(on)));
+    // what she wears, as a whole: the dress, its sash, her shoes, and the tights that go with them
+    setPop.append(el('div', 'pop-title', '服装'));
+    const outfits = el('div', 'swatches outfits');
+    for (const o of OUTFITS) {
+      const b = el('button', 'sw' + (o.id === OUTFITS[0].id ? ' on' : ''));
+      b.style.setProperty('--c', o.swatch);
+      b.title = o.name;
+      b.dataset.outfit = o.id;
+      b.onclick = () => {
+        hooks.click();
+        hooks.setOutfit(o.id);
+        outfits.querySelectorAll<HTMLElement>('.sw').forEach((x) => x.classList.toggle('on', x === b));
+        // (the tights are changed with it, as if by the hand that chooses them: they can be changed again afterwards)
+        this.colorId = o.tights;
+        hooks.setColor(o.tights);
+        const input = this.denierRow.querySelector('input')!;
+        input.value = String(o.denier);
+        input.dispatchEvent(new Event('input'));
+      };
+      outfits.append(b);
+    }
+    setPop.append(outfits);
+    setPop.append(el('div', 'pop-title', '场景'));
+    const sceneRow = el('div', 'row'), scenes = el('div', 'picks');
+    sceneRow.append(scenes);
+    for (const sc of SCENES) {
+      const b = el('button', 'pick' + (sc.id === SCENES[0].id ? ' on' : ''), sc.name);
+      b.dataset.scene = sc.id;
+      b.onclick = () => {
+        hooks.click();
+        hooks.setScene(sc.id);
+        scenes.querySelectorAll<HTMLElement>('.pick').forEach((x) => x.classList.toggle('on', x === b));
+      };
+      scenes.append(b);
+    }
+    setPop.append(sceneRow);
     // (what she looks like: more of it is to come, and each gets a row of its own)
     setPop.append(el('div', 'pop-title', '人物'));
     const eyeRow = el('div', 'row'), eyes = el('div', 'picks');

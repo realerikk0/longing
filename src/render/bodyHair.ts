@@ -349,6 +349,13 @@ export function downMaterial(uniforms: Record<string, THREE.IUniform> = {}): THR
   });
 }
 
+/** the room all round, as light on a hair: the softboxes by how much of the sky each takes up, and the walls */
+function ambient(out: THREE.Vector3): THREE.Vector3 {
+  out.set(...ROOM.tint).multiplyScalar(ROOM.walls);
+  for (const p of Object.values(PANELS)) out.add(new THREE.Vector3(...p.tint).multiplyScalar((p.power * p.w * p.h) / (p.dist * p.dist) / (4 * Math.PI)));
+  return out;
+}
+
 export class BodyHair {
   readonly mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
   /** hairs in all */
@@ -466,10 +473,7 @@ export class BodyHair {
     this.pos = tex();
     this.nrm = tex();
 
-    // The room all round, as light on a hair: the softboxes by how much of the sky each takes
-    // up, and the walls.
-    const amb = new THREE.Vector3(0.5, 0.56, 0.62).multiplyScalar(ROOM.walls);
-    for (const p of Object.values(PANELS)) amb.add(new THREE.Vector3(...p.tint).multiplyScalar((p.power * p.w * p.h) / (p.dist * p.dist) / (4 * Math.PI)));
+    const amb = ambient(new THREE.Vector3());
     const { uKnitBuf, uKnitMid, uHosOn, uSkirtOn } = SHARED;
     this.uniforms = {
       uSkinPos: { value: this.pos }, uSkinNrm: { value: this.nrm },
@@ -506,6 +510,11 @@ export class BodyHair {
         u.uLampE.value[i].set(l.color.r, l.color.g, l.color.b).multiplyScalar(l.intensity);
       });
     };
+  }
+
+  /** the softboxes and the walls give another light (Studio.dress) */
+  relight() {
+    ambient(this.uniforms.uAmbient.value);
   }
 
   /** where the skin is now, and which way it faces: the hair goes with it */
