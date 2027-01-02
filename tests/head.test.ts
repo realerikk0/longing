@@ -134,12 +134,12 @@ describe('head: measures (Japanese head data, AIST 2001)', () => {
     expect(browAt(FACE.eye[0]).y - FACE.eye[1]).toBeGreaterThan(0.015);
     expect(browAt(FACE.eye[0]).y - FACE.eye[1]).toBeLessThan(0.021);
     // Mouth 42.4 mm wide (45.5 on the sculpt). The eyes are those of the pictures she is made after, rounder and
-    // with a larger iris than eyes in life: the iris 13.6 across (11.3 to 12.2 in life), the eye 27 long (31.1 in
+    // with an iris a trace larger than eyes in life: the iris 12.4 across (11.3 to 12.2 in life; it was 13.6, as under a lens worn to enlarge it), the eye 27 long (31.1 in
     // the finalists, 29.7 in others) and 12 high (11.6, 10.6); the inner corners 36.2 apart.
     expect(2 * FACE.mouthHalf).toBeGreaterThan(0.041);
     expect(2 * FACE.mouthHalf).toBeLessThan(0.045);
-    expect(2 * FACE.iris).toBeGreaterThan(0.0126);
-    expect(2 * FACE.iris).toBeLessThan(0.0138);
+    expect(2 * FACE.iris).toBeGreaterThan(0.0120);
+    expect(2 * FACE.iris).toBeLessThan(0.0128);
     expect(outer.x - corner.x).toBeGreaterThan(0.026);
     expect(outer.x - corner.x).toBeLessThan(0.031);
     let open = 0;

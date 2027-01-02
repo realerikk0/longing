@@ -7,7 +7,7 @@
 // go with that: for those, here is only how they are cut (render/sash.ts lays them on the cloth).
 
 import { H } from './figure';
-import { sdfTop } from './upperMesh';
+import { TIED, sdfTop } from './upperMesh';
 
 type V3 = [number, number, number];
 const st = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -19,9 +19,9 @@ const SEAM = H.abdomen - 0.012;
 
 export const SASH = {
   /** the height of the middle of the band: a little over the narrowest of the waist; and half its width */
-  y: H.waist + 0.010, half: 0.023,
+  y: TIED.y, half: TIED.half,
   /** where the bow sits: at this angle round the figure from the middle of the front, toward her left */
-  at: 0.66,
+  at: TIED.at,
   /** a loop of the bow: how far it reaches to the side, half its width where it is widest, how far it stands out, and by how much it rises toward its tip (for a metre to the side) */
   loop: { long: 0.090, half: 0.043, out: 0.024, rise: 0.05 },
   /**

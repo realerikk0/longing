@@ -496,9 +496,9 @@ describe('upper body: meshes', () => {
       const d = topLoose(top.pos[v * 3], top.pos[v * 3 + 1], top.pos[v * 3 + 2]);
       most = Math.max(most, d); least = Math.min(least, d);
     }
-    // (most on the forearms, where the sleeves lie pushed up in folds: 4.6 mm; the knitted top hung up to 14 mm off)
+    // (most on the forearms, where the sleeves lie pushed up in folds, and over the knot of the sash, where the cloth is gathered: 7 mm; the knitted top hung up to 14 mm off)
     expect(most).toBeGreaterThan(0.003);
-    expect(most).toBeLessThan(0.006);
+    expect(most).toBeLessThan(0.008);
     // (a fold of the band at the upper edge goes in by a millimetre: the cloth lies double there, 5.4 mm off the skin, and comes nowhere near it)
     expect(least).toBeGreaterThan(-0.0011);
     expect(TOP.thick + TOP.foldThick + least).toBeGreaterThan(0.004);
@@ -568,7 +568,7 @@ describe('upper body: meshes', () => {
     const each = (l: { n: number }[]) => l.reduce((t, f) => t + f.n, 0) / l.length;
     // (they lie 27 mm apart, and wander: on a line down the arm two of them may run into one)
     expect(each(fore)).toBeGreaterThan(3.8); expect(each(fore)).toBeLessThan(6);
-    for (const f of fore) { expect(f.n).toBeGreaterThanOrEqual(2); expect(f.relief).toBeGreaterThan(0.0008); expect(f.relief).toBeLessThan(0.0035); }
+    for (const f of fore) { expect(f.n).toBeGreaterThanOrEqual(2); expect(f.relief).toBeGreaterThan(0.0012); expect(f.relief).toBeLessThan(0.0060); }
     expect(each(upper)).toBeLessThan(0.5);
     for (const f of upper) { expect(f.n).toBeLessThanOrEqual(1); expect(f.relief).toBeLessThan(0.0010); }
   });

@@ -133,7 +133,7 @@ it('gives every smoothstep its edges in order', () => {
   const seen = new Set(['0.6 * R_KNEE, 1.4 * R_KNEE', 'cut - 0.003, cut + 0.003', 'toes - 0.004, toes + 0.004', '0.55 * r, r', '1.0 - soft, 1.0 + 0.4 * soft', '1.0 - soft, 1.0 + soft', '0.035, 0.035 + max(0.035, fine)', '0.5 * len, len',
     '0.3 * px, 0.0012 + 1.5 * px', '0.0, 0.0015 + 2.0 * px', ...[0.878, 0.894, 0.91, 0.926, 0.942, 0.958].map((v) => `${v} - aa, ${v} + aa`),
     '0.5 * wide, 1.5 * wide', '-0.4, skInto', 'tip, tip + 4.5', '0.0, size', 'core - 0.6 - 0.4 * third, core + 0.8 + 0.4 * third', 'deep - 2.0, deep + 2.5',
-    'half_ - 1.2 * soft, half_ + 1.0 * soft', '-half_ - 1.4 * soft, 1.6 * soft - half_', '-0.7 * half_, 0.5 * half_', '6.4600 - 0.9 * flank, 7.0800 + 0.5 * flank',
+    'half_ - 1.2 * soft, half_ + 1.0 * soft', '-half_ - 1.4 * soft, 1.6 * soft - half_', '-0.7 * half_, 0.5 * half_', '5.8600 - 0.9 * flank, 6.4800 + 0.5 * flank',
     // (the dress: the shade under the band turned over at its upper edge, 78 mm below that edge, drawn softer by the breadth of a pixel, which is no less than nothing)
     `${fold(-0.0025)} - px, ${fold(0.0005)} + px`, `${fold(0.001)}, ${fold(0.011)} + 2.0 * px`]);
   const at = new URL('../src/render/', import.meta.url);

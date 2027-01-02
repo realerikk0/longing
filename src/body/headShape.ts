@@ -56,10 +56,10 @@ export function headSay(y: number, z: number): number {
 // (as the mesh has them; scripts/head/fit.py and face.py say what they were measured on)
 export const FACE = {
   /**
-   * the eyeball: its middle, its radius; the iris on it: radius. (An iris is 11.7 mm across. Hers is seen 13.6 mm wide, as with
-   * the lenses that are worn to make it look larger: its lower rim lies just behind the rim of the lower lid, its upper under the upper lid.)
+   * the eyeball: its middle, its radius; the iris on it: radius. (An iris is 11.7 mm across. Hers is seen 12.4 mm wide, a trace over the largest in life; it was 13.6, as with
+   * the lenses that are worn to make it look larger, and she looked a doll by it: its lower rim lies just behind the rim of the lower lid, its upper under the upper lid.)
    */
-  eye: BALL.at as V3, eyeRad: BALL.r, iris: 0.0068,
+  eye: BALL.at as V3, eyeRad: BALL.r, iris: 0.0062,
   /** the line the lips meet on: its height at the middle and at the corners; half the breadth of the mouth */
   mouthY: 0.0341, mouthCorner: 0.0350, mouthHalf: 0.0212,
   /** the middle of a nostril; under the nose, where it goes over into the lip; its tip */

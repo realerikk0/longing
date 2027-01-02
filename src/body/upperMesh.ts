@@ -111,31 +111,41 @@ const FOLDS = [
  * reach: how far round it goes to either side before it is lost, radians; high: metres.
  */
 const CREASES: { at: number; round: number; slant: number; sag: number; half: number; reach: number; high: number }[][] = [[
-  { at: 0.2420, round: 1.30, slant: 0.0075, sag: -0.0015, half: 0.0080, reach: 0.80, high: 0.0014 },
-  { at: 0.2640, round: 1.70, slant: -0.0035, sag: 0.0020, half: 0.0088, reach: 1.05, high: 0.0023 },
-  { at: 0.2900, round: 1.15, slant: -0.0115, sag: 0.0010, half: 0.0095, reach: 0.70, high: 0.0013 },
-  { at: 0.3720, round: 0.50, slant: 0.0170, sag: 0, half: 0.0125, reach: 0.85, high: 0.0009 },
-  { at: 0.4240, round: 2.30, slant: -0.0085, sag: 0.0015, half: 0.0090, reach: 1.00, high: 0.0016 },
-  { at: 0.4410, round: 0.35, slant: 0.0065, sag: -0.0010, half: 0.0075, reach: 1.10, high: 0.0017 },
+  { at: 0.2420, round: 1.30, slant: 0.0075, sag: -0.0015, half: 0.0080, reach: 0.80, high: 0.0022 },
+  { at: 0.2640, round: 1.70, slant: -0.0035, sag: 0.0020, half: 0.0088, reach: 1.05, high: 0.0037 },
+  { at: 0.2900, round: 1.15, slant: -0.0115, sag: 0.0010, half: 0.0095, reach: 0.70, high: 0.0021 },
+  { at: 0.3720, round: 0.50, slant: 0.0170, sag: 0, half: 0.0125, reach: 0.85, high: 0.0014 },
+  { at: 0.4240, round: 2.30, slant: -0.0085, sag: 0.0015, half: 0.0090, reach: 1.00, high: 0.0026 },
+  { at: 0.4410, round: 0.35, slant: 0.0065, sag: -0.0010, half: 0.0075, reach: 1.10, high: 0.0027 },
 ], [
-  { at: 0.2540, round: 1.55, slant: -0.0070, sag: 0.0015, half: 0.0085, reach: 0.95, high: 0.0021 },
-  { at: 0.2800, round: 1.95, slant: 0.0090, sag: 0.0010, half: 0.0100, reach: 0.75, high: 0.0015 },
-  { at: 0.3450, round: 0.90, slant: -0.0150, sag: 0, half: 0.0125, reach: 0.70, high: 0.0009 },
-  { at: 0.4130, round: 1.05, slant: 0.0095, sag: 0, half: 0.0100, reach: 0.80, high: 0.0013 },
-  { at: 0.4370, round: 2.60, slant: -0.0065, sag: 0.0010, half: 0.0080, reach: 1.15, high: 0.0018 },
-  { at: 0.4440, round: -0.90, slant: 0.0045, sag: 0, half: 0.0075, reach: 0.90, high: 0.0013 },
+  { at: 0.2540, round: 1.55, slant: -0.0070, sag: 0.0015, half: 0.0085, reach: 0.95, high: 0.0034 },
+  { at: 0.2800, round: 1.95, slant: 0.0090, sag: 0.0010, half: 0.0100, reach: 0.75, high: 0.0024 },
+  { at: 0.3450, round: 0.90, slant: -0.0150, sag: 0, half: 0.0125, reach: 0.70, high: 0.0014 },
+  { at: 0.4130, round: 1.05, slant: 0.0095, sag: 0, half: 0.0100, reach: 0.80, high: 0.0021 },
+  { at: 0.4370, round: 2.60, slant: -0.0065, sag: 0.0010, half: 0.0080, reach: 1.15, high: 0.0029 },
+  { at: 0.4440, round: -0.90, slant: 0.0045, sag: 0, half: 0.0075, reach: 0.90, high: 0.0021 },
 ]];
 /**
  * A sleeve of the dress is longer than the arm and lies pushed up on it in many small folds that go round
  * it, most of them between the elbow and the wrist: from where along the arm (from the shoulder) they begin
  * to where they are full, how far apart they lie and how high they stand, metres.
  */
-const RUCHED = { from: UPPER_ARM - 0.075, full: UPPER_ARM + 0.035, apart: 0.027, high: 0.0007 };
+const RUCHED = { from: UPPER_ARM - 0.075, full: UPPER_ARM + 0.035, apart: 0.027, high: 0.0020 };
 /**
  * The band the dress is turned over into at its upper edge lies in soft folds that run along it: so many
  * of them down its width, so high, metres; they wander up and down the band from place to place round the figure.
  */
 const BAND_FOLDS = { down: 2.6, high: 0.0010 };
+/** where the sash is tied round the dress: the height of its middle, half its width, and the angle round the figure its knot sits at (body/sash.ts lays it there) */
+export const TIED = { y: H.waist + 0.010, half: 0.023, at: 0.66 };
+/**
+ * The sash draws the cloth in. Over it the dress is gathered into the knot: folds run up out of it like the ribs of a
+ * fan, so many of them to the radian, so far, so high (metres). And between the sash and the ribs the cloth is longer
+ * than the waist it lies on and stands in folds that go round her, least before her and most in the small of her
+ * back: so far apart and so high, metres.
+ */
+const GATHER = { ribs: 7.5, long: 0.090, high: 0.0042 };
+const WAIST_FOLDS = { apart: 0.030, high: 0.0038 };
 
 /** where on a sleeve a place at rest is: along the arm from the shoulder; round it, from outward (0) toward the front (asked for only where the sleeve is loose); how much of the place is sleeve; how loose the sleeve is there: not at all where it is sewn to the cuff */
 function onSleeve(x: number, y: number, z: number): { ta: number; round: number; loose: number; arm: number } {
@@ -179,10 +189,10 @@ const pick = (i: number, j: number): number => { const s = Math.sin(i * 127.1 + 
  */
 function creased(x: number, y: number, z: number): number {
   let d = 0;
-  const { ta, round, loose } = onSleeve(x, y, z), side = x < 0 ? 1 : 0;
+  const { ta, round, loose, arm } = onSleeve(x, y, z), side = x < 0 ? 1 : 0;
   if (loose > 0) {
     const low = st(0.6 * UPPER_ARM, UPPER_ARM + 0.02, ta);
-    let a = (0.0006 + 0.0005 * low) * wander(ta * 15 + 1.3 * Math.sin(round) + 6.3 * side, 3 + 1.2 * Math.cos(round));
+    let a = (0.0006 + 0.0011 * low) * wander(ta * 15 + 1.3 * Math.sin(round) + 6.3 * side, 3 + 1.2 * Math.cos(round));
     for (const f of CREASES[side]) {
       const r = Math.atan2(Math.sin(round - f.round), Math.cos(round - f.round)), o = (ta - f.at - f.slant * r - f.sag * r * r) / f.half;
       // (a fold hangs a little over: below it, toward the hand, the cloth goes in)
@@ -197,6 +207,17 @@ function creased(x: number, y: number, z: number): number {
       a += RUCHED.high * much * (0.45 + 0.55 * (0.5 + 0.5 * wander(ta * 31 + 5.7 * side, 2.2 * Math.cos(round) + 9))) * (w * w - 0.375);
     }
     d += a * loose;
+  }
+  // the cloth over the sash (see GATHER): it lies flat where the sash holds it and where it comes onto the breasts
+  const up = y - TIED.y - TIED.half, held = arm < 1 && up > 0 ? (1 - arm) * st(0.002, 0.016, up) * st(UP.underbust + 0.012, UP.underbust - 0.022, y) : 0;
+  if (held > 0) {
+    const about = Math.atan2(x, z + 0.02), from = Math.atan2(Math.sin(about - TIED.at), Math.cos(about - TIED.at)) * 0.125, far = Math.hypot(from, up + 0.022), way = Math.atan2(from, up + 0.022);
+    const fan = st(0.024, 0.042, far) * st(GATHER.long, 0.45 * GATHER.long, far) * st(1.30, 0.85, Math.abs(way));
+    if (fan > 0) { const w = 0.5 + 0.5 * Math.cos(GATHER.ribs * way + 1.2 * wander(way * 2.3 + 3, far * 16)); d += GATHER.high * held * fan * (w * w - 0.375); }
+    // (none before her middle: a fold that lay level across it between the breasts and the sash would be a line drawn there)
+    const round = 0.65 * st(0.22, 1.3, Math.abs(about)) + 0.35 * st(1.7, 2.5, Math.abs(about));
+    const k = y / WAIST_FOLDS.apart + 0.50 * wander(about * 1.7 + 7, y * 11) + 0.16 * Math.sin(about * 2 + 1), w = 0.5 + 0.5 * Math.cos(2 * Math.PI * k);
+    d += WAIST_FOLDS.high * held * round * (1 - 0.8 * fan) * (0.35 + 0.65 * (0.5 + 0.5 * wander(about * 3.1 + 2, y * 23))) * (w * w - 0.375);
   }
   const e = y > UP.axilla - 0.07 ? belowEdge(x, y, z) : 1, band = inFold(e);
   if (band > 0) {
@@ -622,7 +643,8 @@ function openness(net: NetMesh): Float32Array {
       const d = reach[k];
       o += share[k] * Math.min(1, Math.max(0, room(x + net.nrm[v * 3] * d, y + net.nrm[v * 3 + 1] * d, z + net.nrm[v * 3 + 2] * d) / d));
     }
-    out[v] = 0.3 + 0.7 * o;
+    // (down in a crease the cloth on either side stands in the light: from the top of a fold to its bottom, 2.4 mm lower, half of what it has over the least goes)
+    out[v] = 0.3 + 0.7 * o * (0.45 + 0.55 * st(-0.0012, 0.0012, creased(x, y, z)));
   }
   return out;
 }

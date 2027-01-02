@@ -47,7 +47,7 @@ float drapeHigh(float a, float y) {
   // how far round from the edge into the cloth on top: all the way round the figure
   float s = mod(-d, ${f(2 * Math.PI * DRAPE.round)});
   // (a fold is at one height where it has levelled off, and comes up to the knot from there)
-  float level = down / (1.0 - exp(-max(s, 0.004) / ${f(DRAPE.falls)}));
+  float open = 1.0 - exp(-max(s, 0.004) / ${f(DRAPE.falls)}), level = down / open;
   // (the angle counted the same way whoever asks, from her back round either side to the front: the cloth above the
   // seam and the cloth below it are told it differently, and the folds go on from one into the other)
   float aw = mod(a + 3.14159265, 6.2831853) - 3.14159265;
@@ -56,6 +56,9 @@ float drapeHigh(float a, float y) {
   float much = smoothstep(0.025, 0.100, s) * (1.0 - smoothstep(0.62, 0.84, s)) * smoothstep(0.035, 0.080, down) * (1.0 - smoothstep(${f(HEM + 0.02)}, ${f(HEM + 0.16)}, level)) * mix(1.0, 0.32, smoothstep(0.17, 0.36, s));
   // the end on top stands over the beginning under it, along its edge
   float lap = ${f(DRAPE.lap)} * (1.0 - smoothstep(-0.0035, 0.0, d)) * (1.0 - smoothstep(0.03, 0.14, -d)) * smoothstep(0.03, 0.06, down);
+  // (toward the knot the folds come closer together, and are as much lower: a fold is no steeper there than where it
+  // has levelled off, or the light would draw it as a bar; and none of them is left where a pixel holds more than one)
+  much *= min(1.0, 1.3 * open) * (1.0 - smoothstep(1.2, 2.6, fwidth(level) * ${f(2 * Math.PI / DRAPE.apart)}));
   return ${f(DRAPE.high)} * much * ridge + lap;
 }
 float drapeNotch(float a) {

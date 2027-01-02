@@ -222,7 +222,7 @@ if (aFold.x < 0.0 && aFold.z > 0.0 && vOut > 0.0) {
     frag('#include <opaque_fragment>', SHADE);
     sh.fragmentShader = cutLast(sh.fragmentShader);
   };
-  m.customProgramCacheKey = () => (band ? 'skirt-band-v23' : 'skirt-v23');
+  m.customProgramCacheKey = () => (band ? 'skirt-band-v24' : 'skirt-v24');
   return m;
 }
 

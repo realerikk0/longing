@@ -130,7 +130,7 @@ reflectedLight.directDiffuse *= mix(0.6, 1.0, vOpen.x) * lit;
 reflectedLight.directSpecular *= lit;
 sheenSpecularDirect *= mix(0.6, 1.0, vOpen.x) * lit; sheenSpecularIndirect *= vOpen.x * room;`);
   };
-  m.customProgramCacheKey = () => 'dress-v4';
+  m.customProgramCacheKey = () => 'dress-v5';
   return m;
 }
 
