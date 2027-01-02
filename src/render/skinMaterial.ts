@@ -467,8 +467,10 @@ export interface SkinUniforms {
  */
 export function makeSkinMaterial(detail: THREE.Texture, pigment: THREE.Texture) {
   const uniforms: SkinUniforms = {
-    uDetail: { value: detail }, uPigment: { value: pigment }, uRelief: { value: 1 }, uScatter: { value: flatScatterLUT() },
-    uLightSize: { value: (LIGHT_SIN / 2) ** 2 }, uDiffDetail: { value: 0.2 }, uChroma: { value: 1 }, uCavity: { value: 0.7 },
+    // (The fine relief stands higher than it was measured, more of it shows in the light out of the skin, and blood and melanin lie
+    // more unevenly than the even tone they were set to: at the size of a pixel the skin as measured was as smooth as a doll's.)
+    uDetail: { value: detail }, uPigment: { value: pigment }, uRelief: { value: 1.6 }, uScatter: { value: flatScatterLUT() },
+    uLightSize: { value: (LIGHT_SIN / 2) ** 2 }, uDiffDetail: { value: 0.45 }, uChroma: { value: 1.25 }, uCavity: { value: 0.95 },
     uRt0: { value: null }, uRt1: { value: null }, uRtW: { value: 0 }, uRtEven: { value: 0 }, uRtRings: { value: new THREE.Vector2() }, uRtShow: { value: 0 }, uBounce: { value: 1 }, uBlink: { value: 0 }, uBrows: { value: 0 }, uTopOn: { value: 1 }, uHeadCut: { value: new THREE.Vector2(1e3, 0) },
     uHeadTurn: { value: new THREE.Matrix3() }, uHeadOff: { value: new THREE.Vector3() }, uFaceLamp: { value: new THREE.Vector4(0.08, 0.25, 0.25, 0.25) }, uFaceFill: { value: new THREE.Vector4(0.70, 0.705, 0.695, 0.35) }, uFaceWay: { value: new THREE.Vector3().fromArray(FACE_LIGHT) },
     uFaceCard: { value: new THREE.Vector3(0.195, 0.160, 0.141) }, uFaceRound: { value: new THREE.Vector4(0.742, 0.711, 0.687, 0.1) }, uFaceRoom: { value: new THREE.Vector4(0.26, 0.248, 0.24, 0.35) }, uFaceGloss: { value: new THREE.Vector4(1.8, 0.48, 0.40, 0.48) }, uFaceTone: { value: new THREE.Vector3(1.03, 0.97, 1.0) }, uFaceVeil: { value: new THREE.Vector4(1, 0.4, 1.2, 1) }, uPores: FACE_RELIEF,

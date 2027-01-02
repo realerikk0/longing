@@ -49,6 +49,8 @@ const CORNEA = { r: CORNEA_R, at: Math.sqrt((FACE.eyeRad * 1000) ** 2 - (FACE.ir
  * much darker the ring at its rim is. (They are dim: an iris lies behind the cornea, under the lid.) `swatch`: as the settings show it.
  */
 export const EYE_COLORS = [
+  // (the first is the one she has when the page opens: a dark brown, as most eyes are, and hers by her hair and her face)
+  { id: 'brown', name: '棕', swatch: '#5b3a22', iris: [0.0400, 0.0225, 0.0125], inner: [1.12, 0.74, 0.48], ring: [1.08, 0.90, 0.68], rim: 0.36 },
   { id: 'grey', name: '灰', swatch: '#8f9199', iris: [0.0738, 0.0732, 0.0853], inner: [1.0, 0.76, 0.62], ring: [1.0, 0.95, 0.88], rim: 0.27 },
   { id: 'blue', name: '蓝', swatch: '#6d8db8', iris: [0.0480, 0.0730, 0.1200], inner: [1.02, 0.80, 0.64], ring: [0.92, 1.0, 1.06], rim: 0.30 },
 ] as const;

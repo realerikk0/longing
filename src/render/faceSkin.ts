@@ -442,6 +442,8 @@ export const HEAD_COLOR = /* glsl */ `
     vec3 red = mix(lower, mix(vec3(0.53, 0.122, 0.094), vec3(0.64, 0.138, 0.110), smoothstep(0.5, 3.5, lipIn)), upper);
     // (and the upper lip looks down, most in its middle, where it stands furthest forward: it is the lighter there for it)
     red *= mix(vec3(1.0), vec3(1.10, 1.14, 1.06), upper * exp(-pow2(hp.x / 8.0)));
+    // (a rose a little deeper than the coral it was mixed as: that one stood on the face as paint, brighter than anything else of it)
+    red *= vec3(0.86, 0.80, 0.96);
     red *= 1.0 + 0.12 * (mott - 0.5) + mix(0.17, 0.08, upper) * (line - 0.5) + mix(0.12, 0.06, upper) * (thread - 0.5);
     // a fine light edge stands over the bow of the upper lip
     c *= 1.0 + 0.05 * exp(-pow2((lipIn + 1.0) / 0.8) - pow2(hp.x / 13.0)) * upper;
